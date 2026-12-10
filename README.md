@@ -225,11 +225,22 @@ sudo are required to start; the installer will print the bootstrap commands if
 Python is absent. The application version remains **6.0-rc3** because this
 candidate changes the installer, not the application payload.
 
+Git does not preserve directory permissions, so clone or extract the source
+package with a restrictive umask (including on systems using umask 0002):
+
 ```bash
+(umask 077; git clone --branch develop/rc4-installer https://github.com/ezyhook/castom-firefox.git)
+cd castom-firefox
 ./install.sh --installer-version
 ./install.sh --plan
 ./install.sh
 ```
+
+The installer rejects directories and files writable by the group or other
+users. If an existing checkout is rejected, use a new checkout with the umask
+above, or review its ownership and permissions before removing group/other write
+bits. Do not chmod the live application, follow symlinks, or use sudo to run the
+installer. `--plan` never changes checkout permissions.
 
 The default target for `--plan` and the default installation action is
 `castom_firefox` beneath the user's physical home directory. Supply an explicit

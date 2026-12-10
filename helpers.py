@@ -22,7 +22,9 @@ def digest(data):
 
 def owned_dir(p):
     s=p.lstat()
-    need(stat.S_ISDIR(s.st_mode) and p.resolve()==p and s.st_uid==os.getuid() and not s.st_mode&0o022,'Unsafe directory: '+str(p))
+    need(stat.S_ISDIR(s.st_mode) and p.resolve()==p,'Unsafe directory (not a physical directory): '+str(p))
+    need(s.st_uid==os.getuid(),f'Unsafe directory (owner UID {s.st_uid}, expected {os.getuid()}): {p}')
+    need(not s.st_mode&0o022,f'Unsafe directory (mode {stat.S_IMODE(s.st_mode):04o}; group/other writable): {p}. For source checkouts, clone or extract with umask 077; see README.')
     return p
 
 def read_local(p):

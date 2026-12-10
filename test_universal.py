@@ -23,6 +23,24 @@ class Universal(unittest.TestCase):
         self.packages=patch.object(u,'missing_packages',return_value=[]);self.packages.start();self.addCleanup(self.packages.stop)
         self.desktop_report=patch.object(u,'desktop_report');self.desktop_report.start();self.addCleanup(self.desktop_report.stop)
 
+    def test_checkout_permissions(self):
+        checkout=self.project
+        previous=os.umask(0o002)
+        try:
+            checkout.mkdir()
+            (checkout/'client.py').write_text('pass\n')
+        finally:
+            os.umask(previous)
+        self.assertEqual(checkout.stat().st_mode&0o777,0o775)
+        with self.assertRaisesRegex(ValueError,'mode 0775; group/other writable'):
+            i.rc2.entries(checkout)
+        self.assertEqual(checkout.stat().st_mode&0o777,0o775)
+        checkout.chmod(0o755)
+        with self.assertRaisesRegex(ValueError,'Writable by others'):
+            i.rc2.entries(checkout)
+        (checkout/'client.py').chmod(0o644)
+        self.assertEqual(i.rc2.entries(checkout),{'client.py':i.h.digest(b'pass\n')})
+
     def test_unknown_distro_refused(self):
         with self.assertRaisesRegex(ValueError,'Only Ubuntu and Arch'):
             u.preflight({**ENV,'distro':'debian'})
