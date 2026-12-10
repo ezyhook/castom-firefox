@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<!-- Castom Firefox Manager v5.6 original icon -->
+<defs><linearGradient id="base" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#263b61"/><stop offset="1" stop-color="#111c32"/></linearGradient></defs>
+<rect x="6" y="6" width="116" height="116" rx="27" fill="url(#base)" stroke="#41577b" stroke-width="2"/>
+<circle cx="64" cy="64" r="37" fill="#172841" stroke="#ffb45c" stroke-width="5"/>
+<g stroke="#e9f1fb" stroke-width="4" fill="none"><ellipse cx="64" cy="64" rx="17" ry="37"/><path d="M29 51H99M29 77H99M64 27V101"/></g>
+<circle cx="96" cy="96" r="17" fill="#ffb45c" stroke="#172841" stroke-width="3"/><path d="m88 96 5 5 10-11" fill="none" stroke="#172841" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

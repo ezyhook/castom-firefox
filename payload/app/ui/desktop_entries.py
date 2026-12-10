@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""User-only XDG launchers. Never overwrite or remove unrelated files."""
+import argparse
+import fcntl
+import os
+import re
+import stat
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent.parent
+APP = 'io.github.castomfirefox.Manager'
+PREFIX = 'io.github.castomfirefox.Profile-'
+MARK = 'X-Castom-Firefox-Project='
+ICONS = (APP, 'io.github.castomfirefox.Profile')
+NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
+SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]+')
+
+
+def valid_name(name):
+    return isinstance(name,str) and NAME.fullmatch(name) is not None and name != 'test'
+
+
+def data_home():
+    value = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
+    return value if value.is_absolute() else Path.home()/'.local/share'
+
+
+def owner(project):
+    project = Path(project).resolve()
+    if not SAFE_PATH.fullmatch(str(project)):
+        raise ValueError('Project path must contain only ASCII letters, digits, dot, underscore, slash or hyphen')
+    return MARK+str(project)
+
+
+def profile_names(project):
+    root = Path(project)/'profiles-v4'
+    if root.is_symlink():
+        raise ValueError('Refusing symlink profiles directory')
+    names = []
+    for p in sorted(root.glob('*')):
+        if not valid_name(p.name) or p.is_symlink() or not p.is_dir():
+            continue
+        cfg=p/'config.json'
+        if not cfg.is_file() or cfg.is_symlink():
+            continue
+        # Invalid config is not launched; preserve its launcher so a temporary
+        # parse failure does not remove a pinned favourite.
+        names.append(p.name)
+    return names
+
+
+def command(project,*args):
+    owner(project)
+    if not all(re.fullmatch(r'[A-Za-z0-9-]+',a) for a in args):
+        raise ValueError('Invalid desktop argument')
+    return ' '.join(['/usr/bin/python3',str(Path(project).resolve()/'v5.6/desktop_action.py'),*args])
+
+
+def icon_path(base, icon):
+    return Path(base)/'castom-firefox/desktop-icons/v562'/(icon+'.png')
+
+def legacy_png_path(base, icon):
+    return Path(base)/'icons/hicolor/128x128/apps'/(icon+'.png')
+
+
+def icon_value(base, icon):
+    path=str(icon_path(base,icon))
+    if not Path(path).is_absolute() or any(c in path for c in '\r\n'):
+        raise ValueError('Invalid absolute icon path')
+    return path.replace('\\','\\\\')
+
+
+def entry(project,name=None,base=None):
+    base=data_home() if base is None else Path(base)
+    if name is not None and not valid_name(name):
+        raise ValueError('Invalid profile name')
+    lines=['[Desktop Entry]','Type=Application','Version=1.5',
+           'Name='+('Castom Firefox Manager' if name is None else 'Firefox - '+name),
+           'Comment=Isolated Firefox profiles', 'Terminal=false','DBusActivatable=false',
+           'Categories=Network;WebBrowser;', owner(project)]
+    if name is None:
+        lines+=['Icon='+icon_value(base,APP),'Exec='+command(project,'manager'),'StartupNotify=true']
+    else:
+        lines+=['Icon='+icon_value(base,ICONS[1]),'Exec='+command(project,'start',name),'StartupNotify=false',
+                'Actions=Downloads;Settings;Diagnostics;StopNetwork;']
+        for action,label,verb in [('Downloads','Open Downloads','downloads'),('Settings','Profile settings','edit'),('Diagnostics','Diagnostics','status'),('StopNetwork','Disconnect network','stop')]:
+            lines+=['','[Desktop Action '+action+']','Name='+label,'Name[ru]='+{'Downloads':'Открыть Downloads','Settings':'Настройки профиля','Diagnostics':'Диагностика','StopNetwork':'Отключить сеть'}[action],'Exec='+command(project,verb,name)]
+    return '\n'.join(lines)+'\n'
+
+
+def read_owned(path,marker):
+    try:
+        st=path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid():
+        raise ValueError('Refusing unsafe path: '+str(path))
+    if marker not in path.read_text(encoding='utf-8').splitlines():
+        raise ValueError('Refusing unrelated file: '+str(path))
+    return True
+
+
+def write_atomic(path,data,marker=None,force=False):
+    path.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
+    if path.exists() or path.is_symlink():
+        if marker is not None:
+            read_owned(path,marker)
+        else:
+            st=path.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or path.read_bytes()!=data:
+                raise ValueError('Refusing unrelated icon: '+str(path))
+        if path.read_bytes()==data and not force:
+            return
+    fd,tmp=tempfile.mkstemp(prefix='.castom-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            f.write(data); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp,0o644); os.replace(tmp,path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def installed(project=PROJECT,base=None):
+    base=data_home() if base is None else Path(base)
+    try:
+        return read_owned(base/'applications'/(APP+'.desktop'),owner(project))
+    except (OSError,ValueError):
+        return False
+
+
+def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False):
+    project=Path(project).resolve(); marker=owner(project)
+    base=data_home() if base is None else Path(base)
+    apps=base/'applications'; apps.mkdir(mode=0o755,parents=True,exist_ok=True)
+    # Concurrent launches of the manager and manual sync use the same lock.
+    lock=apps/'.castom-firefox-sync.lock'
+    fd=os.open(lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'r+') as stream:
+        fcntl.flock(stream,fcntl.LOCK_EX)
+        wanted={APP+'.desktop':entry(project,base=base)}
+        wanted.update({PREFIX+n+'.desktop':entry(project,n,base) for n in profile_names(project)})
+        icon_paths={base/'icons/hicolor/scalable/apps'/(i+'.svg'):(Path(icon_dir)/(i+'.svg')).read_bytes() for i in ICONS}
+        icon_paths.update({icon_path(base,i):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS})
+        icon_paths.update({legacy_png_path(base,i):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS})
+        # Preflight conflicts before changing any entry.
+        for name in wanted: read_owned(apps/name,marker)
+        for path,content in icon_paths.items():
+            if path.exists() or path.is_symlink():
+                st=path.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or path.read_bytes()!=content:
+                    raise ValueError('Refusing unrelated icon: '+str(path))
+        for path,content in icon_paths.items(): write_atomic(path,content)
+        for name,text in wanted.items(): write_atomic(apps/name,text.encode(),marker,force=force_refresh)
+        for p in apps.glob(PREFIX+'*.desktop'):
+            if p.name in wanted: continue
+            try:
+                if read_owned(p,marker): p.unlink()
+            except (OSError,ValueError): pass
+    return len(wanted)-1
+
+
+def uninstall(project=PROJECT,base=None,icon_dir=HERE/'icons'):
+    base=data_home() if base is None else Path(base); marker=owner(project)
+    apps=base/'applications'
+    # Without the owned manager entry, do not touch shared icon names.
+    remove_icons=installed(project,base)
+    for path in [apps/(APP+'.desktop'),*apps.glob(PREFIX+'*.desktop')]:
+        try:
+            if read_owned(path,marker): path.unlink()
+        except (OSError,ValueError): pass
+    if not remove_icons: return
+    for icon in ICONS:
+        for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon),legacy_png_path(base,icon)):
+            try:
+                if not path.is_symlink() and path.is_file() and path.stat().st_uid==os.getuid() and path.read_bytes()==(Path(icon_dir)/path.name).read_bytes(): path.unlink()
+            except OSError: pass
+
+
+def main():
+    if os.getuid()==0: raise SystemExit('Run as normal user')
+    parser=argparse.ArgumentParser(); parser.add_argument('action',choices=['sync','uninstall']); args=parser.parse_args()
+    try:
+        if args.action=='sync': print(f'PASS: manager and {sync(force_refresh=True)} profile launchers installed')
+        else: uninstall(); print('PASS: owned launchers removed')
+    except (OSError,ValueError) as e: raise SystemExit('ERROR: '+str(e))
+
+if __name__=='__main__': main()

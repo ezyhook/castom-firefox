@@ -1,0 +1,139 @@
+"""Read-only inspection and argument construction for the v4 backend."""
+import fcntl
+import json
+from dns_settings import settings
+import os
+import re
+import subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent.parent
+V4 = PROJECT / 'v4'
+ROOT = PROJECT / 'profiles-v4'
+NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
+
+
+def valid_name(name):
+    return isinstance(name, str) and NAME.fullmatch(name) is not None and name != 'test'
+
+
+def run(args, timeout=12):
+    return subprocess.run([str(a) for a in args], cwd=PROJECT, text=True,
+                          capture_output=True, timeout=timeout, check=False)
+
+
+def read_profile(name):
+    if not valid_name(name):
+        raise ValueError('Недопустимое имя профиля')
+    result = run(['/usr/bin/python3', HERE / 'profile.py', 'inspect', name])
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Ошибка v4/profile.py')
+    value=json.loads(result.stdout); c=value['config']; dns,mode=settings(c)
+    return dict(name=name,home=value['home'],gateway=c['gateway_port'],timezone=c['timezone'],
+                locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode)
+
+
+def session_state(name):
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if not runtime:
+        return 'unknown'
+    lock = Path(runtime) / ('castom-firefox4-' + name) / 'session.lock'
+    try:
+        with lock.open('rb') as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 'held'
+            else:
+                fcntl.flock(f, fcntl.LOCK_UN)
+                return 'free'
+    except FileNotFoundError:
+        return 'free'
+    except OSError:
+        return 'unknown'
+
+
+def service_state(name, part):
+    unit = f'castom-firefox4-{part}-{name}.service'
+    try:
+        p = run(['/usr/bin/systemctl', 'show', unit, '--no-pager',
+                 '-p', 'LoadState', '-p', 'ActiveState'], timeout=3)
+        data = dict(line.split('=', 1) for line in p.stdout.splitlines() if '=' in line)
+        state = data.get('ActiveState', 'unknown')
+        if data.get('LoadState') == 'not-found' and state == 'inactive':
+            return 'inactive'
+        return state if p.returncode == 0 else 'unknown'
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+
+
+def network_state(states):
+    if all(s == 'active' for s in states):
+        return 'active'
+    if all(s == 'inactive' for s in states):
+        return 'inactive'
+    return 'unknown' if 'unknown' in states else 'partial'
+
+
+def inspect(name):
+    states = [service_state(name, part) for part in ('dns', 'relay-host', 'relay-netns')]
+    session = session_state(name)
+    browser = service_state(name, 'browser')
+    if browser not in ('inactive','failed'):
+        session = 'unknown' if browser == 'unknown' else 'held'
+    return dict(services=states, network=network_state(states), session=session)
+
+
+def snapshot(*, include_state=True):
+    from proxies import Catalogue
+    items=Catalogue().read()
+    profiles, errors = [], []
+    for path in sorted(ROOT.glob('*/config.json')):
+        name = path.parent.name
+        try:
+            profile = read_profile(name)
+            proxy=items.get(profile['upstream'])
+            profile['proxy_ready']=bool(proxy)
+            if proxy:
+                profile['proxy_label']=f"{proxy['name']} · {proxy['kind']} · {proxy['host']}:{proxy['port']}"
+            else:
+                profile['proxy_label']='Выберите прокси в редакторе (старое назначение: '+profile['upstream']+')'
+            if include_state:
+                profile.update(inspect(name))
+            profiles.append(profile)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            errors.append(f'{name}: {exc}')
+    return profiles, errors
+
+
+def create_args(name, timezone, locale, language, gateway, upstream, dns=None, ip_mode=None):
+    if not valid_name(name):
+        raise ValueError('Имя: a-z, 0-9, дефис, до 20 символов; test зарезервировано')
+    args=['/usr/bin/python3', HERE / 'manage.py', 'create', name, '--timezone', timezone, '--locale', locale,
+            '--language', language, '--port', str(gateway), '--proxy', str(upstream)]
+    if dns is not None: args+=['--dns',json.dumps(dns),'--ip-mode',ip_mode]
+    return args
+
+
+def terminal_args(action, name):
+    if action not in ('start', 'stop', 'status', 'journal') or not valid_name(name):
+        raise ValueError('Недопустимая операция')
+    return ['/usr/bin/python3', HERE / 'client.py', action, name]
+
+
+def maintenance_args(action, name, *args):
+    if action not in ('edit', 'archive', 'restore', 'recover'):
+        raise ValueError('Недопустимая операция')
+    if action == 'restore':
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,19}--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}', name):
+            raise ValueError('Недопустимый ID архива')
+    elif not valid_name(name):
+        raise ValueError('Недопустимое имя')
+    return ['/usr/bin/python3', HERE / 'manage.py', action, name, *args]
+
+
+def archives():
+    root = PROJECT / 'archives-v4'
+    return sorted(p.name for p in root.glob('*') if p.is_dir() and not p.is_symlink() and
+                  re.fullmatch(r'[a-z][a-z0-9-]{0,19}--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}', p.name))

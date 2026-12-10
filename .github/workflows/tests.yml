@@ -1,0 +1,21 @@
+name: Source regression tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: sudo apt-get update && sudo apt-get install -y socat zstd gpg desktop-file-utils
+      - name: Installer unit tests
+        run: /usr/bin/python3 -B test_installer.py
+      - name: Application regression tests
+        run: /usr/bin/python3 -B test_current.py

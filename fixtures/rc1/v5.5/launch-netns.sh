@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+APP="org.mozilla.firefox"
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh" "${1:?Missing profile name}"
+FIREFOX_PROFILE="$PROFILE_HOME/firefox"
+HOST_NETNS="${CASTOM_HOST_NETNS:?Missing host namespace}"
+EXPECTED_NETNS="${CASTOM_EXPECTED_NETNS:?Missing target namespace}"
+
+if [[ "$EUID" -eq 0 ]]; then
+    echo "ERROR: Firefox must not run as root"
+    exit 1
+fi
+
+CURRENT_NETNS="$(readlink /proc/self/ns/net)"
+
+if [[ "$CURRENT_NETNS" != "$EXPECTED_NETNS" ||
+      "$CURRENT_NETNS" == "$HOST_NETNS" ]]; then
+    echo "ERROR: launcher is outside the expected NetNS"
+    exit 1
+fi
+
+echo "PASS: launcher entered the expected NetNS"
+echo "EXPECTED_NETNS=$EXPECTED_NETNS"
+
+
+mkdir -p \
+    "$PROFILE_HOME/.config" \
+    "$PROFILE_HOME/.cache" \
+    "$PROFILE_HOME/.local/share" \
+    "$PROFILE_HOME/.local/state" \
+    "$PROFILE_HOME/Downloads" \
+    "$FIREFOX_PROFILE"
+
+echo "========== PREFLIGHT =========="
+echo "APP=$APP"
+echo "PROFILE_HOME=$PROFILE_HOME"
+echo "FIREFOX_PROFILE=$FIREFOX_PROFILE"
+echo "TIMEZONE=$TIMEZONE"
+echo "LOCALE=$LOCALE"
+echo "HOST_NETNS=$HOST_NETNS"
+
+if [[ "${XDG_SESSION_TYPE:-}" != "wayland" ]]; then
+    echo "ERROR: Wayland session required"
+    exit 1
+fi
+
+if [[ ! -S "${XDG_RUNTIME_DIR:?}/${WAYLAND_DISPLAY:?}" ]]; then
+    echo "ERROR: Wayland socket not found"
+    exit 1
+fi
+
+echo "========== FIREFOX CONFIGURATION =========="
+
+python3 "$V4_DIR/profile.py" prefs "$PROFILE_NAME"
+
+echo "========== START FIREFOX =========="
+
+# Variables in the inner shell expand inside Flatpak.
+# shellcheck disable=SC2016
+PRIVATE_STORE="$HOME/.local/share/castom-firefox/flatpak"
+exec /usr/bin/python3 -I "$V4_DIR/private-flatpak.py" run --user \
+    --sandbox \
+    --share=network \
+    --unshare=ipc \
+    --no-session-bus \
+    --no-a11y-bus \
+    --nosocket=x11 \
+    --nosocket=fallback-x11 \
+    --nosocket=system-bus \
+    --nosocket=session-bus \
+    --socket=wayland \
+    --device=dri \
+    --nofilesystem=host:reset \
+    --filesystem="$PROFILE_HOME:rw" \
+    --env=HOME="$PROFILE_HOME" \
+    --env=XDG_CONFIG_HOME="$PROFILE_HOME/.config" \
+    --env=XDG_CACHE_HOME="$PROFILE_HOME/.cache" \
+    --env=XDG_DATA_HOME="$PROFILE_HOME/.local/share" \
+    --env=XDG_STATE_HOME="$PROFILE_HOME/.local/state" \
+    --env=TZ="$TIMEZONE" \
+    --env=LANG="$LOCALE" \
+    --env=LC_ALL="$LOCALE" \
+    --env=LANGUAGE="${BROWSER_LANGUAGE//-/_}:${BROWSER_LANGUAGE%%-*}" \
+    --env=MOZ_ENABLE_WAYLAND=1 \
+    --env=GDK_BACKEND=wayland \
+    --env=PROBE_PRIVATE_STORE="$PRIVATE_STORE" \
+    --env=PROBE_EXPECTED_NETNS="$EXPECTED_NETNS" \
+    --env=PROBE_HOST_NETNS="$HOST_NETNS" \
+    --env=FIREFOX_PROFILE="$FIREFOX_PROFILE" \
+    --cwd="$PROFILE_HOME" \
+    --command=sh \
+    "app/org.mozilla.firefox/x86_64/stable" -c '
+        set -eu
+
+        echo "========== SANDBOX PREFLIGHT =========="
+
+        CURRENT_NETNS="$(readlink /proc/self/ns/net)"
+
+        echo "SANDBOX_NETNS=$CURRENT_NETNS"
+
+        if [ "$CURRENT_NETNS" = "$PROBE_HOST_NETNS" ]; then
+            echo "ERROR: host network namespace"
+            exit 1
+        fi
+
+        if [ "$CURRENT_NETNS" != "$PROBE_EXPECTED_NETNS" ]; then
+            echo "ERROR: unexpected network namespace"
+            exit 1
+        fi
+
+        echo "PASS: inherited expected network namespace"
+
+        echo "========== NETWORK INTERFACES =========="
+        cat /proc/net/dev
+
+        INTERFACES="$(tail -n +3 /proc/net/dev |
+            cut -d: -f1 |
+            tr -d "[:blank:]")"
+
+        if [ "$INTERFACES" != "lo" ]; then
+            echo "ERROR: unexpected network interfaces"
+            printf "%s\\n" "$INTERFACES"
+            exit 1
+        fi
+
+        echo "PASS: no external interfaces"
+
+        APP_PATH=$(sed -n "s/^app-path=//p" /.flatpak-info)
+        RUNTIME_PATH=$(sed -n "s/^runtime-path=//p" /.flatpak-info)
+        case "$APP_PATH" in
+            "$PROBE_PRIVATE_STORE"/app/org.mozilla.firefox/x86_64/stable/*/files) ;;
+            *) echo "ERROR: unexpected Firefox deployment"; exit 1 ;;
+        esac
+        case "$RUNTIME_PATH" in
+            "$PROBE_PRIVATE_STORE"/runtime/*/x86_64/*/*/files) ;;
+            *) echo "ERROR: unexpected runtime deployment"; exit 1 ;;
+        esac
+        echo "PASS: independent Firefox and runtime"
+
+        echo "========== IPV4 ROUTES =========="
+        cat /proc/net/route
+
+        echo "========== IPV6 ROUTES =========="
+        cat /proc/net/ipv6_route
+
+        if [ -S "${XDG_RUNTIME_DIR}/bus" ] || [ -S /run/dbus/system_bus_socket ]; then
+            echo "ERROR: session bus socket is visible"
+            exit 1
+        fi
+
+        echo "PASS: session bus socket is absent"
+
+        export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus
+        export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus
+
+        echo "HOME=$HOME"
+        echo "XDG_CACHE_HOME=$XDG_CACHE_HOME"
+        echo "FIREFOX_PROFILE=$FIREFOX_PROFILE"
+
+        date "+%Y-%m-%d %H:%M:%S %Z %z"
+        locale charmap
+        if ! locale -a | awk -v want="$LANG" '\''
+            function norm(s) { s=tolower(s); gsub(/[-.]/,"",s); return s }
+            norm($0)==norm(want) { found=1 }
+            END { exit !found }
+        '\''; then
+            echo "ERROR: requested locale not available inside Flatpak: $LANG"
+            exit 1
+        fi
+        echo "PASS: requested Flatpak locale available"
+
+        echo "========== FIREFOX EXEC =========="
+
+        exec firefox \
+            --no-remote \
+            --new-instance \
+            --profile "$FIREFOX_PROFILE" \
+            about:blank
+    '

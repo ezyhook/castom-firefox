@@ -1,0 +1,59 @@
+{
+    "log": {
+        "level": "warn",
+        "timestamp": true
+    },
+    "dns": {
+        "servers": [
+            {
+                "type": "https",
+                "tag": "remote-dns",
+                "server": "1.1.1.1",
+                "server_port": 443,
+                "path": "/dns-query",
+                "tls": {
+                    "enabled": true,
+                    "server_name": "cloudflare-dns.com"
+                },
+                "detour": "upstream"
+            }
+        ],
+        "final": "remote-dns",
+        "strategy": "prefer_ipv4"
+    },
+    "inbounds": [
+        {
+            "type": "socks",
+            "tag": "firefox-in",
+            "listen": "127.0.0.1",
+            "listen_port": 1100
+        }
+    ],
+    "outbounds": [
+        {
+            "type": "socks",
+            "tag": "upstream",
+            "server": "127.0.0.1",
+            "server_port": 1099,
+            "version": "5",
+            "network": "tcp"
+        }
+    ],
+    "route": {
+        "rules": [
+            {
+                "inbound": "firefox-in",
+                "network": "udp",
+                "action": "reject"
+            },
+            {
+                "inbound": "firefox-in",
+                "action": "resolve",
+                "server": "remote-dns",
+                "strategy": "prefer_ipv4"
+            }
+        ],
+        "final": "upstream",
+        "default_domain_resolver": "remote-dns"
+    }
+}

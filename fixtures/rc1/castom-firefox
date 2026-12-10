@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+if [[ "$EUID" == 0 ]]; then echo 'Run as desktop user' >&2; exit 1; fi
+case "${1:-manager}" in
+  manager) if (( $# )); then shift; fi; exec "$DIR/v5.6/start-manager.sh" "$@" ;;
+  version|--version) [[ $# == 1 ]]; cat "$DIR/VERSION" ;;
+  status|journal|idle|stop|start|ping) exec /usr/bin/python3 "$DIR/v5.5/client.py" "$@" ;;
+  updates) shift; exec /usr/bin/python3 "$DIR/v5.7/updates.py" "$@" ;;
+  *) echo 'Usage: castom-firefox [manager [PROFILE [edit|status|stop]]|version|ping|start/stop/status/journal/idle PROFILE|updates ...]' >&2; exit 2 ;;
+esac

@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from dns_settings import settings
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent / 'profiles-v4'
+LEGACY = HERE.parent / 'profiles'
+TEMPLATE = HERE / 'dns-template.json'
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def name_check(name):
+    require(re.fullmatch(r'[a-z][a-z0-9-]{0,19}', name), 'Invalid profile name (a-z, 0-9, hyphen; max 20)')
+    require(name != 'test', 'test is reserved for the existing v2 launcher')
+    return name
+
+
+def normalized_locale(value):
+    return re.sub(r'[-.]', '', value.lower())
+
+
+def validate(c, name):
+    base={'name','timezone','locale','browser_language','gateway_port'}
+    require(type(c) is dict and set(c) in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    settings(c)
+    require(c['name'] == name_check(name), 'Profile name mismatch')
+    require(isinstance(c['timezone'], str) and re.fullmatch(r'[A-Za-z0-9_+/-]+', c['timezone']), 'Invalid timezone')
+    ZoneInfo(c['timezone'])
+    require(isinstance(c['locale'], str) and re.fullmatch(r'[a-z]{2,3}_[A-Z]{2}\.UTF-8', c['locale']), 'Expected locale like en_GB.UTF-8')
+    require(isinstance(c['browser_language'], str) and re.fullmatch(r'[a-z]{2,3}(?:-[A-Z]{2})?', c['browser_language']), 'Invalid browser language')
+    require(type(c['gateway_port']) is int and 1101 <= c['gateway_port'] <= 1199, 'Gateway port must be 1101..1199 (1100 reserved for v2)')
+    if 'proxy_id' in c:
+        require(isinstance(c['proxy_id'],str) and re.fullmatch(r'[0-9a-f]{32}', c['proxy_id']), 'Invalid proxy ID')
+    else:
+        require(type(c['upstream_port']) is int and c['upstream_port'] in (1096,1099), 'Invalid legacy upstream')
+    return c
+
+
+def read_json(p):
+    return json.loads(p.read_text(encoding='utf-8'))
+
+
+def write_json(p, value):
+    p.write_text(json.dumps(value, indent=4) + '\n', encoding='utf-8')
+    p.chmod(0o600)
+
+
+def gateway(c):
+    if 'proxy_id' in c:
+        value={'managed': 'v5.4 runtime gateway', 'proxy_id': c['proxy_id']}
+        if 'dns' in c:
+            value.update(dns=c['dns'],ip_mode=c['ip_mode'])
+        return value
+    value = read_json(TEMPLATE)
+    value['inbounds'][0]['listen_port'] = c['gateway_port']
+    value['outbounds'][0]['server_port'] = c['upstream_port']
+    return value
+
+
+def check_port(c):
+    for p in [*ROOT.glob('*/config.json'), *LEGACY.glob('*/config.json')]:
+        if p.parent == ROOT / c['name']:
+            continue
+        other = read_json(p)
+        require(other.get('gateway_port') != c['gateway_port'], f'Gateway port already assigned to {p.parent.name}')
+
+
+def profile_dir(name):
+    p = ROOT / name_check(name)
+    require(p.is_dir() and not p.is_symlink(), f'Profile missing or symlink: {name}')
+    return p
+
+
+def load(name):
+    p = profile_dir(name)
+    require(not (p / '.v51-edit-pending').exists(), 'Interrupted edit: run v5.5/manage.py recover NAME')
+    c = validate(read_json(p / 'config.json'), name)
+    check_port(c)
+    require(read_json(p / 'sing-box-dns.json') == gateway(c), 'DNS configuration differs from managed template')
+    home = p / 'home'
+    require(home.is_dir() and home.resolve() == home, 'Profile HOME missing or symlink')
+    require((home / 'firefox').is_dir() and (home / 'firefox').resolve() == home / 'firefox', 'Firefox profile missing or symlink')
+    return c, home
+
+
+def preferences(c, home):
+    lang = c['browser_language']
+    prefs = {
+        'intl.accept_languages': lang + (',' + lang.split('-')[0] if '-' in lang else ''),
+        'intl.locale.requested': lang,
+        'privacy.resistFingerprinting': False,
+        'network.proxy.type': 1,
+        'network.proxy.socks': '127.0.0.1',
+        'network.proxy.socks_port': 1080,
+        'network.proxy.socks_version': 5,
+        'network.proxy.socks_remote_dns': True,
+        'network.proxy.socks5_remote_dns': True,
+        'network.proxy.no_proxies_on': '',
+        'network.proxy.http': '',
+        'network.proxy.ssl': '',
+        'network.trr.mode': 5,
+        'network.dns.disablePrefetch': True,
+        'network.prefetch-next': False,
+        'network.http.speculative-parallel-limit': 0,
+        'network.http.http3.enable': False,
+        'network.offline-mirrors-connectivity': False,
+        'network.manage-offline-status': False,
+        'media.peerconnection.enabled': False,
+        'browser.shell.checkDefaultBrowser': False,
+        'browser.startup.page': 0,
+        'browser.startup.homepage': 'about:blank',
+        'browser.aboutwelcome.enabled': False,
+        'browser.download.folderList': 2,
+        'browser.download.dir': str(home / 'Downloads'),
+        'browser.download.useDownloadDir': True,
+        'datareporting.healthreport.uploadEnabled': False,
+        'toolkit.telemetry.enabled': False,
+    }
+    return '// Managed by castom_firefox v4. Do not edit directly.\n' + ''.join(
+        f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k,v in prefs.items())
+
+
+def policy_args(args):
+    dns=getattr(args,'dns',None)
+    mode=getattr(args,'ip_mode',None)
+    if dns is None and mode is None: return {}
+    if dns is None or mode is None: raise ValueError('Specify both DNS and IP mode')
+    value=json.loads(dns) if isinstance(dns,str) else dns
+    settings({'dns':value,'ip_mode':mode})
+    return {'dns':value,'ip_mode':mode}
+
+
+def create(args):
+    c = validate({'name':args.name, 'timezone':args.timezone, 'locale':args.locale,
+                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args)}, args.name)
+    installed = subprocess.check_output(['locale','-a'], text=True).splitlines()
+    require(normalized_locale(c['locale']) in {normalized_locale(x) for x in installed}, 'Requested locale missing on host')
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    require(ROOT.resolve() == ROOT, 'profiles directory must not be a symlink')
+    final = ROOT / args.name
+    with (ROOT / '.v4-create.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        require(not final.exists() and not final.is_symlink(), 'Profile directory already exists; refusing overwrite')
+        check_port(c)
+        tmp = Path(tempfile.mkdtemp(prefix='.v4-new-', dir=ROOT))
+        try:
+            for sub in ('firefox', 'Downloads', '.config', '.cache', '.local/share', '.local/state'):
+                (tmp / 'home' / sub).mkdir(mode=0o700, parents=True, exist_ok=True)
+            write_json(tmp/'config.json', c)
+            write_json(tmp/'sing-box-dns.json', gateway(c))
+            user = tmp/'home/firefox/user.js'
+            user.write_text(preferences(c, final/'home'), encoding='utf-8')
+            user.chmod(0o600)
+            tmp.rename(final)
+        finally:
+            if tmp.exists():
+                shutil.rmtree(tmp)
+    print(f'CREATED: {final}')
+    print(json.dumps(c, indent=4))
+
+
+def main():
+    os.umask(0o077)
+    require(os.getuid() != 0, 'Run as normal user')
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest='command', required=True)
+    p = subs.add_parser('create')
+    p.add_argument('name'); p.add_argument('--timezone', required=True)
+    p.add_argument('--locale', required=True); p.add_argument('--language', required=True)
+    p.add_argument('--port', type=int, required=True)
+    p.add_argument('--proxy', required=True)
+    p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
+    for action in ('read','prefs','inspect'):
+        subs.add_parser(action).add_argument('name')
+    subs.add_parser('list')
+    args = parser.parse_args()
+    if args.command == 'create':
+        create(args)
+    elif args.command == 'list':
+        for p in sorted(ROOT.glob('*/config.json')):
+            c, _ = load(p.parent.name)
+            print(f"{c['name']}\t{c['timezone']}\t{c['locale']}\t{c['gateway_port']}\tproxy={c.get('proxy_id',c.get('upstream_port'))}")
+    else:
+        c, home = load(args.name)
+        if args.command == 'inspect':
+            print(json.dumps({'home':str(home),'config':c}))
+        elif args.command == 'read':
+            require('\n' not in str(home), 'Invalid HOME path')
+            print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), sep='\n')
+        else:
+            user = home/'firefox/user.js'
+            require(not user.is_symlink() and user.read_text(encoding='utf-8') == preferences(c, home), 'Managed user.js changed or missing; refusing launch')
+            print('PASS: managed Firefox preferences')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f'ERROR: {exc}')

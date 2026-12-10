@@ -1,0 +1,194 @@
+#!/usr/bin/python3 -I
+"""Explicit root actions for RC3. No downloaded executable is run as root."""
+import contextlib, fcntl, hashlib, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile, time
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+LIB=Path('/usr/local/lib/castom-firefoxd-v57')
+BASE=Path('/usr/local/lib/castom-firefox')
+BIN=BASE/'bin/sing-box'
+CONF=Path('/etc/castom-firefoxd-v52.json')
+UNIT=Path('/etc/systemd/system/castom-firefoxd.service')
+DROP=UNIT.with_name(UNIT.name+'.d')
+SERVICE=UNIT.name
+RUN=Path('/run/castom-firefoxd')
+PIN=Path('/sys/fs/bpf/castom_firefoxd_v55')
+ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'}
+MAX=150*1024*1024
+EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1'}
+# Pinned against the controller already verified on Ubuntu, not a mutable manifest.
+PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
+UNIT_DATA=b'''[Unit]
+Description=Castom Firefox restricted network controller
+After=local-fs.target
+RequiresMountsFor=/sys/fs/bpf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/castom-firefoxd-v57/daemon.py
+User=root
+Group=root
+UMask=0077
+RuntimeDirectory=castom-firefoxd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
+'''
+
+def need(ok,msg):
+    if not ok:raise ValueError(msg)
+
+def sha(data):return hashlib.sha256(data).hexdigest()
+def exists(p):return os.path.lexists(p)
+
+def protected(p,directory=False):
+    for i in (p,*p.parents):
+        st=i.lstat();want_dir=i!=p or directory
+        need((stat.S_ISDIR(st.st_mode) if want_dir else stat.S_ISREG(st.st_mode)) and st.st_uid==0 and not st.st_mode&0o022,'Unsafe privileged path: '+str(i))
+    return p
+
+def run(tool,*args):
+    exe=shutil.which(tool,path=ENV['PATH']);need(exe,'Missing '+tool)
+    return subprocess.run([exe,*map(str,args)],env=ENV,cwd='/',text=True,capture_output=True,check=True,timeout=90).stdout.strip()
+
+def read_file(path,owners,limit):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as f:
+        s=os.fstat(f.fileno());need(stat.S_ISREG(s.st_mode) and s.st_uid in owners and not s.st_mode&0o022 and 0<s.st_size<=limit,'Unsafe input: '+str(path));data=f.read(limit+1)
+    need(len(data)<=limit,'Input exceeds limit');return data
+
+def sources(uid):
+    out={}
+    for name,digest in PINS.items():
+        data=read_file(HERE/'payload/system/controller'/name,{uid,0},1024*1024)
+        need(sha(data)==digest,'Controller source mismatch: '+name);out[name]=data
+    return out
+
+def binary(path,uid,digest):
+    need(re.fullmatch(r'[0-9a-f]{64}',digest) and path.is_absolute() and path.resolve()==path,'Invalid binary path or checksum')
+    data=read_file(path,{uid,0},MAX)
+    need(len(data)>=64 and data[:6]==b'\x7fELF\x02\x01' and data[18:20]==b'\x3e\x00','Expected Linux amd64 ELF')
+    need(sha(data)==digest,'Sing-box checksum differs from explicit approval')
+    return data
+
+def put(p,data,mode):
+    protected(p.parent,True);need(not exists(p),'Refusing existing path: '+str(p))
+    fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,mode)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            os.fchmod(f.fileno(),mode);f.write(data);f.flush();os.fsync(f.fileno())
+    except BaseException:
+        p.unlink(missing_ok=True);raise
+
+def project_check(project,uid):
+    need(project.is_absolute() and project.resolve()==project and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(project)),'Invalid project path')
+    st=project.lstat();need(stat.S_ISDIR(st.st_mode) and st.st_uid==uid and not st.st_mode&0o022,'Unsafe project ownership')
+    need(read_file(project/'VERSION',{uid},100)==b'6.0-rc3\n','Expected RC3 project')
+
+def idle():
+    need(not run('systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service'),'Close all isolated browsers first')
+    need(not any(x.split()[0].startswith('castom-firefox') for x in run('ip','netns','list').splitlines() if x.strip()),'Existing profile namespace; clean up with controller first')
+    if (RUN/'runs').exists():need(not any((RUN/'runs').iterdir()),'Controller still has session markers')
+    if PIN.exists():need(not any(PIN.iterdir()),'Controller still has BPF pins')
+
+def prerequisites():
+    need(os.uname().machine=='x86_64','x86_64 required')
+    v=re.match(r'systemd (\d+)',run('systemctl','--version'));need(v and int(v.group(1))>=257,'systemd >= 257 required')
+    for path,fs in (('/sys/fs/cgroup','cgroup2'),('/sys/fs/bpf','bpf')):need(run('findmnt','-n','-o','FSTYPE','--mountpoint',path)==fs,fs+' must be mounted')
+    for tool in ('clang','bpftool','ip','ss','socat','curl','setpriv','systemd-run'):need(shutil.which(tool,path=ENV['PATH']),'Missing '+tool)
+
+def fresh_guard():
+    need(run('systemctl','show',SERVICE,'-p','LoadState','--value')=='not-found','Controller already installed; no replacement performed')
+    for p in (LIB,BASE,CONF,UNIT,DROP,RUN,PIN,*[LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
+        need(not exists(p),'Existing Castom Firefox path: '+str(p))
+    idle()
+
+def api(uid):
+    snippet='''import json,socket,struct,sys
+with socket.socket(socket.AF_UNIX) as s:
+ s.settimeout(2);s.connect('/run/castom-firefoxd/control.sock');assert struct.unpack('3i',s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]==0
+ s.sendall(b'{"op":"ping"}\\n');r=json.loads(s.makefile('rb').readline(65537));assert r['ok'];v=r['result'];assert v['uid']==int(sys.argv[1]);assert all(v.get(k)==x for k,x in json.loads(sys.argv[2]).items())'''
+    user=pwd.getpwuid(uid)
+    for _ in range(40):
+        try:run('setpriv',f'--reuid={uid}',f'--regid={user.pw_gid}','--init-groups','--','/usr/bin/python3','-I','-c',snippet,str(uid),json.dumps(EXPECTED));return
+        except subprocess.CalledProcessError:time.sleep(.25)
+    raise ValueError('Controller API verification failed')
+
+def install(project,uid,binpath,digest):
+    project_check(project,uid)
+    need(json.loads(read_file(project/'fresh-install.json',{uid},4096))=={'origin':'fresh','uid':uid},'Expected fresh staged project')
+    prerequisites();fresh_guard();code=sources(uid);data=binary(binpath,uid,digest)
+    for parent in (LIB.parent,CONF.parent,UNIT.parent):protected(parent,True)
+    created=[];files=[];started=False
+    def directory(p):p.mkdir(mode=0o755);created.append(p);p.chmod(0o755)
+    def file(p,d,m):put(p,d,m);files.append(p)
+    try:
+        directory(LIB);directory(BASE);directory(BIN.parent)
+        for name,value in code.items():file(LIB/name,value,0o644)
+        file(BIN,data,0o755)
+        # Compile from the verified root-owned source, not a user writable source.
+        includes=['-I/usr/include']
+        if Path('/usr/include/x86_64-linux-gnu').is_dir():includes.append('-I/usr/include/x86_64-linux-gnu')
+        obj=LIB/'filter.o';files.append(obj)
+        run('clang','-target','bpfel','-O2','-g','-Wall','-Wextra','-Werror',*includes,'-c',LIB/'filter.c','-o',obj);obj.chmod(0o644)
+        file(CONF,(json.dumps({'uid':uid,'project':str(project)})+'\n').encode(),0o600)
+        file(UNIT,UNIT_DATA,0o644)
+        run('systemctl','daemon-reload');started=True;run('systemctl','enable','--now',SERVICE);api(uid)
+    except BaseException:
+        # If stopping fails or sessions appeared, retain files for recovery.
+        try:
+            if started:run('systemctl','disable','--now',SERVICE);idle()
+        except BaseException:
+            print('REVIEW: controller stop/cleanup not verified; installed files retained',file=sys.stderr);raise
+        for p in reversed(files):p.unlink(missing_ok=True)
+        for p in reversed(created):p.rmdir()
+        # The runtime/PIN paths were absent beforehand. Never remove live data.
+        if started:
+            for p in (RUN/'control.sock',RUN/'update.lock'):
+                if exists(p):p.unlink()
+            for p in (RUN/'runs',RUN,PIN):
+                if exists(p):p.rmdir()
+        run('systemctl','daemon-reload');raise
+    print('PASS: fresh controller installed, API verified; dedicated sing-box copied, not executed as root')
+
+def installed(project,uid):
+    project_check(project,uid)
+    c=json.loads(protected(CONF).read_text());need(c=={'uid':uid,'project':str(project)},'Controller belongs to a different project or user')
+    for name,digest in PINS.items():need(sha(protected(LIB/name).read_bytes())==digest,'Unexpected controller source: '+name)
+    protected(LIB/'filter.o');protected(BIN)
+    need(str(LIB/'daemon.py') in run('systemctl','show',SERVICE,'-p','ExecStart','--value'),'Unexpected controller unit')
+
+@contextlib.contextmanager
+def system_lock():
+    protected(RUN,True);fd=os.open(RUN/'update.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        st=os.fstat(fd);need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077,'Unsafe controller lock');fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);yield
+    finally:os.close(fd)
+
+def deactivate(project,uid):
+    installed(project,uid)
+    with system_lock():idle();run('systemctl','disable','--now',SERVICE);idle()
+    print('PASS: controller disabled; code, profiles, credentials and Flatpak retained')
+
+def enable(project,uid):
+    installed(project,uid);idle();run('systemctl','enable','--now',SERVICE);api(uid);print('PASS: controller enabled; API verified')
+
+def main():
+    need(os.getuid()==0,'Use sudo explicitly');uid=int(os.environ.get('SUDO_UID','0'));need(uid>0 and pwd.getpwuid(uid).pw_gid>0,'Run sudo from desktop user')
+    os.umask(0o077)
+    args=sys.argv[1:];need(len(args) in (2,4),'Usage: system-setup.py install PROJECT BINARY SHA256 | disable PROJECT | enable PROJECT')
+    action,project=args[:2];project=Path(project)
+    if action=='install' and len(args)==4:install(project,uid,Path(args[2]),args[3])
+    elif action=='disable' and len(args)==2:deactivate(project,uid)
+    elif action=='enable' and len(args)==2:enable(project,uid)
+    else:raise ValueError('Unexpected operation')
+
+if __name__=='__main__':
+    try:main()
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:raise SystemExit('ERROR: '+str(e))

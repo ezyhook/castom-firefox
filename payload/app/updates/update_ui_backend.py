@@ -1,0 +1,157 @@
+"""Component-specific update workflow; root code remains unchanged."""
+
+import sys as _cf_sys
+from pathlib import Path as _CfPath
+_cf_i18n_path = str(_CfPath(__file__).resolve().parent.parent / "ui")
+if _cf_i18n_path not in _cf_sys.path: _cf_sys.path.insert(0, _cf_i18n_path)
+from cf_i18n import tr
+import datetime, hashlib, json, os, re, shutil, subprocess, sys, uuid
+from pathlib import Path
+import updates as u
+from update_guard import guard
+
+COMPONENTS=('firefox','singbox','flatpak')
+PREV=u.BIN.with_name('sing-box.previous')
+CAND=u.BIN.with_name('sing-box.candidate')
+
+def version(text):
+    m=re.search(r'^\s*Version:\s*(.+)$',text,re.M)
+    return m.group(1).strip() if m else tr('не указана')
+
+def previous_firefox(f):
+    try:
+        old=json.loads((u.HERE/'stage'/u.ROLLBACK_RECORD).read_text())
+        if isinstance(old,dict) and old.get('installation')=='castom-firefox-private' and old['ref']==f['ref'] and old['origin']==f['origin'] and u.HEX.fullmatch(old['commit']):
+            return old['commit']
+    except (OSError,ValueError,TypeError,KeyError):pass
+    return None
+
+def remote_commit(origin,ref):
+    digest=u.command('/usr/bin/flatpak','remote-info','--user','--show-commit',origin,ref,timeout=90)
+    u.need(u.HEX.fullmatch(digest),tr('Некорректный удалённый commit'))
+    return digest
+
+def newer(current,available):
+    return bool(u.VERSION.fullmatch(current) and u.VERSION.fullmatch(available) and tuple(map(int,available.split('.')))>tuple(map(int,current.split('.'))))
+
+def component_info(kind,online=False):
+    u.need(kind in COMPONENTS,tr('Неизвестный компонент'))
+    if kind=='firefox':
+        f=u.info(); prev=previous_firefox(f)
+        installed=version(u.command('/usr/bin/flatpak','info','--user',u.APP_REF))
+        rows={'Установленная версия':installed,'Commit':f['commit'],'Runtime':f['runtime'],'Предыдущий commit':prev or tr('нет')}
+        d=dict(rows=rows,update=False,rollback=bool(prev and prev!=f['commit']),checked=online)
+        if online:
+            remote=remote_commit(f['origin'],f['ref']);rows['Доступный commit']=remote
+            # Display a version if Flathub exposes it, but commit remains authoritative.
+            try:rows['Доступная версия']=version(u.command('/usr/bin/flatpak','remote-info','--user',f['origin'],f['ref'],timeout=90))
+            except Exception:rows['Доступная версия']=tr('не указана')
+            d['update']=remote!=f['commit']
+        return d
+    if kind=='singbox':
+        ready=u.controller().get('updates')=='5.7'
+        current=u.sb_version(u.BIN) if ready else tr('не установлен')
+        old=u.sb_version(PREV) if ready and PREV.is_file() else None
+        rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(u.BIN),'Канал':'Stable · Linux amd64'}
+        d=dict(rows=rows,update=False,rollback=bool(old),checked=online,ready=ready)
+        if online and ready:
+            a=u.latest();rows['Доступная версия']=a['version'];d['update']=newer(current,a['version']);d['target']=a['version']
+        return d
+    f=u.info(); ref='runtime/'+f['runtime']
+    origin=u.command('/usr/bin/flatpak','info','--user','--show-origin',ref)
+    u.need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',origin),tr('Некорректный remote'))
+    commit=u.command('/usr/bin/flatpak','info','--user','--show-commit',ref)
+    u.need(u.HEX.fullmatch(commit),tr('Некорректный runtime commit'))
+    rows={'Runtime Firefox':f['runtime'],'Commit':commit,'Источник':origin}
+    d=dict(rows=rows,update=False,rollback=False,checked=online)
+    if online:
+        remote=remote_commit(origin,ref);rows['Доступный commit']=remote;d['update']=remote!=commit
+    return d
+
+def check(kind,online=False):
+    with u.operation():return component_info(kind,online)
+
+def profiles():
+    from backend import valid_name
+    return sorted(p.parent.name for p in (u.PROJECT/'profiles-v4').glob('*/config.json') if valid_name(p.parent.name))
+
+def backup_path():
+    return u.PROJECT/'backups'/('before-firefox-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.cfbackup')
+
+def backup_update(path,password):
+    sys.path.insert(0,str(u.PROJECT/'app/storage'))
+    import backup
+    backup.password_bytes(password)
+    result=backup.backup_then_update(path,password)
+    return tr('Проверенная резервная копия: ')+str(path)+"\n"+str(result)
+
+def terminal_args(args):
+    # Only explicit terminal implementations whose child lifetime can be awaited.
+    for exe,flags in (('/usr/bin/gnome-terminal',['--wait','--']),('/usr/bin/alacritty',['-e']),('/usr/bin/xterm',['-e'])):
+        if os.access(exe,os.X_OK):return [exe,*flags,*map(str,args)]
+    raise ValueError(tr('Нужен gnome-terminal, alacritty или xterm для системной авторизации / подтверждения Flatpak.'))
+
+def terminal(args):
+    # No shell interpolation, no password in argv or environment. Native sudo prompt.
+    r=subprocess.run(terminal_args(args),cwd=u.PROJECT,check=False)
+    u.need(r.returncode==0,tr('Операция в терминале отменена или завершилась ошибкой'))
+
+def admin(action,*args):
+    u.need(action in ('stage','activate','rollback'),tr('Неизвестная административная операция'))
+    if action=='stage':u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
+    else:u.need(not args,tr('Лишние аргументы'))
+    terminal(['/usr/bin/sudo','/usr/bin/python3','-I',u.ADMIN,action,*args])
+
+def digest(path):
+    u.need(path.is_file() and not path.is_symlink(),tr('Отсутствует ожидаемый бинарник: ')+str(path))
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
+    return h.hexdigest()
+
+def singbox_update(name,target,progress=lambda _:None):
+    u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
+    with u.operation(),guard(exclusive=True):
+        u.all_idle();u.need(u.controller().get('updates')=='5.7',tr('Нужен контроллер v5.7'))
+        u.need(newer(u.sb_version(u.BIN),target),tr('Новой стабильной версии нет'))
+        progress(tr('Загрузка и проверка конфигураций…'));log=u.prepare()
+        meta=json.loads((u.stage_dir()/'manifest.json').read_text());sha=meta['binary_sha256']
+        u.need(meta['version']==target and u.HEX.fullmatch(sha),tr('Релиз изменился. Проверь обновления повторно.'))
+        u.need(digest(u.stage_dir()/'sing-box')==sha,tr('Кандидат изменён'))
+        original=digest(u.BIN)
+        progress(tr('Авторизация: установка кандидата…'));admin('stage',sha)
+        u.need(digest(CAND)==sha,tr('Регистрация кандидата не подтверждена'))
+        progress(tr('Защищённый сетевой тест…'));tested=u.trial(name)
+        u.need('PASS: protected candidate gateway; all six BPF filters;' in tested,tr('Защищённый тест не подтверждён'))
+        u.need(digest(CAND)==sha and digest(u.BIN)==original,tr('Бинарник изменился во время теста'))
+        progress(tr('Авторизация: активация кандидата…'));admin('activate')
+        u.need(digest(u.BIN)==sha and digest(PREV)==original and not CAND.exists(),tr('Активация не подтверждена; проверь состояние'))
+        return log.split('\nRun explicitly:')[0]+'\n'+tested.split('\nTo activate:')[0]+tr('\nPASS: новая версия активирована, предыдущая сохранена.')
+
+def singbox_rollback():
+    with u.operation(),guard(exclusive=True):
+        u.all_idle();current,previous=digest(u.BIN),digest(PREV)
+        admin('rollback')
+        u.need(digest(u.BIN)==previous and digest(PREV)==current,tr('Откат не подтверждён'))
+        return tr('PASS: предыдущий sing-box восстановлен.')
+
+def flatpak_action(action):
+    with u.operation(),guard(exclusive=True):
+        if action=='cleanup':
+            u.all_idle(flatpak=True,all_apps=True)
+            # Native Flatpak transaction displays proposed removals and prompts before deleting.
+            terminal(u.flatpak_args('uninstall','--user','--unused'))
+            return tr('Диалог очистки Flatpak завершён. Проверь список компонентов; операция могла быть отменена.')
+        u.need(action in ('runtime','rollback'),tr('Неизвестная операция Flatpak'))
+        return u.flatpak_update(action)
+
+def runtimes():
+    with u.operation():return u.command('/usr/bin/flatpak','list','--user','--runtime','--columns=application,arch,branch,version,size')
+
+def allowed(kind,data,profile=None):
+    if not data:return False,False,tr('Сначала получи состояние компонента.')
+    ok=bool(data.get('checked') and data.get('update'))
+    reason=tr('Обновление доступно.') if ok else tr('Обновления не требуются.') if data.get('checked') else tr('Проверь наличие обновлений.')
+    if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужен выделенный sing-box и контроллер v5.7.')
+    elif kind=='singbox' and ok and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
+    return ok,bool(data.get('rollback')),reason

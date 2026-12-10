@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""RC3 installer: explicit stages; never operate on ordinary Firefox."""
+import argparse, ctypes, importlib.util, json, os, platform, pwd, re, shlex, shutil, stat, subprocess, sys, tempfile
+from pathlib import Path
+import helpers as h
+import migrate as rc2
+import check as baseline
+
+HERE=Path(__file__).resolve().parent
+OLD=b'6.0-rc2\n'; NEW=b'6.0-rc3\n'
+MARK='fresh-install.json'
+DATA=('profiles-v4','archives-v4','proxy-catalog','backups','v5.7')
+TOOLS='bash python3 flatpak ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate'.split()
+PKGS={
+ 'ubuntu':'python3 python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 flatpak bubblewrap socat iproute2 curl xdg-utils desktop-file-utils locales ca-certificates libglib2.0-bin util-linux linux-libc-dev libc6-dev clang bpftool gpg zstd'.split(),
+ 'arch':'python python-gobject gtk4 libsecret flatpak bubblewrap socat iproute2 curl xdg-utils desktop-file-utils glib2 glibc ca-certificates util-linux linux-api-headers clang llvm bpf gnupg zstd'.split()}
+PATH='/usr/sbin:/usr/bin:/sbin:/bin'
+
+def need(ok,msg):h.need(ok,msg)
+def os_id(path=Path('/etc/os-release')):
+    for line in path.read_text().splitlines():
+        if line.startswith('ID='):
+            vals=shlex.split(line[3:]);return vals[0] if len(vals)==1 else ''
+    return ''
+
+def run(*args,env=None,timeout=15):
+    return subprocess.run([str(x) for x in args],env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=True).stdout.strip()
+
+def dependencies():
+    issues=[]
+    def test(label,fn):
+        try: need(fn(),label);print('PASS:',label)
+        except (ValueError,OSError,subprocess.SubprocessError) as e:issues.append(label);print('MISSING/UNVERIFIED:',label,str(e))
+    distro=os_id(); print('OS:',distro,'DESKTOP:',os.environ.get('XDG_CURRENT_DESKTOP','unknown'))
+    test('Ubuntu or Arch',lambda:distro in PKGS)
+    test('x86_64',lambda:platform.machine()=='x86_64')
+    for tool in TOOLS:test(tool,lambda t=tool:shutil.which(t,path=PATH))
+    test('Python >= 3.11',lambda:sys.version_info>=(3,11))
+    def systemd_version():
+        match=re.match(r'systemd (\d+)',run('/usr/bin/systemctl','--version'))
+        return match and int(match.group(1))>=257
+    test('systemd >= 257 (PrivatePIDs)',systemd_version)
+    test('cgroup v2',lambda:run('/usr/bin/findmnt','-n','-o','FSTYPE','--mountpoint','/sys/fs/cgroup')=='cgroup2')
+    test('bpffs',lambda:run('/usr/bin/findmnt','-n','-o','FSTYPE','--mountpoint','/sys/fs/bpf')=='bpf')
+    test('curl HTTP/2',lambda: 'HTTP2' in run('/usr/bin/curl','-V').split())
+    test('GTK4 and Libsecret',lambda:run('/usr/bin/python3','-I','-c','import gi; gi.require_version("Gtk","4.0"); gi.require_version("Secret","1"); from gi.repository import Gtk,Secret; print("OK")')=='OK')
+    runtime=Path('/run/user')/str(os.getuid()); display=os.environ.get('WAYLAND_DISPLAY','')
+    test('Wayland socket',lambda:os.environ.get('XDG_RUNTIME_DIR')==str(runtime) and re.fullmatch(r'wayland-[0-9]{1,4}',display) and (runtime/display).is_socket())
+    test('user session bus',lambda:(runtime/'bus').is_socket())
+    try:
+        secret=run('/usr/bin/gdbus','call','--session','--dest','org.freedesktop.DBus','--object-path','/org/freedesktop/DBus','--method','org.freedesktop.DBus.NameHasOwner','org.freedesktop.secrets')
+        print('Secret Service:',secret,'(required for authenticated proxies; can be activated later)')
+    except (OSError,subprocess.SubprocessError):print('WARN: Secret Service not verified')
+    try: print('Directory handler:',run('/usr/bin/xdg-mime','query','default','inode/directory') or 'not configured')
+    except (OSError,subprocess.SubprocessError):print('WARN: directory handler not verified')
+    return issues
+
+def package_plan():
+    distro=os_id();need(distro in PKGS,'Unsupported distro')
+    if distro=='ubuntu':return [['/usr/bin/sudo','/usr/bin/apt-get','update'],['/usr/bin/sudo','/usr/bin/apt-get','install',*PKGS[distro]]]
+    return [['/usr/bin/sudo','/usr/bin/pacman','-Syu','--needed',*PKGS[distro]]]
+
+def project_path(value):
+    p=Path(os.path.abspath(os.path.expanduser(value)))
+    # Match the existing daemon's path grammar; do not silently follow symlinks.
+    need(p.resolve()==p and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(p)) and p!=Path('/'),'Project requires a physical absolute path without spaces')
+    return p
+
+def inspect(project):
+    h.owned_dir(project)
+    ver=h.read_local(project/'VERSION');need(ver is not None and ver[0] in (OLD,NEW),'Expected RC2 or RC3 VERSION')
+    for rel,expected in rc2.M['payload'].items():
+        if rel=='VERSION':continue
+        p=project/rel
+        value=h.read_local(p)
+        need(value is not None and h.digest(value[0])==expected,'Unexpected installed source: '+rel)
+        want_exec=(HERE/'payload'/rel).stat().st_mode&0o100
+        # RC2 preserved the old mode of this Python compatibility bridge.
+        # Every desktop entry invokes it via /usr/bin/python3; +x is optional.
+        need(rel=='v5.6/desktop_action.py' or not want_exec or value[1]&0o100,'Missing executable bit: '+rel)
+    marker=h.read_local(project/MARK)
+    if marker is not None:
+        need(json.loads(marker[0])=={'origin':'fresh','uid':os.getuid()},'Invalid fresh-install marker')
+        need(ver[0]==NEW,'Fresh project cannot be rolled back to RC2')
+    return ver,marker is not None
+
+def fresh(project):
+    h.owned_dir(project.parent)
+    need(not os.path.lexists(project),'Target already exists; no files replaced')
+    with tempfile.TemporaryDirectory(prefix='.cf6-rc3-',dir=project.parent) as tmp:
+        stage=Path(tmp)/'project';shutil.copytree(HERE/'payload',stage)
+        for p in (stage,*stage.rglob('*')):
+            p.chmod(0o700 if p.is_dir() or p.stat().st_mode&0o100 else 0o600)
+        h.write(stage/'VERSION',(NEW,0o600))
+        for name in DATA:(stage/name).mkdir(mode=0o700)
+        h.write(stage/MARK,(json.dumps({'origin':'fresh','uid':os.getuid()}).encode()+b'\n',0o600))
+        h.write(stage/'README-install.txt',((HERE/'README.md').read_bytes(),0o600))
+        inspect(stage)
+        # Atomic no-replace publish: no merge with unrelated projects.
+        libc=ctypes.CDLL(None,use_errno=True)
+        if libc.renameat2(-100,os.fsencode(stage),-100,os.fsencode(project),1):raise OSError(ctypes.get_errno(),os.strerror(ctypes.get_errno()))
+        h.syncdir(project.parent)
+    print('PASS: fresh application staged:',project)
+
+def change(project,action):
+    old,isfresh=inspect(project);need(not isfresh,'Fresh installation has no RC2 rollback')
+    target=NEW if action=='upgrade' else OLD
+    if old[0]==target:print('PASS: requested version already selected');return
+    h.backup(project,{'VERSION':old})
+    try:
+        h.write(project/'VERSION',(target,old[1]))
+        need(inspect(project)[0][0]==target,'Version change verification failed')
+    except BaseException:
+        h.write(project/'VERSION',old);raise
+    print('PASS: version selected:',target.decode().strip())
+
+def load_private(project):
+    path=project/'app/core/private-flatpak.py'
+    spec=importlib.util.spec_from_file_location('cf_private_install',path);mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+
+def flatpak_verify(project):
+    mod=load_private(project);store,env=mod.store_env();mod.verify(store,env);print('PASS: independent Firefox and runtime:',store)
+
+def flatpak_install(project):
+    # Only for a known, verified application tree; never call default installation.
+    inspect(project)
+    home=Path(pwd.getpwuid(os.getuid()).pw_dir)
+    store=home/'.local/share/castom-firefox/flatpak'
+    need(store.resolve()==store,'Private store path contains symlink')
+    xdg=Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')
+    ordinary=(xdg/'flatpak').resolve();default=(home/'.local/share/flatpak').resolve()
+    for p in (ordinary,default):need(not (p==store or p in store.parents or store in p.parents),'Private store overlaps ordinary store')
+    new_store=not os.path.lexists(store)
+    if new_store:store.mkdir(mode=0o700,parents=True)
+    mod=load_private(project);store,env=mod.store_env()
+    try:mod.verify(store,env);print('PASS: private Firefox already installed');return
+    except (OSError,ValueError,subprocess.SubprocessError):pass
+    env={**env,'LC_ALL':'C.UTF-8'}
+    fp='/usr/bin/flatpak'
+    remotes='' if new_store else run(fp,'remotes','--user','--columns=name,url',env=env)
+    if remotes:
+        need(all(line.split()==['flathub','https://dl.flathub.org/repo/'] or line.split()==['flathub','https://dl.flathub.org/repo'] for line in remotes.splitlines()),'Unrecognized private remote; refusing to modify')
+    else:
+        subprocess.run([fp,'remote-add','--user','--if-not-exists','flathub','https://dl.flathub.org/repo/flathub.flatpakrepo'],env=env,check=True)
+    subprocess.run([fp,'install','--user','flathub',mod.REF],env=env,check=True)
+    mod.verify(store,env);print('PASS: independent Flatpak installed')
+
+def live_check(project):
+    for name,digest in rc2.M['live_root'].items():
+        state,msg=baseline.compare(baseline.ROOT_LIB/name,digest,0,True);need(state=='PASS','Root source differs: '+name+' '+msg)
+    baseline.safe_regular(baseline.ROOT_LIB/'filter.o',0,True)
+    baseline.ping()
+    exe=baseline.command('/usr/bin/systemctl','show','castom-firefoxd.service','-p','ExecStart','--value')
+    need(str(baseline.ROOT_LIB/'daemon.py') in exe,'Unexpected controller service path')
+    flatpak_verify(project)
+
+def desktop(project,action):
+    inspect(project)
+    subprocess.run(['/usr/bin/python3','-B',project/'app/ui/desktop_entries.py',action],check=True)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    g=p.add_mutually_exclusive_group(required=True)
+    for opt in ('check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','regression','prepare-sing-box'):
+        g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
+    p.add_argument('--project',default=str(HERE.parent));p.add_argument('--binary');a=p.parse_args()
+    need(os.getuid()!=0,'Run as normal desktop user; use system-setup.py for explicit root operations');os.umask(0o077)
+    rc2.verify_package()
+    if a.action in ('test','regression'):
+        os.execv(sys.executable,[sys.executable,'-B',str(HERE/('test_installer.py' if a.action=='test' else 'test_current.py'))])
+    if a.action=='dependencies':
+        for command in package_plan():print(shlex.join(command))
+        return
+    if a.action=='install-deps':
+        commands=package_plan()
+        for command in commands:print(shlex.join(command),flush=True)
+        need(input('Install listed packages (Arch: full system upgrade)? Type INSTALL: ')=='INSTALL','Cancelled')
+        for command in commands:subprocess.run(command,check=True)
+        return
+    project=project_path(a.project)
+    if a.action=='check':
+        problems=dependencies()
+        if project.exists():
+            v,isfresh=inspect(project);print('STATE:',v[0].decode().strip(),'FRESH:',isfresh)
+            if baseline.ROOT_LIB.exists():live_check(project);print('PASS: controller and private deployment')
+            else:print('PENDING: fresh controller installation')
+        else:print('PENDING: fresh target does not exist:',project)
+        need(not problems,'Missing or unverified requirements: '+', '.join(problems));print('PASS: read-only installer check');return
+    if a.action=='fresh':
+        need(not baseline.ROOT_LIB.exists(),'Existing controller detected; use --upgrade, not --fresh')
+        need(not dependencies(),'Resolve dependencies before staging a fresh installation')
+        fresh(project);return
+    if a.action=='prepare-sing-box':
+        inspect(project);flatpak_verify(project);need(a.binary,'Specify --binary /absolute/path/to/trusted/sing-box')
+        binary=Path(a.binary).resolve(strict=True)
+        spec=importlib.util.spec_from_file_location('cf_offline',project/'app/updates/offline_sandbox.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+        before=baseline.sha(binary);print('PASS: sandboxed sing-box version:',mod.version(binary))
+        mod.run(binary,'check',project/'system/controller/dns-template.json');print('PASS: offline template check')
+        need(before==baseline.sha(binary),'Binary changed during check')
+        print('SHA256:',before);print('Use explicit sudo command:');print(shlex.join(['sudo','/usr/bin/python3','-I',str(HERE/'system-setup.py'),'install',str(project),str(binary),before]));return
+    with h.lock():
+        rc2.idle(project)
+        if a.action in ('upgrade','rollback'):
+            inspect(project);live_check(project);rc2.idle(project);change(project,a.action)
+        elif a.action=='flatpak':flatpak_install(project)
+        elif a.action in ('deactivate','reactivate'):
+            inspect(project)
+            word='DEACTIVATE' if a.action=='deactivate' else 'REACTIVATE'
+            need(input(f'{word} Castom Firefox controller and launchers, keep all data? Type {word}: ')==word,'Cancelled')
+            subprocess.run(['/usr/bin/sudo','/usr/bin/python3','-I',str(HERE/'system-setup.py'),'disable' if a.action=='deactivate' else 'enable',str(project)],check=True)
+            desktop(project,'uninstall' if a.action=='deactivate' else 'sync')
+        elif a.action in ('desktop','remove-launchers'):desktop(project,'sync' if a.action=='desktop' else 'uninstall')
+
+if __name__=='__main__':
+    try:main()
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:raise SystemExit('ERROR: '+str(e))

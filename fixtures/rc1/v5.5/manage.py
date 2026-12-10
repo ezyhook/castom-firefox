@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Offline profile maintenance; never run as root."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import tempfile
+import uuid
+from datetime import datetime
+from pathlib import Path
+from rpc import call
+from proxies import Catalogue
+
+HERE = Path(__file__).resolve().parent
+PROJECT = HERE.parent
+V4 = PROJECT / 'v4'
+ROOT = PROJECT / 'profiles-v4'
+ARCHIVE = PROJECT / 'archives-v4'
+BACKUPS = PROJECT / 'backups' / 'v55-configs'
+FILES = ('config.json', 'sing-box-dns.json', 'home/firefox/user.js')
+MARKER = '.v51-edit-pending'
+ID = re.compile(r'([a-z][a-z0-9-]{0,19})--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def patched():
+    if not V4.exists() and not (PROJECT / "v5.1").exists():
+        return  # Fresh standalone installation: no legacy launcher.
+    for name in ('start.sh', 'network.sh', 'profile.py'):
+        require(digest(V4 / name) == digest(PROJECT / 'v5.1' / 'patch' / name),
+                'Install v5.1 backend patch first: ' + name)
+
+
+def model():
+    spec = importlib.util.spec_from_file_location('cf_profile', HERE / 'profile.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(path.is_dir() and path.resolve() == path, 'Unsafe directory: ' + str(path))
+    return path
+
+
+def regular(path):
+    require(path.is_file() and path.resolve() == path, 'Unsafe or missing file: ' + str(path))
+    return path
+
+
+def command(args):
+    return subprocess.check_output(args, text=True, timeout=30)
+
+
+@contextlib.contextmanager
+def lock(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Busy lock: ' + str(path)) from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def idle(name):
+    call('idle', name=name)
+
+
+@contextlib.contextmanager
+def exclusive(name):
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    require(runtime.is_absolute(), 'Invalid runtime directory')
+    path = directory(runtime / ('castom-firefox4-' + name))
+    with lock(path / 'session.lock'), lock(path / 'network.lock'):
+        idle(name)
+        yield
+
+
+def identifier(name):
+    return name + '--' + datetime.now().strftime('%Y%m%dT%H%M%S') + '--' + uuid.uuid4().hex[:12]
+
+
+def syncdir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic(path, content, mode=0o600):
+    require(path.parent.resolve() == path.parent and not path.is_symlink(), 'Unsafe destination: ' + str(path))
+    fd, temp = tempfile.mkstemp(prefix='.v51-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+        syncdir(path.parent)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def encoded(data):
+    return (json.dumps(data, indent=4) + '\n').encode()
+
+
+def verified_files(m, path, name):
+    require(path.is_dir() and path.resolve() == path, 'Unsafe profile directory')
+    require(not (path / MARKER).exists(), 'Interrupted edit: recover first')
+    c = m.validate(json.loads(regular(path / FILES[0]).read_text()), name)
+    require(json.loads(regular(path / FILES[1]).read_text()) == m.gateway(c), 'Managed DNS config differs')
+    require(regular(path / FILES[2]).read_text() == m.preferences(c, ROOT / name / 'home'), 'Managed user.js differs')
+    return c
+
+
+def validate_target(m, c):
+    m.validate(c, c['name'])
+    m.check_port(c)
+    require(not command(['ss', '-H', '-ltn', f"sport = :{c['gateway_port']}"]).strip(), 'Gateway port already listening')
+    installed = command(['locale', '-a']).splitlines()
+    require(m.normalized_locale(c['locale']) in {m.normalized_locale(x) for x in installed}, 'Requested locale missing on host')
+    require(call('ping').get('version')=='5.5','Install v5.5 controller first')
+    if 'proxy_id' in c:
+        require(c['proxy_id'] in Catalogue().read(), 'Proxy missing from catalogue')
+    # Runtime configuration is validated in the restricted gateway before launch.
+
+
+def recover(path, name):
+    marker = regular(path / MARKER)
+    token = marker.read_text().strip()
+    require(ID.fullmatch(token) and ID.fullmatch(token)[1] == name, 'Invalid recovery marker')
+    backup = BACKUPS / token
+    if not backup.is_dir():
+        backup = PROJECT / 'backups' / 'v54-configs' / token
+    if not backup.is_dir():
+        backup = PROJECT / 'backups' / 'v51-configs' / token
+    for rel in FILES:
+        atomic(path / rel, regular(backup / rel).read_bytes())
+    marker.unlink()
+    syncdir(path)
+    print('RECOVERED:', path)
+
+
+def edit(m, args):
+    path = ROOT / args.name
+    old = verified_files(m, path, args.name)
+    policy=m.policy_args(args)
+    if not policy and 'dns' in old:
+        policy={'dns':old['dns'],'ip_mode':old['ip_mode']}
+    c = dict(name=args.name, timezone=args.timezone, locale=args.locale,
+             browser_language=args.language, gateway_port=args.port, proxy_id=args.proxy, **policy)
+    replace_config(m,path,old,c)
+
+def replace_config(m,path,old,c):
+    validate_target(m,c)
+    if c == old:
+        print('No changes')
+        return
+    token = identifier(c['name'])
+    backup = directory(BACKUPS / token)
+    for rel in FILES:
+        directory((backup / rel).parent)
+        atomic(backup / rel, regular(path / rel).read_bytes())
+    atomic(path / MARKER, (token + '\n').encode())
+    try:
+        for rel, content in zip(FILES, (encoded(c), encoded(m.gateway(c)), m.preferences(c, path / 'home').encode())):
+            atomic(path / rel, content)
+        (path / MARKER).unlink()
+        syncdir(path)
+    except BaseException:
+        recover(path,c['name'])
+        raise
+    print('UPDATED:', path, '\nBACKUP:', backup)
+
+
+def archive(m, name):
+    path = ROOT / name
+    verified_files(m, path, name)
+    destination = directory(ARCHIVE) / identifier(name)
+    require(not destination.exists(), 'Archive already exists')
+    path.rename(destination)
+    syncdir(ROOT); syncdir(ARCHIVE)
+    print('ARCHIVED:', destination)
+
+
+def restore(m, token):
+    match = ID.fullmatch(token)
+    require(match, 'Invalid archive ID')
+    name = m.name_check(match[1])
+    source = ARCHIVE / token
+    final = ROOT / name
+    require(not final.exists() and not final.is_symlink(), 'Profile name already exists')
+    c = verified_files(m, source, name)
+    validate_target(m, c)
+    source.rename(final)
+    syncdir(ROOT); syncdir(ARCHIVE)
+    print('RESTORED:', final)
+
+
+def main():
+    os.umask(0o077)
+    require(os.getuid() != 0, 'Run as normal user')
+    parser = argparse.ArgumentParser()
+    subs = parser.add_subparsers(dest='action', required=True)
+    for action in ('edit','create'):
+        p = subs.add_parser(action)
+        p.add_argument('name')
+        for key in ('timezone','locale','language','proxy'):
+            p.add_argument('--'+key, required=True)
+        p.add_argument('--port',required=True,type=int)
+        p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
+    legacy=subs.add_parser('legacy')
+    legacy.add_argument('name')
+    legacy.add_argument('--upstream',type=int,choices=(1096,1099),required=True)
+    for action in ('archive', 'restore', 'recover','v54'):
+        subs.add_parser(action).add_argument('name')
+    args = parser.parse_args()
+    patched()
+    m = model()
+    name = args.name
+    if args.action == 'restore':
+        match = ID.fullmatch(name)
+        require(match, 'Invalid archive ID')
+        name = match[1]
+    m.name_check(name)
+    directory(ROOT)
+    with exclusive(name), Catalogue().locked():
+        if args.action == 'create':
+            c = dict(name=name,timezone=args.timezone,locale=args.locale,browser_language=args.language,gateway_port=args.port,proxy_id=args.proxy, **m.policy_args(args))
+            validate_target(m,c)
+            m.create(args)
+            return
+        with lock(ROOT / '.v4-create.lock'):
+            maintenance(m,args,name)
+
+def maintenance(m,args,name):
+    if args.action=='edit':
+        edit(m,args)
+    elif args.action=='archive':
+        archive(m,name)
+    elif args.action=='restore':
+        restore(m,args.name)
+    elif args.action=='v54':
+        path=ROOT/name
+        old=verified_files(m,path,name)
+        c=dict(old)
+        c.pop('dns',None); c.pop('ip_mode',None)
+        replace_config(m,path,old,c)
+    elif args.action=='legacy':
+        path=ROOT/name
+        old=verified_files(m,path,name)
+        c=dict(old)
+        c.pop('proxy_id',None)
+        c.pop('dns',None); c.pop('ip_mode',None)
+        c['upstream_port']=args.upstream
+        replace_config(m,path,old,c)
+    else:
+        recover(m.profile_dir(name),name)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        raise SystemExit('ERROR: ' + str(exc))
