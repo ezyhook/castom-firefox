@@ -7,7 +7,9 @@ owners.
 
 This source package does not bundle Firefox, its Flatpak runtime, sing-box, or
 other upstream executables. These components are installed separately or obtained
-through the documented update workflow. Their own licenses and notices apply.
+through the documented installer or update workflow. RC4 downloads a pinned
+official sing-box archive during installation; it does not redistribute the
+archive in this source package. Their own licenses and notices apply.
 
 Major external components include:
 

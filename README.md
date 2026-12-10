@@ -3,7 +3,7 @@
 A Linux GTK4 manager for isolated Firefox profiles with independent proxies, DNS,
 network namespaces, eBPF fail-closed protection and encrypted backups.
 
-**Status: 6.0 RC3 — pre-release source and staged installer candidate.**
+**Status: 6.0 RC4 installer candidate — unchanged 6.0 RC3 application payload.**
 Ubuntu/GNOME is the primary target; clean installation and Arch Linux/Hyprland
 compatibility remain unverified. This is not an independently audited security
 product or an anonymity guarantee.
@@ -137,7 +137,8 @@ filesystem mounts, upstream proxies and browser fingerprinting.
 
 ```text
 .
-├── install.sh / installer.py       # Staged installer and dependency checks
+├── install.sh / installer.py       # Entrypoint and preserved RC3 stages
+├── universal.py                    # RC4 environment detection and orchestration
 ├── uninstall.sh                    # Reversible deactivation
 ├── system-setup.py                 # Explicit privileged bootstrap
 ├── check.py / helpers.py / migrate.py
@@ -155,9 +156,10 @@ filesystem mounts, upstream proxies and browser fingerprinting.
 │   └── v5.6/                       # Compatibility desktop bridges
 ├── fixtures/ / original/           # Historical source-only migration fixtures
 ├── tests/                          # Application/controller regression tests
-├── test_installer.py               # RC3 installer unit tests
+├── test_installer.py               # Staged installer unit tests
+├── test_universal.py               # RC4 orchestration and artifact tests
 ├── test_current.py / test_migration.py
-└── .github/workflows/tests.yml      # Proposed source regression CI
+└── .github/workflows/tests.yml      # Source regression CI
 ```
 
 The repository is an installer package, not the live application directory.
@@ -202,16 +204,104 @@ they are not a guarantee of package availability on every release:
 | `ca-certificates`, `util-linux`, `linux-libc-dev`, `libc6-dev` | `ca-certificates`, `util-linux`, `linux-api-headers` |
 | `clang`, `bpftool`, `gpg`, `zstd` | `clang`, `llvm`, `bpf`, `gnupg`, `zstd` |
 
-sing-box is supplied separately from a trusted source; the installer does not
-bundle or automatically fetch it. For the actual dependency check and package
-plan, use `--check` and `--dependencies`. Package installation needs explicit
-consent; Arch uses `pacman -Syu --needed` to avoid partial upgrades.
+RC4 fetches a pinned official sing-box release for new installations; the binary
+is not bundled or installed as a distro service. The explicit RC3 staged path
+still accepts a separately obtained trusted executable. Use `--plan` to see the
+actual missing packages and capability checks without writing anything. Package
+installation needs explicit consent; Arch uses `pacman -Syu --needed` to avoid
+partial upgrades.
 
 | Platform | Status |
 | --- | --- |
 | Ubuntu / GNOME / Wayland | Primary target; RC3 migration verified on an existing Ubuntu 26.04.1 / GNOME installation; clean installation remains unverified |
-| Arch Linux / Hyprland / Wayland | Candidate dependency plan; integration not verified |
+| Arch Linux / Hyprland / Wayland | Candidate dependency and desktop checks; integration not verified |
 | Other distributions, X11, ARM | Not supported by this installer |
+
+## RC4 universal installer (candidate)
+
+Use a separate source checkout, never the live application directory. Run as the
+normal desktop user from a Wayland session. Python 3 (at least 3.11), Bash and
+sudo are required to start; the installer will print the bootstrap commands if
+Python is absent. The application version remains **6.0-rc3** because this
+candidate changes the installer, not the application payload.
+
+```bash
+./install.sh --installer-version
+./install.sh --plan
+./install.sh
+```
+
+The default target for `--plan` and the default installation action is
+`castom_firefox` beneath the user's physical home directory. Supply an explicit
+physical absolute `--project` path for other targets. The parent must already
+exist and be owned by the desktop user. The installer will not guess another
+existing controller's project path, overwrite an unknown directory, or install a
+second controller. For example, to inspect an existing project:
+
+```bash
+./install.sh --plan --project /absolute/path/to/existing/project
+```
+
+The plan is read-only and reports detected distribution, architecture, desktop,
+Wayland socket, user bus, missing packages and optional desktop capabilities.
+Unsupported environments and unmet hard requirements stop before installation.
+`--plan` reports missing package/capability checks; `--check` remains the explicit
+staged verification command with a failing status when required checks fail.
+
+The default action checks actual installed state, asks for consent, installs
+missing distro packages, checks GTK4/Libsecret and host capabilities, compiles a
+BPF probe without privilege, obtains sing-box, stages the application atomically,
+installs the private Firefox Flatpak, checks sing-box in the offline sandbox,
+invokes the existing privileged controller helper after explicit approval, syncs
+XDG launchers and verifies the controller's actual project and user. The same
+`--install` action can be rerun after an interrupted Flatpak or desktop step;
+state is revalidated from actual files and controller state, not a trusted flag
+in a progress log. An unknown or partial privileged deployment requires manual
+review. On an existing migrated RC2/RC3 project, the default action verifies it
+without automatically changing its version or code. Use explicit `--upgrade`
+for the existing RC2-to-RC3 migration.
+
+On Arch, any required package installation is a full `pacman -Syu --needed`
+transaction. The orchestrator exits with status 75 after the transaction; reboot
+if required, then rerun the same command with the original arguments. This avoids
+continuing with libraries or a kernel that may have just been replaced.
+System package transactions are not rolled back by Castom Firefox.
+
+### sing-box provenance
+
+The default source is the upstream immutable [sing-box v1.14.8 release](https://github.com/SagerNet/sing-box/releases/tag/v1.14.8),
+asset `sing-box-1.14.8-linux-amd64.tar.gz` (32,060,183 bytes). The installer pins
+the upstream GitHub release asset SHA-256:
+
+```
+6e8f1df4be5a483351e55a2e6ab24e21b7a2c804d2d787a7899c7a969ee9f9b7
+```
+
+The digest was obtained from upstream release metadata before publishing this
+candidate. The installer downloads over HTTPS, verifies the exact size and hash,
+extracts only the named regular Linux amd64 executable into a private temporary
+directory, and validates its ELF header. It then uses the existing offline
+Bubblewrap checks and the privileged helper's independent binary SHA-256 check.
+It does not fetch a mutable checksum at installation time, execute the downloaded
+binary as root, add vendor package repositories, or enable the distro sing-box
+service. The pinned digest is a supply-chain integrity check, not an independent
+publisher-signature or build-attestation verification. Updating it requires review.
+
+A manually approved alternative remains available:
+
+```bash
+./install.sh --install --project /absolute/path/to/new/project \
+  --binary /absolute/path/to/trusted/sing-box --sha256 VERIFIED_SHA256
+```
+
+GNOME and Hyprland are detected independently of the distribution. A running or
+D-Bus-activatable Secret Service provider is reported without being activated;
+a compatible keyring must be configured for authenticated proxies. The directory
+handler and host locales are reported, and profile-specific Flatpak locales are
+still checked at launch. No compositor, PAM, keyring, locale, kernel, AppArmor or
+bpffs mount settings are automatically changed. No ordinary Firefox installation
+is required or modified. Real Ubuntu and Arch desktop integration tests remain
+outstanding; the RC4 tests are local unit tests with mocked privileged operations.
 
 ## Existing RC2 project
 
@@ -235,7 +325,7 @@ controller source hashes, the root peer and independent Firefox/runtime. Unknown
 changes cause refusal, not replacement. Rollback: `bash v6.0-rc3/install.sh --rollback`.
 The existing RC2 installer will see a different VERSION until rollback. The legacy `v5.6/desktop_action.py` bridge is invoked through Python; its owner execute bit is optional. All other required executable bits and source hashes are still checked.
 
-## Clean installation (test on a spare Ubuntu GNOME installation first)
+## Manual staged installation (RC3 fallback; test on a spare Ubuntu GNOME installation first)
 
 Extract the package outside the target directory. Use a new physical absolute
 path with an existing user-owned, non-group-writable parent, without spaces.
@@ -262,7 +352,7 @@ for a subsequent retry. No global Flatpak configuration is changed.
 
 Choose a trusted Linux amd64 sing-box binary (official release with independently
 verified checksum or a distro package). A bare SHA256 confirms consistency, not
-publisher authenticity. This package does not fetch or install sing-box, add
+publisher authenticity. The manual staged path does not fetch or install sing-box, add
 vendor APT repos, or start the distro sing-box service. The supported sandbox
 library allowlist is the same as RC2; a differently linked binary may fail.
 
@@ -367,8 +457,9 @@ refusal in RC3; the current path is `app/storage/backup.py`.
 
 ## Tests
 
-`--test` runs installer tests in temporary directories, using mocks for privileged
-operations and external programs. `--regression` runs RC2 application/controller
+`--test` runs the existing installer tests in temporary directories, using mocks for privileged
+operations and external programs. `--test-universal` runs the RC4 orchestration
+and release-extraction tests. `--regression` runs RC2 application/controller
 regressions with isolated test HOME. Three historical installer tests are excluded.
 The test fixture payload VERSION remains RC2 for exact provenance; staging or
 migration selects RC3. System source names and compatibility paths are unchanged.

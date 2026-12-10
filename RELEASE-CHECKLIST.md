@@ -7,6 +7,9 @@
 - [ ] Test Arch/Hyprland on a separate system; do not claim support until verified.
 - [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.
 - [x] Review the prepared source package and Git staged file list.
-- [ ] Run an independent secret scanner on the exact staged snapshot before pushing; never publish from a live project directory.
-- [ ] Validate CI on GitHub (the provided workflow is a proposed source test workflow, not an integration test).
+- [x] RC3 independent secret scan reviewed before public source push (three verified SHA-256 false positives).
+- [ ] Scan the changed RC4 source snapshot before publishing; never publish from a live project directory.
+- [x] RC3 source CI passed on GitHub (not an integration test).
+- [ ] Validate RC4 CI on its development branch.
+- [ ] Test the RC4 pinned release download, offline sandbox, fresh installation and restart/resume on real Ubuntu and Arch Wayland systems.
 - [ ] Publish a pre-release tag with checksums and documented known limitations, then stable only after validation.

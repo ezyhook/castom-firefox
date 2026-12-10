@@ -86,10 +86,10 @@ def put(p,data,mode):
     except BaseException:
         p.unlink(missing_ok=True);raise
 
-def project_check(project,uid):
+def project_check(project,uid,legacy=False):
     need(project.is_absolute() and project.resolve()==project and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(project)),'Invalid project path')
     st=project.lstat();need(stat.S_ISDIR(st.st_mode) and st.st_uid==uid and not st.st_mode&0o022,'Unsafe project ownership')
-    need(read_file(project/'VERSION',{uid},100)==b'6.0-rc3\n','Expected RC3 project')
+    need(read_file(project/'VERSION',{uid},100) in ((b'6.0-rc3\n',b'6.0-rc2\n') if legacy else (b'6.0-rc3\n',)),'Expected RC3 application project')
 
 def idle():
     need(not run('systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service'),'Close all isolated browsers first')
@@ -157,8 +157,8 @@ def install(project,uid,binpath,digest):
         run('systemctl','daemon-reload');raise
     print('PASS: fresh controller installed, API verified; dedicated sing-box copied, not executed as root')
 
-def installed(project,uid):
-    project_check(project,uid)
+def installed(project,uid,legacy=False):
+    project_check(project,uid,legacy=legacy)
     c=json.loads(protected(CONF).read_text());need(c=={'uid':uid,'project':str(project)},'Controller belongs to a different project or user')
     for name,digest in PINS.items():need(sha(protected(LIB/name).read_bytes())==digest,'Unexpected controller source: '+name)
     protected(LIB/'filter.o');protected(BIN)
@@ -182,9 +182,10 @@ def enable(project,uid):
 def main():
     need(os.getuid()==0,'Use sudo explicitly');uid=int(os.environ.get('SUDO_UID','0'));need(uid>0 and pwd.getpwuid(uid).pw_gid>0,'Run sudo from desktop user')
     os.umask(0o077)
-    args=sys.argv[1:];need(len(args) in (2,4),'Usage: system-setup.py install PROJECT BINARY SHA256 | disable PROJECT | enable PROJECT')
+    args=sys.argv[1:];need(len(args) in (2,4),'Usage: system-setup.py install PROJECT BINARY SHA256 | verify PROJECT | disable PROJECT | enable PROJECT')
     action,project=args[:2];project=Path(project)
     if action=='install' and len(args)==4:install(project,uid,Path(args[2]),args[3])
+    elif action=='verify' and len(args)==2:installed(project,uid,legacy=True);api(uid);print('PASS: controller belongs to this project and user')
     elif action=='disable' and len(args)==2:deactivate(project,uid)
     elif action=='enable' and len(args)==2:enable(project,uid)
     else:raise ValueError('Unexpected operation')

@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.0-rc4 installer candidate (application remains 6.0-rc3)
+
+- Add a default interactive installation action and a read-only `--plan`.
+- Detect Ubuntu/Arch and Wayland desktop capabilities; query missing distro packages.
+- Pin the upstream sing-box v1.14.8 archive digest and size; extract only the verified executable.
+- Preserve the independent Flatpak, offline sandbox, BPF compilation and privileged helper.
+- Resume known staged installations without replacing user data; verify controller ownership.
+- Require a new installer invocation after an Arch full package upgrade.
+- Add focused orchestration tests. Real desktop installation remains unverified.
+- Keep the entire RC3 application payload and manifest unchanged.
+
 ## 6.0-rc3 (pre-release)
 
 - Unified staged installer, dependency checks and reversible deactivation.

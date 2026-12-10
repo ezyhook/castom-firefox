@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC3 installer: explicit stages; never operate on ordinary Firefox."""
+"""RC3 installer: explicit stages and RC4 orchestration; never operate on ordinary Firefox."""
 import argparse, ctypes, importlib.util, json, os, platform, pwd, re, shlex, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 import helpers as h
@@ -55,8 +55,8 @@ def dependencies():
     except (OSError,subprocess.SubprocessError):print('WARN: directory handler not verified')
     return issues
 
-def package_plan():
-    distro=os_id();need(distro in PKGS,'Unsupported distro')
+def package_plan(distro=None):
+    distro=distro or os_id();need(distro in PKGS,'Unsupported distro')
     if distro=='ubuntu':return [['/usr/bin/sudo','/usr/bin/apt-get','update'],['/usr/bin/sudo','/usr/bin/apt-get','install',*PKGS[distro]]]
     return [['/usr/bin/sudo','/usr/bin/pacman','-Syu','--needed',*PKGS[distro]]]
 
@@ -158,16 +158,27 @@ def desktop(project,action):
     inspect(project)
     subprocess.run(['/usr/bin/python3','-B',project/'app/ui/desktop_entries.py',action],check=True)
 
+def check_sing_box(project,binary):
+    inspect(project);flatpak_verify(project)
+    spec=importlib.util.spec_from_file_location('cf_offline',project/'app/updates/offline_sandbox.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    before=baseline.sha(binary);print('PASS: sandboxed sing-box version:',mod.version(binary))
+    mod.run(binary,'check',project/'system/controller/dns-template.json');print('PASS: offline template check')
+    need(before==baseline.sha(binary),'Binary changed during check')
+    return before
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    g=p.add_mutually_exclusive_group(required=True)
-    for opt in ('check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','regression','prepare-sing-box'):
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 candidate (application 6.0-rc3)')
+    g=p.add_mutually_exclusive_group(required=False)
+    for opt in ('plan','install','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
-    p.add_argument('--project',default=str(HERE.parent));p.add_argument('--binary');a=p.parse_args()
+    p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
+    a.action=a.action or 'install'
     need(os.getuid()!=0,'Run as normal desktop user; use system-setup.py for explicit root operations');os.umask(0o077)
     rc2.verify_package()
-    if a.action in ('test','regression'):
-        os.execv(sys.executable,[sys.executable,'-B',str(HERE/('test_installer.py' if a.action=='test' else 'test_current.py'))])
+    if a.action in ('test','test-universal','regression'):
+        tests={'test':'test_installer.py','test-universal':'test_universal.py','regression':'test_current.py'}
+        os.execv(sys.executable,[sys.executable,'-B',str(HERE/tests[a.action])])
     if a.action=='dependencies':
         for command in package_plan():print(shlex.join(command))
         return
@@ -177,7 +188,13 @@ def main():
         need(input('Install listed packages (Arch: full system upgrade)? Type INSTALL: ')=='INSTALL','Cancelled')
         for command in commands:subprocess.run(command,check=True)
         return
-    project=project_path(a.project)
+    if a.action in ('plan','install'):
+        import universal
+        # New installs default to a physical path in the user's home, not the checkout parent.
+        default=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()/'castom_firefox'
+        project=project_path(a.project or str(default))
+        universal.install(project,a.binary,a.sha256,plan=a.action=='plan');return
+    project=project_path(a.project or str(HERE.parent))
     if a.action=='check':
         problems=dependencies()
         if project.exists():
@@ -191,13 +208,10 @@ def main():
         need(not dependencies(),'Resolve dependencies before staging a fresh installation')
         fresh(project);return
     if a.action=='prepare-sing-box':
-        inspect(project);flatpak_verify(project);need(a.binary,'Specify --binary /absolute/path/to/trusted/sing-box')
+        need(a.binary,'Specify --binary /absolute/path/to/trusted/sing-box')
         binary=Path(a.binary).resolve(strict=True)
-        spec=importlib.util.spec_from_file_location('cf_offline',project/'app/updates/offline_sandbox.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-        before=baseline.sha(binary);print('PASS: sandboxed sing-box version:',mod.version(binary))
-        mod.run(binary,'check',project/'system/controller/dns-template.json');print('PASS: offline template check')
-        need(before==baseline.sha(binary),'Binary changed during check')
-        print('SHA256:',before);print('Use explicit sudo command:');print(shlex.join(['sudo','/usr/bin/python3','-I',str(HERE/'system-setup.py'),'install',str(project),str(binary),before]));return
+        digest=check_sing_box(project,binary)
+        print('SHA256:',digest);print('Use explicit sudo command:');print(shlex.join(['sudo','/usr/bin/python3','-I',str(HERE/'system-setup.py'),'install',str(project),str(binary),digest]));return
     with h.lock():
         rc2.idle(project)
         if a.action in ('upgrade','rollback'):
@@ -213,4 +227,5 @@ def main():
 
 if __name__=='__main__':
     try:main()
+    except (KeyboardInterrupt,EOFError):raise SystemExit('CANCELLED: rerun the installer to inspect actual state')
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:raise SystemExit('ERROR: '+str(e))
