@@ -1206,3 +1206,14 @@ EN.update({
     'Создать полную копию и обновить независимый Firefox Flatpak? Обычный Firefox не изменится.': 'Create a full backup and update private Firefox Flatpak? Ordinary Firefox will not be changed.',
     'Будут сохранены все наши профили и каталоги. Только после проверки копии начнётся обновление независимого Firefox Flatpak.': 'All managed profiles and catalogues will be saved. The private Firefox update starts only after backup verification.',
 })
+
+EN.update({
+    'Проверка системного контроллера…': 'Checking the system controller…',
+    'Системный контроллер недоступен: ': 'System controller unavailable: ',
+    'Ограниченный режим. Запуск профилей и обслуживание отключены. ': 'Limited mode. Profile launch and maintenance are disabled. ',
+    'Повторить проверку': 'Retry connection',
+    'Состояние служб недоступно; показана локальная конфигурация.': 'Service state unavailable; showing local configuration.',
+    'Каталог пуст. Нажми «Добавить» и укажи свой прокси.': 'The catalogue is empty. Choose Add to configure your proxy.',
+    'Сначала добавь свой прокси, затем создай профиль.': 'Add your proxy first, then create a profile.',
+    'Сначала добавь прокси для защищённого теста обновления.': 'Add a proxy for the protected update test first.',
+})

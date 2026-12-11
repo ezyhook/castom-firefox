@@ -37,7 +37,7 @@ class Panel:
         box.append(Gtk.Label(label=tr('Проверка отправляет запросы к api.ipify.org и api6.ipify.org через выбранный прокси. DNS-имя самого прокси разрешается системой. HTTP и SOCKS5 без TLS не шифруют авторизацию до прокси.'),wrap=True,xalign=0))
         self.message = Gtk.Label(xalign=0,wrap=True,selectable=True); box.append(self.message)
         self.render()
-        self.work(lambda: (self.catalog.seed(), self.catalog.list())[1],self.loaded)
+        self.work(self.catalog.list,self.loaded)
         return box
 
     def work(self,fn,done):
@@ -59,7 +59,7 @@ class Panel:
         item=self.items.get(self.selected())
         if item:
             self.detail.set_text(tr('{0}  {2}:{4}\nАвторизация: {6}').format(f"{item['kind']}", '', f"{item['host']}", '', f"{item['port']}", '', f"{(tr('да, GNOME Keyring') if item['auth'] else tr('нет'))}"))
-        else: self.detail.set_text(tr('Нет выбранного прокси'))
+        else: self.detail.set_text(tr('Каталог пуст. Нажми «Добавить» и укажи свой прокси.') if not self.items else tr('Нет выбранного прокси'))
         for key,b in self.buttons.items():
             b.set_sensitive(not self.busy and (key in ('add','refresh') or item is not None))
 

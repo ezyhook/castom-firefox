@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC3 installer: explicit stages and RC4 orchestration; never operate on ordinary Firefox."""
+"""Install and maintain RC4; never operate on ordinary Firefox."""
 import argparse, ctypes, importlib.util, json, os, platform, pwd, re, shlex, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 import helpers as h
@@ -145,11 +145,15 @@ def fresh_checkout(project):
 
 def inspect(project):
     h.owned_dir(project)
+    from project_paths import layout_version
+    if layout_version(project)==2:
+        import release_lifecycle
+        release_lifecycle.inspect(project)
+        return h.read_local(project/'VERSION'), True
     ver=h.read_local(project/'VERSION');need(ver is not None and ver[0] in (OLD,NEW),'Expected RC2 or RC3 VERSION')
     # Match one complete source revision, never a mixture of old/new hashes.
     # The layout-2 code is present for offline testing only; OneShot must not
     # activate it before the privileged runtime and data migration are ready.
-    from project_paths import layout_version
     need(layout_version(project)==1,'Layout 2 migration is not enabled in this installer candidate')
     revisions=[rc2.M['payload'],rc2.M['legacy_payload'],*rc2.M.get('previous_payloads',[])]
     files={rel:h.read_local(project/rel) for rel in set().union(*revisions) if rel!='VERSION'}
@@ -160,7 +164,8 @@ def inspect(project):
     need(any(matches(revision) for revision in revisions),'Unexpected installed source revision (modified or mixed payload)')
     for rel,value in files.items():
         if value is None:continue
-        want_exec=(HERE/'payload'/rel).stat().st_mode&0o100
+        source=HERE/'payload'/rel
+        want_exec=source.exists() and source.stat().st_mode&0o100
         # RC2 preserved the old mode of this Python compatibility bridge.
         need(rel==LEGACY_BRIDGE or not want_exec or value[1]&0o100,'Missing executable bit: '+rel)
     marker=h.read_local(project/MARK)
@@ -271,8 +276,11 @@ def verify_desktop(project):
     print('PASS: manager and',len(wanted)-1,'profile launcher paths verified')
     return len(wanted)-1
 
-def desktop(project,action):
-    inspect(project)
+def desktop(project,action,*,allow_pending=False):
+    if allow_pending:
+        import release_lifecycle
+        release_lifecycle.inspect(project,allow_pending=True)
+    else:inspect(project)
     subprocess.run(['/usr/bin/python3','-B',project/'app/ui/desktop_entries.py',action],check=True)
     if action=='sync':verify_desktop(project)
 
@@ -288,7 +296,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 (application 6.0-rc4)')
     g=p.add_mutually_exclusive_group(required=False)
-    for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
+    for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
     p.add_argument('--replace-legacy', metavar='OLD_PROJECT');p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
@@ -296,7 +304,9 @@ def main():
     rc2.verify_package()
     if a.action in ('test','test-universal','regression'):
         tests={'test':'test_installer.py','test-universal':'test_universal.py','regression':'test_current.py'}
-        os.execv(sys.executable,[sys.executable,'-B',str(HERE/tests[a.action])])
+        target=HERE/tests[a.action]
+        need(target.is_file(),'Development tests are in the source checkout; run python3 -B run_tests.py there')
+        os.execv(sys.executable,[sys.executable,'-B',str(target)])
     if a.action=='dependencies':
         for command in package_plan():print(shlex.join(command))
         return
@@ -305,7 +315,14 @@ def main():
         for command in commands:print(shlex.join(command),flush=True)
         need(input('Install listed packages (Arch: full system upgrade)? Type INSTALL: ')=='INSTALL','Cancelled')
         for command in commands:subprocess.run(command,check=True)
+        if os_id()=='arch':
+            print('PENDING: Arch full upgrade completed. Reboot if needed, then rerun the installer.')
+            raise SystemExit(75)
         return
+    import release_lifecycle
+    project=project_path(a.project if a.project is not None else release_lifecycle.default_project())
+    need(a.replace_legacy is None or a.action in ('plan','install'),
+         '--replace-legacy is only meaningful with --plan or --install')
     if a.action=='activate-fresh':
         import fresh_activate
         need(a.project is not None and a.sha256 is not None and a.binary is None,
@@ -314,25 +331,29 @@ def main():
         need(input('Activate prepared layout-2 deployment? Type ACTIVATE: ')=='ACTIVATE','Cancelled')
         fresh_activate.activate(project,a.sha256)
         return
-    if a.action=='prepare-fresh':
+    if a.action in ('prepare-fresh','fresh'):
         import fresh_install
-        need(a.project is not None, '--prepare-fresh requires an explicit --project')
-        project=project_path(a.project)
         need(input('Prepare separate layout-2 deployment? Type PREPARE: ')=='PREPARE','Cancelled')
         fresh_install.prepare(project,a.binary,a.sha256)
         return
     if a.action in ('plan','install'):
         import release_install
-        project=project_path(a.project) if a.project is not None else HERE.parent/'rc4'
         release_install.install(project,a.binary,a.sha256,
                                 old=project_path(a.replace_legacy) if a.replace_legacy else None,
                                 plan=a.action=='plan');return
-    project=project_path(a.project) if a.project is not None else default_project()
+    if a.action=='recover':
+        import application_update
+        application_update.recover(project);return
     if a.action=='data-plan':
         import data_layout
         need(data_layout.report(project),'Data inventory requires review; no files changed');return
     if a.action=='check':
         problems=dependencies()
+        from project_paths import layout_version
+        if project.exists() and layout_version(project)==2:
+            release_lifecycle.check(project)
+            need(not problems,'Missing or unverified requirements: '+', '.join(problems))
+            return
         if project==HERE and not os.path.lexists(project/MARK) and (os.path.lexists(project/CHECKOUT_MARK) or not os.path.lexists(project/'VERSION')):
             checkout_pending(project);print('PENDING: fresh checkout deployment:',project)
         elif project.exists():
@@ -341,10 +362,22 @@ def main():
             else:print('PENDING: fresh controller installation')
         else:print('PENDING: fresh target does not exist:',project)
         need(not problems,'Missing or unverified requirements: '+', '.join(problems));print('PASS: read-only installer check');return
-    if a.action=='fresh':
-        need(not baseline.ROOT_LIB.exists(),'Existing controller detected; use --upgrade, not --fresh')
-        need(not dependencies(),'Resolve dependencies before staging a fresh installation')
-        fresh(project);return
+    from project_paths import layout_version
+    if project.exists() and layout_version(project)==2:
+        if a.action=='upgrade':
+            import application_update
+            application_update.upgrade(project);return
+        if a.action in ('deactivate','reactivate'):
+            release_lifecycle.control(project,a.action=='reactivate');return
+        if a.action=='rollback':
+            raise ValueError('Use --recover for an interrupted application update; component rollback is in Manager > Updates')
+        if a.action=='prepare-sing-box':
+            raise ValueError('Manage installed sing-box through Manager > Updates; --prepare-sing-box is a legacy action')
+        if a.action=='flatpak':
+            import fresh_flatpak
+            with h.lock():
+                rc2.idle(project);inspect(project);fresh_flatpak.install(project)
+            return
     if a.action=='prepare-sing-box':
         need(a.binary,'Specify --binary /absolute/path/to/trusted/sing-box')
         binary=Path(a.binary).resolve(strict=True)

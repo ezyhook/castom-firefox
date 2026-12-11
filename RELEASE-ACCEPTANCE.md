@@ -1,0 +1,75 @@
+# Desktop release acceptance
+
+**Current status: not attested.** This document defines the required checks;
+its existence does not mean they were run. Until real results identify the
+exact installation archive, the build is a candidate.
+
+## Three separate results
+
+| Result | Evidence | What it establishes |
+| --- | --- | --- |
+| Source ready | CI suites and `release_path_review.py` | Code/manifest/pin consistency and tested behavior |
+| Verified artifact | Archive SHA-256 and builder receipt | Deterministic selected source, valid extraction and payload preparation |
+| Desktop accepted | Operator report for that archive on each declared supported target | Actual installation, browser isolation and maintenance on supported desktops |
+
+The source workflow uses an Ubuntu runner for offline tests. That is not an
+Ubuntu/GNOME desktop acceptance run. Root simulations use temporary files and
+fake service/BPF responses; they are not host integration evidence.
+
+## Test environments
+
+Use a disposable system or a machine with a verified backup. Record distro,
+kernel, systemd, Flatpak, desktop/compositor, Wayland session and Secret Service.
+Ubuntu/GNOME/Wayland is required for the first release. Arch/Hyprland is
+experimental and optional until explicitly declared supported. Test it
+separately before making that declaration. Keep the existing ordinary
+Firefox installation and unrelated Flatpak stores as comparison points.
+Use test credentials rather than publishing live proxy secrets in evidence.
+
+## Required scenarios
+
+| Record key | Acceptance scenario and observable result |
+| --- | --- |
+| `fresh-install` | Extract the archive and install into a new chosen directory. Missing packages follow the documented installer flow. Manager starts; existing ordinary Firefox/store remains intact. |
+| `authenticated-proxy` | Save and use an authenticated proxy through Secret Service. Wrong credentials fail with an understandable error and no direct-connection fallback. |
+| `independent-profiles` | Create two profiles with different settings, modify browser data in one, and verify isolation plus one shared private Firefox/runtime store. |
+| `browser-start-stop` | Launch from manager and desktop entry, browse through the selected proxy, stop, relaunch, and confirm correct status and cleanup. |
+| `dns-ip-modes` | Exercise documented DNS selections and IPv4/IPv6 modes with a proxy that supports the relevant protocol. Verify external IP and intended DNS route. |
+| `fail-closed` | Interrupt proxy/gateway operation while browsing. Verify traffic is blocked rather than escaping over the host connection; restore the service and relaunch. |
+| `backup-restore-transfer` | Backup/export a test profile, restore/import it, confirm browser data and settings, then delete/recover only the intended test data. |
+| `update-rollback` | Update the application/Firefox/sing-box using documented commands/UI, check the selected versions, and exercise available rollback and an interrupted/failed update. |
+| `reboot-recovery` | Reboot or interrupt at the documented recovery points, then verify the controller reconstructs a consistent runtime and profiles still launch. |
+| `deactivate-reactivate` | Deactivate/reactivate, check launcher behavior and service state, and confirm that all retained user data remains available. |
+
+A failed or unavailable scenario stays unverified. If a target is not tested,
+do not describe its support as validated. Rerun scenarios affected by changes,
+plus the short fresh-install/start/stop smoke path, on the rebuilt archive.
+
+## Attestation record
+
+`build_release.py --stable` requires a JSON object with:
+
+- `schema`: `1`.
+- `artifact_sha256`: the exact tested archive digest.
+- `version`: the archive's `payload/VERSION` value, without a prerelease suffix.
+- `tested_commit`: the 40-character Git commit used to build the tested artifact.
+- `supported_platforms`: initially `["ubuntu-gnome"]`. Add `arch-hyprland` only
+  after its complete acceptance. Ubuntu/GNOME must always be included.
+- `systems`: an entry for each declared supported platform. Each entry contains
+  nonempty `tester`, `tested_at`, `environment`, `evidence` strings and a
+  `scenarios` object with every key above set to `passed` only after observation.
+
+Keep the original logs and name their location in `evidence`. The validator
+checks the declaration and identity; it cannot independently witness a desktop
+session. Do not fabricate an attestation from unit-test output.
+
+The acceptance JSON is not part of the archive. Archive timestamps and owner
+metadata are normalized, and its content comes only from the packaging
+allowlist. Therefore committing an acceptance report or changing tests without
+changing shipped files does not change the tested archive bytes. The exact
+archive hash is authoritative; `tested_commit` preserves the original context.
+
+For stable tag CI, commit the completed report as `release-acceptance.json`.
+It is deliberately excluded from the installation archive. A report for a
+different archive or with any unverified scenario is rejected. The workflow
+uploads files for review and does not publish a release automatically.

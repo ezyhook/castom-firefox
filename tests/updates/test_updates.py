@@ -1,9 +1,18 @@
-import hashlib,io,json,os,subprocess,tarfile,tempfile,unittest
+import hashlib,importlib.util,io,json,os,subprocess,tarfile,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,MagicMock
 import updates as u
 import admin as a
 import install_user as installer
+
+
+def legacy_model():
+    """Historical controller fixture; never shipped as application code."""
+    path=Path(__file__).parent/'fixtures/system/daemon.py'
+    spec=importlib.util.spec_from_file_location('cf_gateway_config',path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def elf():
@@ -60,23 +69,23 @@ class UpdatesTests(unittest.TestCase):
         with patch.object(a.pwd,'getpwuid',return_value=MagicMock(pw_gid=1000)),patch.object(a,'run') as r:
             a.api(1000,True); compile(r.call_args.args[-2],'<api>','exec')
     def test_request_validation_and_protocols(self):
-        d=u.model(); req=dict(op='probe-update',name='us',endpoint=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None),gateway=1102,wayland='wayland-0',dns=d._dns.PRESETS['Quad9'],ip_mode='ipv4')
+        d=legacy_model(); req=dict(op='probe-update',name='us',endpoint=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None),gateway=1102,wayland='wayland-0',dns=d._dns.PRESETS['Quad9'],ip_mode='ipv4')
         self.assertEqual(d.validate(req),('probe-update','us'))
         for key,value in [('op','exec'),('name','../etc'),('gateway',1096),('ip_mode','bad')]:
             with self.assertRaises(ValueError):d.validate({**req,key:value})
         with self.assertRaises(ValueError):d.validate({**req,'binary':'/tmp/evil'})
         cfg=d.gateway_config(req['endpoint'],1102,req['dns'],'ipv4'); self.assertEqual(cfg['dns']['strategy'],'ipv4_only'); self.assertEqual(cfg['outbounds'][0]['server_port'],1096)
     def test_probe_dispatch_locked(self):
-        d=u.model(); b=object.__new__(d.Broker)
+        d=legacy_model(); b=object.__new__(d.Broker)
         with patch.object(d,'validate',return_value=('probe-update','us')),patch.object(d,'update_lock') as lock,patch.object(b,'start',return_value='ok') as start:
             self.assertEqual(b.dispatch({}),'ok');lock.assert_called_once();start.assert_called_once_with('us',{},trial=True)
     def test_trial_requires_candidate(self):
-        d=u.model(); b=object.__new__(d.Broker)
+        d=legacy_model(); b=object.__new__(d.Broker)
         with tempfile.TemporaryDirectory() as td,patch.object(d,'CANDIDATE',Path(td)/'missing'),patch.object(d,'PROOF',Path(td)/'proof'),patch.object(b,'reap'),patch.object(d,'idle'),patch.object(d,'all_idle'):
             with self.assertRaisesRegex(ValueError,'No staged'):b.start('us',{},trial=True)
 
     def test_trial_no_browser_and_proof(self):
-        d=u.model(); broker=object.__new__(d.Broker); broker.uid=1000;broker.gid=1000;broker.home='/home/test';broker.user='test';broker.project=Path('/tmp/project')
+        d=legacy_model(); broker=object.__new__(d.Broker); broker.uid=1000;broker.gid=1000;broker.home='/home/test';broker.user='test';broker.project=Path('/tmp/project')
         req=dict(op='probe-update',name='us',endpoint=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None),gateway=1102,wayland='wayland-0',dns=d._dns.PRESETS['Quad9'],ip_mode='ipv4')
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); runs=root/'runs';runs.mkdir(); candidate=root/'candidate';candidate.write_bytes(elf()); proof=root/'proof'; events=[]
@@ -93,7 +102,7 @@ class UpdatesTests(unittest.TestCase):
                 self.assertIn('EXTERNAL_IP=192.0.2.42',broker.start('us',req,trial=True))
             self.assertEqual(events,['dns','relay-host','relay-netns','proxy-test','stop','remove']); self.assertEqual(json.loads(proof.read_text())['sha256'],hashlib.sha256(elf()).hexdigest())
     def test_no_proof_on_failed_trial(self):
-        d=u.model(); broker=object.__new__(d.Broker)
+        d=legacy_model(); broker=object.__new__(d.Broker)
         with tempfile.TemporaryDirectory() as td:
             root=Path(td); candidate=root/'candidate';candidate.write_bytes(elf());proof=root/'proof';proof.write_text('stale')
             with patch.object(d,'CANDIDATE',candidate),patch.object(d,'PROOF',proof),patch.object(d,'RUNS',root),patch.object(d,'PINROOT',root/'pins'),patch.object(broker,'reap'),patch.object(d,'idle'),patch.object(d,'all_idle'),patch.object(d,'endpoint',side_effect=ValueError('bad endpoint')):

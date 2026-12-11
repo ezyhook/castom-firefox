@@ -66,15 +66,15 @@ class Storage(unittest.TestCase):
         target.unlink();target.mkdir(mode=0o700);target.chmod(0o755)
         with self.assertRaisesRegex(ValueError,'Unsafe private data'):p.ActivePaths(self.project).directory('profiles')
 
-    def test_installer_does_not_enable_unfinished_layout(self):
+    def test_layout_marker_alone_cannot_authorize_rc4_installation(self):
         shutil.rmtree(self.project);installer.fresh(self.project)
-        # No marker written by normal RC4 install. Force only a synthetic test marker.
+        # A legacy source tree plus an invented layout marker is not a fresh RC4.
         self.assertEqual(p.layout_version(self.project),1)
         for old in p.LEGACY_DIRECTORIES.values():
             target=self.project/old
             if target.is_dir():target.rmdir()
         marker(self.project)
-        with self.assertRaisesRegex(ValueError,'not enabled'):installer.inspect(self.project)
+        with self.assertRaisesRegex(ValueError,'Invalid RC4 installation marker'):installer.inspect(self.project)
 
     def test_legacy_payload_is_matched_as_a_whole(self):
         shutil.rmtree(self.project);installer.fresh(self.project)

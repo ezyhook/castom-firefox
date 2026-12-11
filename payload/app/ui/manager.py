@@ -42,6 +42,7 @@ class Manager(Gtk.Application):
         self.last_profile = ui_state.load()
         self.navigation = None
         self.synced_names = None
+        self.controller_error = tr('Проверка системного контроллера…')
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()[1:]
@@ -105,12 +106,15 @@ class Manager(Gtk.Application):
     def refresh(self):
         if not self.scanning:
             self.scanning = True
-            self.work(lambda: profile_dashboard.snapshot(b), self.on_snapshot)
+            manager_shell.controller_notice(self)
+            self.work(lambda: profile_dashboard.manager_snapshot(b), self.on_snapshot)
         return GLib.SOURCE_CONTINUE
 
     def on_snapshot(self, result, error):
         self.scanning = False
         if error:
+            self.controller_error = error
+            manager_shell.controller_notice(self)
             self.errors.set_text(tr('Ошибка обновления: ') + error)
             self.profiles = {}
             self.rebuilding = True
@@ -119,7 +123,8 @@ class Manager(Gtk.Application):
             self.rebuilding = False
             self.render()
             return GLib.SOURCE_REMOVE
-        profiles, errors = result
+        self.controller_error, profiles, errors = result
+        manager_shell.controller_notice(self)
         selected = self.selected_name()
         self.profiles = {p['name']: p for p in profiles}
         self.rebuilding = True
@@ -196,7 +201,7 @@ class Manager(Gtk.Application):
         if self.rebuilding:
             return
         p = self.selected()
-        self.create_button.set_sensitive(not self.cloning and not self.creating)
+        self.create_button.set_sensitive(not self.controller_error and not self.cloning and not self.creating)
         for button in self.buttons.values():
             button.set_sensitive(bool(p))
         if not p:
@@ -224,8 +229,21 @@ class Manager(Gtk.Application):
         clone_reason=manager_shell.clone_reason(self.profiles.values(),p,self.creating or any(t>time.monotonic() for t in self.pending.values()))
         self.buttons['clone'].set_sensitive(not clone_reason)
         self.buttons['clone'].set_tooltip_text(clone_reason or None)
+        if self.controller_error:
+            for key, button in self.buttons.items():
+                if key != 'downloads':
+                    button.set_sensitive(False)
+                    button.set_tooltip_text(self.controller_error)
+
+    def require_controller(self):
+        if self.controller_error:
+            self.message.set_text(tr('Системный контроллер недоступен: ') + self.controller_error)
+            return False
+        return True
 
     def action(self, action):
+        if action != 'downloads' and not self.require_controller():
+            return
         p = self.selected()
         if not p or self.cloning or not self.buttons[action].get_sensitive():
             return
@@ -248,6 +266,7 @@ class Manager(Gtk.Application):
             self.launch(action, name)
 
     def clone_dialog(self, name):
+        if not self.require_controller():return
         if self.cloning or not self.buttons['clone'].get_sensitive():return
         window, box = self.modal(tr('Клонировать профиль'))
         window.set_default_size(520, 340)
@@ -265,6 +284,8 @@ class Manager(Gtk.Application):
             msg=(tr('Некорректное имя.') if not b.valid_name(target) else tr('Имя уже используется.') if target==name or target in self.profiles else tr('Прокси будет общим; файлы и сеть независимы.'))
             ok.set_sensitive(b.valid_name(target) and target!=name and target not in self.profiles);reason.set_text(msg)
         def run(*_):
+            if not self.require_controller():
+                reason.set_text(self.controller_error);return
             validate()
             if not ok.get_sensitive():return
             target=field.get_text();include=downloads.get_active();window.close();self.cloning=True;self.render()
@@ -305,6 +326,7 @@ class Manager(Gtk.Application):
         window.present()
 
     def confirm_delete(self, name, archived=False):
+        if not self.require_controller():return
         window, box = self.modal(tr('Удалить безвозвратно'))
         window.set_default_size(660, 350)
         target = (tr('Архив: ') if archived else tr('Профиль: ')) + name
@@ -329,6 +351,7 @@ class Manager(Gtk.Application):
         window.present()
 
     def maintenance(self, action, name, *args):
+        if not self.require_controller():return
         self.pending[name] = float('inf')
         if action in ('restore','delete-archive'):
             self.archive_busy=True
@@ -399,6 +422,7 @@ class Manager(Gtk.Application):
         window.present()
 
     def launch(self, action, name):
+        if action != 'downloads' and not self.require_controller():return
         if action == 'start':
             self.remember_profile(name)
         if action in ('start', 'stop'):
@@ -446,6 +470,8 @@ class Manager(Gtk.Application):
         row=Gtk.Box(spacing=8,halign=Gtk.Align.END)
         box.append(row)
         save=Gtk.Button(label=tr('Сохранить'));delete=Gtk.Button(label=tr('Удалить'));check=Gtk.Button(label=tr('Проверить через профиль'));close=Gtk.Button(label=tr('Закрыть'))
+        check.set_sensitive(not self.controller_error)
+        if window is None:self.dns_check=check
         row.append(save);row.append(delete);row.append(check)
         if window is not None: row.append(close)
         save.add_css_class('suggested-action');delete.add_css_class('destructive-action')
@@ -485,6 +511,7 @@ class Manager(Gtk.Application):
                 name=names[dropdown.get_selected()];cat.delete(name);refresh();msg.set_text(tr('Запись удалена. Настройки существующих профилей сохранены.'))
             except Exception as exc: msg.set_text(str(exc))
         def test(*_):
+            if not self.require_controller():return
             profile=self.selected()
             try:
                 name=names[dropdown.get_selected()]
@@ -495,7 +522,7 @@ class Manager(Gtk.Application):
             check.set_sensitive(False);msg.set_text(tr('Проверка через активный gateway…'))
             if window is None: self.dns_busy=True
             def done(value,error):
-                msg.set_text(error or value);check.set_sensitive(True)
+                msg.set_text(error or value);check.set_sensitive(not self.controller_error)
                 if window is None: self.dns_busy=False
                 return GLib.SOURCE_REMOVE
             self.work(lambda:probe(profile_name,dns),done)
@@ -506,7 +533,15 @@ class Manager(Gtk.Application):
         self.profile_dialog(None)
 
     def profile_dialog(self, existing):
-        if self.creating:
+        if self.creating or not self.require_controller():
+            return
+        try:
+            items=Catalogue().read()
+        except Exception as exc:
+            self.message.set_text(str(exc));return
+        if not items:
+            self.stack.set_visible_child_name('proxies')
+            self.message.set_text(tr('Сначала добавь свой прокси, затем создай профиль.'))
             return
         window, box = self.modal(tr('Редактировать профиль') if existing else tr('Новый профиль'))
         window.set_default_size(740,650)
@@ -524,10 +559,6 @@ class Manager(Gtk.Application):
         gateway = Gtk.SpinButton.new_with_range(1101,1199,1)
         gateway.set_value(existing['gateway'] if existing else next((n for n in range(1103,1200) if n not in used and n not in (1196,1197)),1103))
         grid.attach(Gtk.Label(label='Gateway port',xalign=0),0,4,1,1); grid.attach(gateway,1,4,1,1)
-        try:
-            items=Catalogue().read()
-        except Exception as exc:
-            window.close(); self.message.set_text(str(exc)); return
         ids=list(items)
         labels=[f"{items[i]['name']} · {items[i]['kind']} · {items[i]['host']}:{items[i]['port']}" for i in ids]
         upstream=Gtk.DropDown.new_from_strings([tr('Выбрать прокси…')]+labels)
@@ -558,6 +589,8 @@ class Manager(Gtk.Application):
         save = Gtk.Button(label=tr('Сохранить') if existing else tr('Создать')); save.add_css_class('suggested-action')
         row.append(cancel); row.append(save); box.append(row)
         def accepted(*_):
+            if not self.require_controller():
+                hint.set_text(self.controller_error);return
             values = [fields[key].get_text().strip() for key in ('name','timezone','locale','language')]
             try:
                 idx=upstream.get_selected()
@@ -580,7 +613,7 @@ class Manager(Gtk.Application):
                 return result.stdout.strip()
             def finished(value, error):
                 self.creating = False
-                self.create_button.set_sensitive(True)
+                self.create_button.set_sensitive(not self.controller_error)
                 self.message.set_text(error or value)
                 self.refresh()
                 return GLib.SOURCE_REMOVE
@@ -593,12 +626,6 @@ if __name__ == '__main__':
     os.umask(0o077)
     if os.getuid() == 0:
         raise SystemExit('Run as normal user')
-    try:
-        import manage
-        from rpc import call
-        manage.patched()
-        if call('ping').get('version')!='5.5': raise ValueError('Install v5.5 controller first')
-        Catalogue().seed()
-    except (OSError,ValueError) as e:
-        raise SystemExit('ERROR: '+str(e))
+    # Controller health is polled after opening the UI. Local diagnostics and
+    # settings must remain reachable when the privileged service needs repair.
     raise SystemExit(Manager().run(sys.argv))

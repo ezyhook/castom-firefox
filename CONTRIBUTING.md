@@ -4,11 +4,13 @@ Keep source checkouts separate from live installations. Use synthetic test data
 and reserved documentation addresses (RFC 5737 / RFC 3849). Never commit profiles,
 proxy catalogs, Keyring exports, backups, logs, local Flatpak data or binary builds.
 
-Run `bash install.sh --test` and `bash install.sh --regression` as a normal user
-from a clean source checkout. The regression harness uses temporary directories;
-it excludes three obsolete historical installer tests. Live systemd, eBPF, GTK,
-Flatpak and fail-closed tests require a disposable Linux desktop environment.
-Do not run privileged installation or migration tests on a production host.
+Run `python3 -B run_tests.py` and `python3 -B release_path_review.py` as a normal
+user from the source checkout. The runner executes all root suites separately
+and reports every failure. CI also runs an explicit allowlist of temporary
+filesystem root simulations. Historical payload fixtures remain immutable and
+are excluded from release archives. Live systemd, eBPF, GTK, Flatpak and
+fail-closed checks require a target desktop environment; source tests do not
+attest them. See `RELEASE-ACCEPTANCE.md` for exact-artifact acceptance.
 
 Keep the payload and its integrity manifest synchronized when changing production
 sources. The root-controller source pins must be reviewed together. Avoid changing

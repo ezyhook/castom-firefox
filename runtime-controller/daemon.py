@@ -249,6 +249,64 @@ def gateway_ready(name, port):
     return len(rows)==1 and ('pid='+pid+',') in rows[0] and '127.0.0.1:'+str(port) in rows[0]
 
 
+def external_ip(name, uid, gid, required=False):
+    """IP display is optional for normal launches; candidate trials require it."""
+    try:
+        value=cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',f'--reuid={uid}',f'--regid={gid}',
+                  '--init-groups','--inh-caps=-all','--','/usr/bin/curl','-q','--noproxy','',
+                  '--socks5-hostname','127.0.0.1:1080','--connect-timeout','8' if required else '3',
+                  '--max-time','20' if required else '5','--fail','--silent','--show-error',
+                  'https://api.ipify.org',timeout=25 if required else 8).stdout.strip()
+        require(ipaddress.ip_address(value).version==4,'IPv4 egress test failed')
+        return value
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        if required:raise
+        return None
+
+
+def firefox_process(name, owner, expected_namespace):
+    """Observe an owner-owned Firefox process in this exact network namespace."""
+    for pid in pids(name):
+        proc=Path('/proc')/str(pid)
+        try:
+            fields=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
+            uids=list(map(int,fields['Uid'].split()))
+            if len(uids)!=4 or set(uids)!={owner}:continue
+            if os.readlink(proc/'ns/net')!=expected_namespace:continue
+            if Path(os.readlink(proc/'exe')).name in ('firefox','firefox-bin'):return pid
+        except (FileNotFoundError,ProcessLookupError,PermissionError,KeyError,ValueError):
+            continue
+    return None
+
+
+def wait_browser(name, owner, expected_namespace, seconds=20):
+    deadline=time.monotonic()+seconds
+    while True:
+        current=state(name,'browser')
+        if current['ActiveState'] not in ('active','activating'):
+            result=cmd('systemctl','show',unit(name,'browser'),'-p','Result','-p','ExecMainStatus',
+                       check=False,timeout=5).stdout
+            details=dict(line.split('=',1) for line in result.splitlines() if '=' in line)
+            raise ValueError('Firefox launcher exited before Firefox started '
+                             f'(state={current["ActiveState"]}, result={details.get("Result","unknown")}, '
+                             f'status={details.get("ExecMainStatus","unknown")}). Open the profile journal.')
+        if current['ActiveState']=='active':
+            pid=firefox_process(name,owner,expected_namespace)
+            if pid is not None:return pid
+        if time.monotonic()>=deadline:
+            raise ValueError('Firefox process did not appear within the startup timeout. Open the profile journal.')
+        time.sleep(.15)
+
+
+def stop_started_browser(name):
+    """Only called after this start operation successfully created its unit."""
+    current=state(name,'browser')
+    if current.get('LoadState')!='not-found':cmd('systemctl','stop',unit(name,'browser'),timeout=40)
+    current=state(name,'browser')
+    require(current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0',
+            'Failed browser launcher is still running; network was stopped')
+
+
 def raw_map(ip,port):
     return socket.inet_aton(ip)+struct.pack('!HH',port,0)
 
@@ -703,6 +761,7 @@ class Broker:
         require(not cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/ss', '-H', '-ltn', 'sport = :1080').stdout.strip(), 'Namespace listener occupied')
         path.mkdir(mode=0o755)
         path.chmod(0o755)
+        browser_started=False
         try:
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
@@ -733,9 +792,8 @@ class Broker:
             netprop = 'NetworkNamespacePath=/run/netns/' + ns(name)
             self.run_unit(name, 'relay-netns', [netprop], ['/usr/bin/socat','TCP4-LISTEN:1080,bind=127.0.0.1,reuseaddr,fork',f'UNIX-CONNECT:{sock}'])
             self.wait(name, 'relay-netns', lambda: bool(cmd('ip','netns','exec',ns(name),'/usr/bin/ss','-H','-ltn','sport = :1080').stdout.strip()))
-            ip = cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',f'--reuid={self.uid}',f'--regid={self.gid}','--init-groups','--inh-caps=-all','--','/usr/bin/curl','-q','--noproxy','','--socks5-hostname','127.0.0.1:1080','--connect-timeout','8','--max-time','20','--fail','--silent','--show-error','https://api.ipify.org',timeout=25).stdout.strip()
-            require(ipaddress.ip_address(ip).version==4,'IPv4 egress test failed')
-            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'dns':req['dns'],'ip_mode':req['ip_mode']}))
+            ip = external_ip(name,self.uid,self.gid,required=trial)
+            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'external_ip_status':'available' if ip else 'unavailable','dns':req['dns'],'ip_mode':req['ip_mode']}))
             for part in PARTS[:3]:
                 require(state(name, part)['ActiveState'] == 'active', 'Network service lost: ' + part)
             if trial:
@@ -753,11 +811,16 @@ class Broker:
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
-            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + ip + '\nFirefox launch requested; check browser journal.'
+            browser_started=True
+            wait_browser(name,self.uid,target_ns)
+            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
         except BaseException:
             # Keep marker if cleanup fails, so a later reap can retry.
             if path.exists():
-                self.stop_network(name)
+                if browser_started:
+                    try:stop_started_browser(name)
+                    finally:self.stop_network(name)
+                else:self.stop_network(name)
                 if not browser_present(name) and not pids(name):
                     self.remove_run(name)
             raise

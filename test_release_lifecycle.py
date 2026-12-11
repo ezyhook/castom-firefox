@@ -1,0 +1,107 @@
+"""Public RC4 maintenance paths over a real prepared application tree."""
+import contextlib
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import fresh_layout
+import installer
+import release_install
+import release_lifecycle as lifecycle
+
+
+class ReleaseLifecycle(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='cf-public-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.project = self.root/'rc4'
+        fresh_layout.stage_project(self.project)
+        self.enterContext(patch.dict(os.environ, {'XDG_DATA_HOME': str(self.root/'desktop'),
+                                                 'PYTHONDONTWRITEBYTECODE': '1'}))
+
+    def test_prepared_rc4_is_accepted_by_public_inspector_and_desktop_commands(self):
+        version, fresh = installer.inspect(self.project)
+        self.assertEqual(version[0], b'6.0-rc4\n')
+        self.assertTrue(fresh)
+        installer.desktop(self.project, 'sync')
+        entry = self.root/'desktop/applications/io.github.castomfirefox.Manager.desktop'
+        self.assertIn(str(self.project/'app/ui/desktop_action.py'), entry.read_text())
+        installer.desktop(self.project, 'uninstall')
+        self.assertFalse(entry.exists())
+        self.assertTrue(lifecycle.inspect(self.project)['current'])
+
+    def test_all_public_commands_resolve_existing_rc4_at_the_same_path(self):
+        checkout = self.root/'checkout'
+        checkout.mkdir(mode=0o700)
+        with patch.object(installer, 'HERE', checkout), patch.object(installer, 'dependencies', return_value=[]):
+            self.assertEqual(lifecycle.default_project(), self.project)
+            with patch.object(release_install, 'install') as install, patch.object(sys, 'argv', ['installer.py', '--plan']):
+                installer.main()
+                self.assertEqual(install.call_args.args[0], self.project)
+            with patch.object(lifecycle, 'check') as check, patch.object(sys, 'argv', ['installer.py', '--check']):
+                installer.main()
+                check.assert_called_once_with(self.project)
+            with patch.object(lifecycle, 'control') as control, patch.object(sys, 'argv', ['installer.py', '--deactivate']):
+                installer.main()
+                control.assert_called_once_with(self.project, False)
+
+    def test_deactivate_and_reactivate_keep_user_data_and_use_runtime_commands(self):
+        sentinel = self.project/'data/profiles/preserved'
+        sentinel.write_bytes(b'keep')
+        root_calls = []
+        with patch.object(installer.h, 'lock', return_value=contextlib.nullcontext()), \
+             patch.object(installer.rc2, 'idle'), \
+             patch.object(lifecycle, 'root_action', side_effect=lambda *a: root_calls.append(a)):
+            lifecycle.control(self.project, True)
+            lifecycle.control(self.project, False)
+        self.assertEqual([call[0] for call in root_calls], ['runtime-enable', 'runtime-disable'])
+        self.assertEqual(sentinel.read_bytes(), b'keep')
+
+    def test_unknown_python_source_is_refused_but_generated_cache_is_tolerated(self):
+        cache = self.project/'app/core/__pycache__'
+        cache.mkdir(mode=0o700)
+        (cache/'profile.cpython-311.pyc').write_bytes(b'generated cache')
+        self.assertTrue(lifecycle.inspect(self.project)['current'])
+        (cache/'unexpected.py').write_text('pass\n')
+        with self.assertRaisesRegex(ValueError, 'mixed application revision'):
+            lifecycle.inspect(self.project)
+
+    def test_existing_install_with_profiles_is_verified_without_fresh_preparation(self):
+        (self.project/'data/profiles/example').mkdir(mode=0o700)
+        state = {'sources': lifecycle.runtime_stage.root_setup().RUNTIME_PINS,
+                 'active': False, 'enabled': False}
+        with patch.object(release_install.universal, 'environment', return_value={'distro': 'ubuntu'}), \
+             patch.object(release_install.universal, 'preflight'), \
+             patch.object(release_install.universal, 'controller_state', return_value='existing'), \
+             patch.object(installer.h, 'lock', return_value=contextlib.nullcontext()), \
+             patch.object(installer.rc2, 'idle'), \
+             patch.object(lifecycle, 'verify_controller', return_value=state), \
+             patch.object(installer, 'flatpak_verify'), \
+             patch.object(release_install.fresh_install, 'prepare') as prepare, \
+             patch.object(installer, 'desktop') as desktop:
+            release_install.install(self.project)
+            prepare.assert_not_called()
+            desktop.assert_not_called()
+        self.assertTrue((self.project/'data/profiles/example').is_dir())
+
+    def test_plan_lists_missing_packages_without_running_them(self):
+        target = self.root/'new'
+        commands = [['/usr/bin/sudo', '/usr/bin/apt-get', 'install', 'flatpak']]
+        with patch.object(release_install.universal, 'environment', return_value={'distro': 'ubuntu'}), \
+             patch.object(release_install.universal, 'preflight'), \
+             patch.object(release_install.universal, 'controller_state', return_value='absent'), \
+             patch.object(release_install.universal, 'desktop_report'), \
+             patch.object(release_install.universal, 'missing_packages', return_value=['flatpak']), \
+             patch.object(release_install.universal, 'commands_for', return_value=commands), \
+             patch.object(release_install.subprocess, 'run') as command:
+            release_install.install(target, plan=True)
+            command.assert_not_called()
+        self.assertFalse(target.exists())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

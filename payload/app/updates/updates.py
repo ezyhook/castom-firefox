@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """User-side update checks, verified downloads and Flatpak transactions."""
-import argparse, contextlib, ctypes, fcntl, hashlib, importlib.util, ipaddress, json, os, platform, re, shutil, stat, subprocess, sys, tarfile, tempfile, urllib.request
+import argparse, contextlib, ctypes, fcntl, hashlib, ipaddress, json, os, platform, re, shutil, stat, subprocess, sys, tarfile, tempfile, time, urllib.request
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
@@ -19,6 +19,8 @@ ROLLBACK_RECORD='firefox-private-previous.json'
 def flatpak_args(*args):
     return ['/usr/bin/python3','-I',str(PRIVATE_FLATPAK),*map(str,args)]
 API='https://api.github.com/repos/SagerNet/sing-box/releases/latest'
+PROXY_PROBE_URL='https://github.com/SagerNet/sing-box/releases/latest'
+PROXY_PREFLIGHT_SECONDS=40
 MAX=150*1024*1024
 HEX=re.compile(r'[0-9a-f]{64}')
 VERSION=re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
@@ -194,10 +196,6 @@ def all_idle(flatpak=False,all_apps=False):
     # Managed profiles are checked above and protected by the update guard.
     # Flatpak ps is not installation-specific; do not block unrelated applications.
 
-def model():
-    # Frozen RC3 controller model retained only for historical regression tests.
-    spec=importlib.util.spec_from_file_location('cf_gateway_config',HERE/'system/daemon.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
-
 def validate_baseline(binary):
     """Check all supported transport and IP-mode combinations offline.
 
@@ -308,8 +306,41 @@ def prepare():
     atomic(p/'manifest.json',json.dumps({'version':asset['version'],'binary_sha256':digest,'archive_sha256':asset['sha256'],'checked_baseline':baseline,'checked_profiles':count,'skipped_legacy_archives':skipped},indent=2).encode())
     return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I -B {admin} stage {digest}'
 
+def proxy_available(ep, *, timeout=5):
+    """Check the existing release host as the user, through this proxy only."""
+    from proxies import quote
+    timeout=min(5,float(timeout))
+    if not 0 < timeout <= 5:
+        return False
+    ip=str(ipaddress.IPv4Address(ep['ip']))
+    scheme={'SOCKS5':'socks5h','HTTP':'http','HTTPS':'https'}[ep['kind']]
+    # Keep the HTTPS proxy certificate name while pinning its resolved address.
+    host=ep['host'] if ep['kind']=='HTTPS' else ip
+    options=[('proxy',f'{scheme}://{host}:{ep["port"]}'),('noproxy',''),
+             ('url',PROXY_PROBE_URL),('proto','=https'),
+             ('connect-timeout',str(min(2,timeout))),('max-time',str(timeout)),
+             ('output','/dev/null'),('write-out','%{http_code}')]
+    if ep['kind']=='HTTPS':
+        options.append(('resolve',f'{host}:{ep["port"]}:{ip}'))
+    if ep['credentials']:
+        secret=ep['credentials']
+        options.append(('proxy-user',secret['user']+':'+secret['password']))
+    lines=[f'{key} = {quote(value)}' for key,value in options]
+    lines+=['head','silent','fail']
+    if ep['kind']!='SOCKS5':lines.append('proxytunnel')
+    # No curlrc, proxy environment, redirects, TLS bypass, or argv credentials.
+    try:
+        result=subprocess.run(['/usr/bin/curl','-q','--config','-'],
+            input='\n'.join(lines)+'\n',text=True,stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,timeout=timeout,check=False,
+            env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'})
+    except (OSError,subprocess.SubprocessError):
+        return False
+    return result.returncode==0 and re.fullmatch(r'[23][0-9]{2}',result.stdout.strip()) is not None
+
+
 def automatic_trial():
-    """Choose one configured proxy without accessing browser profiles."""
+    """Preflight configured proxies before issuing exactly one protected trial."""
     from proxies import Catalogue
     from endpoint import prepare as prepare_endpoint
     from rpc import call
@@ -321,20 +352,24 @@ def automatic_trial():
         order = sorted(entries, key=lambda ident: (
             not entries[ident]['host'].startswith('127.'), ident))
         ep = None
+        deadline = time.monotonic() + PROXY_PREFLIGHT_SECONDS
         for ident in order:
+            if time.monotonic() >= deadline:break
             item = entries[ident]
             try:
                 secret = catalogue.keys().get(item['secret_id']) if item['auth'] else None
-                ep = prepare_endpoint(item, secret)
-                if ipaddress.IPv4Address(ep['ip']).is_loopback:
-                    if not command('/usr/bin/ss','-H','-ltn',f"sport = :{ep['port']}"):
-                        ep = None
-                        continue
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:break
+                candidate = prepare_endpoint(item, secret, timeout=min(15,remaining))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:break
+                if not proxy_available(candidate, timeout=min(5,remaining)):
+                    continue
             except (OSError,ValueError,KeyError,subprocess.SubprocessError):
-                ep = None
                 continue
+            ep = candidate
             break
-        need(ep is not None, 'No usable configured proxy for protected update test')
+        need(ep is not None, 'No usable configured proxy for protected update test; check your proxy catalogue and retry')
         # Do not retry an uncertain privileged RPC result or expose credentials in logs.
         return call('probe-auto',endpoint=ep)
 

@@ -194,10 +194,12 @@ Catalogue().write({ident:item})
 ep=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',
         port=1096,credentials=None)
 with patch.object(endpoint,'prepare',return_value=ep) as prepare, \
-     patch.object(u,'command',return_value='LISTEN'), \
+     patch.object(u,'proxy_available',return_value=True) as available, \
      patch.object(rpc,'call',return_value='PASS') as call:
     assert u.automatic_trial()=='PASS'
-    prepare.assert_called_once_with(item,None)
+    assert prepare.call_args.args==(item,None)
+    assert 0<prepare.call_args.kwargs['timeout']<=15
+    available.assert_called_once_with(ep,timeout=5)
     call.assert_called_once_with('probe-auto',endpoint=ep)
 assert not any((project/'data/profiles').iterdir())
 ''')
@@ -212,13 +214,13 @@ with patch.object(rpc,'call') as call:
     call.assert_not_called()
 ''')
 
-    def test_automatic_trial_closed_local_port_refused(self):
+    def test_automatic_trial_unavailable_proxy_refused(self):
         self.run_case(r'''
 from proxies import Catalogue
 import rpc
 Catalogue().write({'a'*32:dict(name='Local',kind='SOCKS5',
     host='127.0.0.1',port=1096,auth=False,secret_id=None)})
-with patch.object(u,'command',return_value=''),patch.object(rpc,'call') as call:
+with patch.object(u,'proxy_available',return_value=False),patch.object(rpc,'call') as call:
     try:u.automatic_trial()
     except ValueError as exc:assert 'No usable configured proxy' in str(exc)
     else:raise AssertionError('Closed port accepted')
@@ -232,7 +234,7 @@ import rpc
 Catalogue().write({ident:dict(name=ident,kind='SOCKS5',
     host='127.0.0.1',port=port,auth=False,secret_id=None)
     for ident,port in [('a'*32,1096),('b'*32,1099)]})
-with patch.object(u,'command',return_value='LISTEN'), \
+with patch.object(u,'proxy_available',return_value=True), \
      patch.object(rpc,'call',side_effect=ValueError('fixture RPC failure')) as call:
     try:u.automatic_trial()
     except ValueError as exc:assert 'fixture RPC failure' in str(exc)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import hashlib,importlib.util,json,os,shutil,subprocess,sys,tempfile,unittest
+import hashlib,importlib.util,json,os,shutil,subprocess,sys,tarfile,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 import installer as i
@@ -10,8 +10,24 @@ class Installer(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name).resolve();self.project=self.root/'project'
     def existing(self):
-        shutil.copytree(i.HERE/'payload',self.project)
-        for p in (self.project,*self.project.rglob('*')):p.chmod(0o700 if p.is_dir() or p.stat().st_mode&0o100 else 0o600)
+        # Frozen RC2 payload from af4f49bf, not the current release payload.
+        # Verify every archived byte against the compatibility manifest before
+        # creating a fixture, so an unrelated file can never enter this tree.
+        self.project.mkdir(mode=0o700)
+        with tarfile.open(i.HERE/'fixtures/rc2-payload.tar.xz','r:xz') as archive:
+            members=archive.getmembers()
+            self.assertEqual({m.name for m in members},set(rc2.M['legacy_payload']))
+            self.assertEqual(len(members),len(rc2.M['legacy_payload']))
+            for member in members:
+                self.assertTrue(member.isfile())
+                self.assertNotIn('..',Path(member.name).parts)
+                self.assertFalse(Path(member.name).is_absolute())
+                data=archive.extractfile(member).read()
+                self.assertEqual(hashlib.sha256(data).hexdigest(),rc2.M['legacy_payload'][member.name])
+                target=self.project/member.name;target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                target.write_bytes(data);target.chmod(0o700 if member.mode&0o100 else 0o600)
+        for p in self.project.rglob('*'):
+            if p.is_dir():p.chmod(0o700)
         (self.project/'profiles-v4').mkdir(mode=0o700);(self.project/'profiles-v4'/'sentinel').write_text('preserve')
     def test_exact_payload_and_system_pins(self):
         rc2.verify_package();self.assertEqual(s.PINS,rc2.M['live_root']);self.assertEqual(s.sources(os.getuid()).keys(),s.PINS.keys())

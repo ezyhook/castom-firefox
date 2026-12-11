@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+"""Legacy-layout regression adapters for shared application modules.
+
+This suite intentionally retains RC1 fixtures and the historical controllers.
+Current layout-2 coverage lives in test_fresh_*, test_runtime_* and lifecycle
+tests; neither set replaces desktop acceptance of the built release artifact.
+"""
 import os,subprocess,shutil,tempfile,sys
 from pathlib import Path
 HERE=Path(__file__).resolve().parent

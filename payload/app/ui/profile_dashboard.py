@@ -35,12 +35,14 @@ def state(p,pending=0,now=None):
     if s.get('browser_present') is True and services.get('browser')=='active' and all(services.get(k)=='inactive' for k in PARTS[:3]):return 'offline'
     return 'unknown'
 
-def snapshot(backend):
+def snapshot(backend, controller_error=''):
     profiles,errors=backend.snapshot(include_state=False)
     for p in profiles:
         # One authoritative status per profile, including the existing full BPF
         # check. Never infer idle from a failed RPC or a stale GUI snapshot.
         try:
+            if controller_error:
+                raise ValueError(controller_error)
             live=shell.read_json(backend,'status',p['name'])
             services=live['services']
             if not isinstance(services,dict) or any(not isinstance(services.get(k),str) for k in PARTS):
@@ -57,6 +59,16 @@ def snapshot(backend):
         except Exception as e:
             p.update(live=None,live_error=str(e),services=['unknown']*3,network='unknown',session='unknown')
     return profiles,errors
+
+
+def manager_snapshot(backend):
+    """Keep local profiles visible during controller outages; retry every refresh."""
+    controller_error = shell.controller_error(backend)
+    try:
+        profiles, errors = snapshot(backend, controller_error)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        profiles, errors = [], [str(exc)]
+    return controller_error, profiles, errors
 
 def facts(p):
     s=p.get('live') or {}; safe=verified(s)

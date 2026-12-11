@@ -235,13 +235,12 @@ class Catalogue:
 
     @live_mutation
     def seed(self):
+        """Initialize an empty catalogue; never invent workstation proxy entries."""
         with self.locked():
-            data = self.read()
+            self.read()
             if (self.root / 'catalog.json').exists():
                 return
-            for name, port in [('Wireproxy US',1096),('Sing-box PL',1099),('Hysteria IL',1090)]:
-                data[uuid.uuid4().hex] = dict(validate(name,'SOCKS5','127.0.0.1',port,False),secret_id=None)
-            self.write(data)
+            self.write({})
 
     def test(self, ident):
         with self.locked():

@@ -1,5 +1,15 @@
 # Changelog
 
+## RC4 release stabilization
+
+- Unified public RC4 installation, checks, desktop integration and reversible deactivation.
+- Added whole-revision source updates with root/user journals and interruption recovery, preserving profiles and authorized binaries.
+- Kept Manager available for local diagnostics during controller outages and removed personal proxy defaults.
+- Added bounded proxy preflight before one protected update trial.
+- Made normal IP-display lookup optional and confirmed Firefox process startup before reporting success.
+- Moved historical update implementations into test fixtures; restored complete CI coverage and deterministic candidate packaging.
+- Updated architecture/dependency documentation; desktop acceptance remains separate from source test results.
+
 ## CF-017 - mount-coordinate isolation (development)
 
 - Derive private mount masks from kernel mount coordinates instead of a fixed

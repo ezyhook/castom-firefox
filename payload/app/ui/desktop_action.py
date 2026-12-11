@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode=True
 HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
 BACKEND=PROJECT/'app/core'
@@ -76,6 +77,7 @@ def main(argv):
     action=argv[0]; name=argv[1] if len(argv)==2 else None
     cmd=route(action,name)
     env=wayland_environment()
+    env['PYTHONDONTWRITEBYTECODE']='1'
     if action=='downloads':
         downloads(name,env); return 0
     if not (BACKEND/'client.py').is_file(): raise ValueError('Application backend missing; run the installer')

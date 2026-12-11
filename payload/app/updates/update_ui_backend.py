@@ -55,6 +55,9 @@ def component_info(kind,online=False):
         old=u.sb_version(previous) if ready and previous.is_file() else None
         rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(active) if ready else '—','Канал':'Stable · Linux amd64'}
         d=dict(rows=rows,update=False,rollback=bool(old),checked=online,ready=ready)
+        if ActivePaths(u.PROJECT).version==2:
+            from proxies import Catalogue
+            d['proxy_configured']=bool(Catalogue().read())
         if online and ready:
             a=u.latest();rows['Доступная версия']=a['version'];d['update']=newer(current,a['version']);d['target']=a['version']
         return d
@@ -121,6 +124,8 @@ def digest(path):
 def singbox_update(name,target,progress=lambda _:None):
     if ActivePaths(u.PROJECT).version==2:
         u.need(name is None,'Automatic test does not accept a profile')
+        from proxies import Catalogue
+        u.need(Catalogue().read(),tr('Сначала добавь прокси для защищённого теста обновления.'))
     else:
         u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
     with u.operation(),guard(exclusive=True):
@@ -169,4 +174,5 @@ def allowed(kind,data,profile=None):
     reason=tr('Обновление доступно.') if ok else tr('Обновления не требуются.') if data.get('checked') else tr('Проверь наличие обновлений.')
     if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужен выделенный sing-box и контроллер v5.7.')
     elif kind=='singbox' and ok and ActivePaths(u.PROJECT).version==1 and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
+    elif kind=='singbox' and ok and data.get('proxy_configured') is False:ok=False;reason=tr('Сначала добавь прокси для защищённого теста обновления.')
     return ok,bool(data.get('rollback')),reason
