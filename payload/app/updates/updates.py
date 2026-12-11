@@ -164,6 +164,32 @@ def model():
     # Frozen RC3 controller model retained only for historical regression tests.
     spec=importlib.util.spec_from_file_location('cf_gateway_config',HERE/'system/daemon.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
+def validate_baseline(binary):
+    """Check all supported transport and IP-mode combinations offline.
+
+    Documentation-only addresses and synthetic credentials are never contacted.
+    Even a fresh installation with zero profiles must pass this matrix.
+    """
+    import gateway_model
+    from dns_settings import PRESETS
+    count = 0
+    for kind in ('SOCKS5', 'HTTP', 'HTTPS'):
+        for mode in ('dual', 'ipv4'):
+            for auth in (False, True):
+                ep = dict(kind=kind, host='proxy.example.invalid', ip='192.0.2.1',
+                          port=1081, credentials={'user':'probe','password':'probe'} if auth else None)
+                cfg = gateway_model.gateway_config(ep, 1101, PRESETS['Cloudflare'], mode)
+                with tempfile.TemporaryDirectory(prefix='baseline-', dir=stage_dir()) as td:
+                    file = Path(td)/'gateway.json'
+                    atomic(file, json.dumps(cfg).encode())
+                    try:
+                        offline_sandbox.run(binary, 'check', file, timeout=20)
+                    except ValueError:
+                        raise ValueError(f'Candidate rejected baseline: {kind}/{mode}/auth={auth}') from None
+                count += 1
+    return count
+
+
 def validate_configs(binary):
     from proxies import Catalogue,validate
     from dns_settings import settings
@@ -196,11 +222,12 @@ def prepare():
     with tempfile.TemporaryDirectory(prefix='.candidate-',dir=p) as td:
         candidate=Path(td)/'sing-box'; atomic(candidate,data,0o700)
         need(sb_version(candidate)==asset['version'],'Candidate version mismatch')
+        baseline=validate_baseline(candidate) if ActivePaths(PROJECT).version==2 else 0
         count,skipped=validate_configs(candidate)
         digest=hashlib.sha256(data).hexdigest()
         if ActivePaths(PROJECT).version==2:publish_content(data,digest)
         else:atomic(p/'sing-box',data,0o700)
-    atomic(p/'manifest.json',json.dumps({'version':asset['version'],'binary_sha256':digest,'archive_sha256':asset['sha256'],'checked_profiles':count,'skipped_legacy_archives':skipped},indent=2).encode())
+    atomic(p/'manifest.json',json.dumps({'version':asset['version'],'binary_sha256':digest,'archive_sha256':asset['sha256'],'checked_baseline':baseline,'checked_profiles':count,'skipped_legacy_archives':skipped},indent=2).encode())
     return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I -B {admin} stage {digest}'
 
 def trial(name):
