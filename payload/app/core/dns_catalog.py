@@ -1,5 +1,6 @@
 """Reusable DoH catalogue; profiles keep independent validated snapshots."""
 import contextlib
+import functools
 import fcntl
 import json
 import os
@@ -9,13 +10,28 @@ from pathlib import Path
 from project_paths import ActivePaths
 from dns_settings import PRESETS, validate_dns
 
-ROOT=ActivePaths(Path(__file__).resolve().parent.parent.parent).directory('dns')
+PATHS = ActivePaths(Path(__file__).resolve().parent.parent.parent)
+ROOT = PATHS.directory('dns')
 
 
 def name_check(name):
     if not isinstance(name,str) or not name.strip() or len(name)>80 or any(ord(c)<32 or ord(c)==127 for c in name):
         raise ValueError('Некорректное название DNS')
     return name.strip()
+
+
+def live_mutation(method):
+    """Fence public live mutations, not internal offline snapshot operations."""
+    @functools.wraps(method)
+    def wrapped(self, *args, **kwargs):
+        # Explicit alternate roots are used by offline snapshot validation.
+        # Compare physical paths so an alias cannot bypass the live guard.
+        if self.root.resolve() != ROOT.resolve():
+            return method(self, *args, **kwargs)
+        from update_guard import guard
+        with guard(project=PATHS.project, expected_layout=PATHS.version):
+            return method(self, *args, **kwargs)
+    return wrapped
 
 
 class Catalogue:
@@ -63,6 +79,7 @@ class Catalogue:
         finally:
             if os.path.exists(tmp): os.unlink(tmp)
 
+    @live_mutation
     def save(self,old,name,dns):
         name=name_check(name); dns=validate_dns(dns)
         with self.locked():
@@ -73,6 +90,7 @@ class Catalogue:
             if len(data)>=100: raise ValueError('DNS catalogue limit')
             data[name]=dns; self.write(data)
 
+    @live_mutation
     def delete(self,name):
         with self.locked():
             data=self.read()

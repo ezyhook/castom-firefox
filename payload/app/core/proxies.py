@@ -1,5 +1,6 @@
 """Unprivileged proxy catalogue. No profile or daemon mutations."""
 import contextlib
+import functools
 import fcntl
 import ipaddress
 import json
@@ -14,7 +15,8 @@ from pathlib import Path
 from project_paths import ActivePaths, WIRE_PROFILES, WIRE_ARCHIVES
 
 HERE = Path(__file__).resolve().parent
-ROOT = ActivePaths(HERE.parent.parent).directory('proxies')
+PATHS = ActivePaths(HERE.parent.parent)
+ROOT = PATHS.directory('proxies')
 KINDS = ('SOCKS5', 'HTTP', 'HTTPS')
 ID = re.compile(r'[0-9a-f]{32}')
 LABEL = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?')
@@ -89,6 +91,20 @@ class Keyring:
             raise ValueError('Не удалось удалить старый секрет из GNOME Keyring') from None
 
 
+def live_mutation(method):
+    """Fence public live mutations, not internal offline snapshot operations."""
+    @functools.wraps(method)
+    def wrapped(self, *args, **kwargs):
+        # Explicit alternate roots are used by offline snapshot validation.
+        # Compare physical paths so an alias cannot bypass the live guard.
+        if self.root.resolve() != ROOT.resolve():
+            return method(self, *args, **kwargs)
+        from update_guard import guard
+        with guard(project=PATHS.project, expected_layout=PATHS.version):
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class Catalogue:
     def __init__(self, root=ROOT, keyring=None):
         self.root = Path(root)
@@ -158,6 +174,7 @@ class Catalogue:
                     matches.append((folder,c['name']))
         return matches
 
+    @live_mutation
     def save(self, ident, fields, user='', password=''):
         entry = validate(**fields)
         with self.locked():
@@ -201,6 +218,7 @@ class Catalogue:
                     warning = 'Запись сохранена, но старый секрет не удалён из Keyring: '+old['secret_id']
             return ident, warning
 
+    @live_mutation
     def delete(self, ident):
         with self.locked():
             data = self.read()
@@ -215,6 +233,7 @@ class Catalogue:
                     return 'Запись удалена, но секрет остался в Keyring: '+entry['secret_id']
             return ''
 
+    @live_mutation
     def seed(self):
         with self.locked():
             data = self.read()
