@@ -62,5 +62,62 @@ assert not any((project/'data/bin').iterdir())
 ''')
 
 
+    def test_profile_inventory_and_private_stage(self):
+        self.run_case(r'''
+from proxies import Catalogue
+import hashlib
+ident='a'*32
+Catalogue().write({ident:dict(name='Demo',kind='SOCKS5',host='127.0.0.1',
+                             port=1096,auth=True,secret_id='b'*32)})
+def make(folder, directory, name):
+    p=project/'data'/folder/directory
+    p.mkdir(mode=0o700)
+    c=dict(name=name,timezone='UTC',locale='en_US.UTF-8',
+           browser_language='en-US',gateway_port=1105,proxy_id=ident)
+    file=p/'config.json'
+    file.write_text(json.dumps(c));file.chmod(0o600)
+    return file
+active=make('profiles','demo','demo')
+archived=make('archives','demo--20261211T120000--abcdef123456','demo')
+seen=[]
+def check(path,operation,config,timeout):
+    assert config.is_relative_to(project/'data/state/updates')
+    out=json.loads(config.read_text())['outbounds'][0]
+    assert out['username']==out['password']=='probe'
+    seen.append(config)
+with patch.object(u.offline_sandbox,'run',side_effect=check):
+    assert u.validate_configs(binary)==(2,[])
+assert len(seen)==2 and not any(p.exists() for p in seen)
+''')
+
+    def test_missing_configuration_refused(self):
+        self.run_case(r'''
+(project/'data/profiles/demo').mkdir(mode=0o700)
+with patch.object(u.offline_sandbox,'run') as run:
+    try:u.validate_configs(binary)
+    except ValueError as exc:assert 'Unsafe profile config' in str(exc)
+    else:raise AssertionError('Missing config silently ignored')
+    run.assert_not_called()
+''')
+
+    def test_unsafe_configuration_refused(self):
+        self.run_case(r'''
+p=project/'data/profiles/demo';p.mkdir(mode=0o700)
+file=p/'config.json';file.write_text('{}');file.chmod(0o644)
+with patch.object(u.offline_sandbox,'run') as run:
+    try:u.validate_configs(binary)
+    except ValueError as exc:assert 'Unsafe profile config' in str(exc)
+    else:raise AssertionError('Public configuration accepted')
+    run.assert_not_called()
+''')
+
+    def test_empty_inventory(self):
+        self.run_case(r'''
+with patch.object(u.offline_sandbox,'run') as run:
+    assert u.validate_configs(binary)==(0,[])
+    run.assert_not_called()
+''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
