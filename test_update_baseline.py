@@ -119,5 +119,68 @@ with patch.object(u.offline_sandbox,'run') as run:
 ''')
 
 
+    def test_release_archive_reused(self):
+        self.run_case(r'''
+import hashlib
+data=b'official archive fixture'
+asset=dict(sha256=hashlib.sha256(data).hexdigest(),size=len(data),url='https://example.invalid/release')
+with patch.object(u,'fetch',return_value=data) as fetch:
+    assert u.release_archive(asset)==data
+    assert u.release_archive(asset)==data
+    fetch.assert_called_once_with(asset['url'],asset['size'])
+file=project/'data/downloads/sing-box'/(asset['sha256']+'.tar.gz')
+assert file.read_bytes()==data
+assert file.stat().st_mode & 0o777 == 0o600
+''')
+
+    def test_corrupt_cached_archive_refused(self):
+        self.run_case(r'''
+import hashlib
+data=b'official archive fixture'
+asset=dict(sha256=hashlib.sha256(data).hexdigest(),size=len(data),url='https://example.invalid/release')
+with patch.object(u,'fetch',return_value=data):
+    u.release_archive(asset)
+file=project/'data/downloads/sing-box'/(asset['sha256']+'.tar.gz')
+file.write_bytes(b'x'*len(data))
+with patch.object(u,'fetch') as fetch:
+    try:u.release_archive(asset)
+    except ValueError as exc:assert 'SHA256 mismatch' in str(exc)
+    else:raise AssertionError('Corrupt cache accepted')
+    fetch.assert_not_called()
+assert file.read_bytes()==b'x'*len(data)
+''')
+
+    def test_bad_download_not_published(self):
+        self.run_case(r'''
+import hashlib
+data=b'official archive fixture'
+asset=dict(sha256=hashlib.sha256(data).hexdigest(),size=len(data),url='https://example.invalid/release')
+with patch.object(u,'fetch',return_value=b'x'*len(data)):
+    try:u.release_archive(asset)
+    except ValueError as exc:assert 'SHA256 or length mismatch' in str(exc)
+    else:raise AssertionError('Bad download accepted')
+assert not list((project/'data/downloads/sing-box').iterdir())
+''')
+
+    def test_cached_symlink_refused(self):
+        self.run_case(r'''
+import hashlib
+data=b'official archive fixture'
+asset=dict(sha256=hashlib.sha256(data).hexdigest(),size=len(data),url='https://example.invalid/release')
+with patch.object(u,'fetch',return_value=data):
+    u.release_archive(asset)
+file=project/'data/downloads/sing-box'/(asset['sha256']+'.tar.gz')
+other=project/'data/downloads/fixture'
+other.write_bytes(data);other.chmod(0o600)
+file.unlink();file.symlink_to(other)
+with patch.object(u,'fetch') as fetch:
+    try:u.release_archive(asset)
+    except (OSError,ValueError):pass
+    else:raise AssertionError('Cache symlink accepted')
+    fetch.assert_not_called()
+assert other.read_bytes()==data
+''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
