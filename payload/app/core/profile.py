@@ -215,6 +215,8 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        from update_guard import guard
+        with guard(project=PROJECT, expected_layout=PATHS.version):
+            main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         raise SystemExit(f'ERROR: {exc}')

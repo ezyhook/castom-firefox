@@ -87,8 +87,10 @@ def main():
     parser.add_argument('--confirm', required=True)
     args = parser.parse_args()
     import manage
-    manage.patched()
-    print(delete(manage, args.action, args.name, args.confirm))
+    from update_guard import guard
+    with guard(project=manage.PROJECT, expected_layout=manage.PATHS.version):
+        manage.patched()
+        print(delete(manage, args.action, args.name, args.confirm))
 
 
 if __name__ == '__main__':
