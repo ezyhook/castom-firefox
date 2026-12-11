@@ -190,15 +190,59 @@ def validate_baseline(binary):
     return count
 
 
+def profile_configs(paths, folder):
+    """Enumerate every layout-2 profile; missing configs are not silently skipped."""
+    root = paths.directory(folder)
+    if paths.version == 1:
+        for path in sorted(root.glob('*/config.json')):
+            yield path, None
+        return
+    from project_paths import private_directory
+    import manage
+    model = manage.model()
+    for entry in sorted(root.iterdir()):
+        if folder == 'profiles' and entry.name == paths.creation_lock_name:
+            continue
+        private_directory(entry)
+        if folder == 'archives':
+            match = manage.ID.fullmatch(entry.name)
+            need(match is not None, 'Invalid archive identity: ' + entry.name)
+            name = match[1]
+        else:
+            name = model.name_check(entry.name)
+        need(not any(os.path.lexists(entry / marker) for marker in
+                     ('.edit-pending', '.v51-edit-pending')),
+             'Interrupted profile edit: ' + entry.name)
+        yield entry/'config.json', name
+
+
+def read_profile_config(path, name):
+    """Bounded, owner-only read of a regular layout-2 configuration."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        need(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+             and not st.st_mode & 0o077 and st.st_nlink == 1
+             and 0 < st.st_size <= 65536, 'Unsafe profile config: ' + str(path))
+        data = stream.read(65537)
+        need(len(data) <= 65536, 'Profile config too large: ' + str(path))
+    import manage
+    config = manage.model().validate(json.loads(data), name)
+    need('proxy_id' in config, 'Layout 2 requires catalogue proxy: ' + str(path))
+    return config
+
+
 def validate_configs(binary):
     from proxies import Catalogue,validate
     from dns_settings import settings
     import gateway_model as d
+    paths=ActivePaths(PROJECT)
     cat=Catalogue().read(); count=0; skipped=[]
     for folder in ('profiles','archives'):
-        for path in sorted(ActivePaths(PROJECT).directory(folder).glob('*/config.json')):
+        for path,name in profile_configs(paths,folder):
             need(path.resolve()==path and path.is_file(),'Unsafe profile config: '+str(path))
-            c=json.loads(path.read_text()); pid=c.get('proxy_id')
+            c=read_profile_config(path,name) if paths.version==2 else json.loads(path.read_text())
+            pid=c.get('proxy_id')
             if pid is None and folder=='archives': skipped.append(path.parent.name); continue
             need(pid in cat,'Assign valid proxy to '+path.parent.name+' before updating')
             item=cat[pid]; v=validate(*(item[k] for k in ('name','kind','host','port','auth')))
@@ -206,7 +250,7 @@ def validate_configs(binary):
             except ValueError: ip='192.0.2.1' # parser-only check, no bootstrap or connection
             ep={'kind':v['kind'],'host':v['host'],'ip':ip,'port':v['port'],'credentials':{'user':'probe','password':'probe'} if v['auth'] else None}
             dns,mode=settings(c); cfg=d.gateway_config(ep,c['gateway_port'],dns,mode)
-            with tempfile.TemporaryDirectory(prefix='cf-update-check-') as td:
+            with tempfile.TemporaryDirectory(prefix='cf-update-check-', dir=stage_dir() if paths.version==2 else None) as td:
                 file=Path(td)/'gateway.json'; atomic(file,json.dumps(cfg).encode());
                 try: offline_sandbox.run(binary,'check',file,timeout=20)
                 except ValueError: raise ValueError('Candidate rejected configuration of '+path.parent.name) from None
