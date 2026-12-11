@@ -220,9 +220,10 @@ with patch.object(u,'controller',return_value=controller),patch.object(u,'all_id
     assert json.loads((u.stage_dir()/'manifest.json').read_text())['checked_baseline']==12
     assert (data/'bin'/digest).read_bytes()==blob and not (u.stage_dir()/'sing-box').exists()
     assert '/run/castom-firefoxd/trusted/controller/admin.py stage '+digest in log
-    with patch.object(ub,'terminal') as terminal:
+    with patch.object(ub.os,'access',return_value=True),patch.object(ub.subprocess,'run') as command:
+        command.return_value.returncode=0
         ub.admin('activate',digest)
-        assert terminal.call_args.args[0][-3:]==['/run/castom-firefoxd/trusted/controller/admin.py','activate',digest]
+        assert command.call_args.args[0]==['/usr/bin/pkexec','--disable-internal-agent','/run/castom-firefoxd/trusted/controller/admin.py','activate',digest]
 # Exercise the GUI orchestration and verify the resulting on-disk hashes.
 fake=project.parent/'fake-runtime';active=fake/'trusted/bin/sing-box';active.parent.mkdir(parents=True)
 old=b'old executable fixture';active.write_bytes(old)

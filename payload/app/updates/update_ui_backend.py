@@ -102,6 +102,13 @@ def admin(action,*args):
     u.need(action in ('stage','activate','rollback'),tr('Неизвестная административная операция'))
     if action=='stage' or action=='activate' and ActivePaths(u.PROJECT).version==2:u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
     else:u.need(not args,tr('Лишние аргументы'))
+    if ActivePaths(u.PROJECT).version==2:
+        u.need(helper=='/run/castom-firefoxd/trusted/controller/admin.py','Unexpected protected helper')
+        u.need(os.access('/usr/bin/pkexec',os.X_OK),'Polkit (pkexec) is required')
+        result=subprocess.run(['/usr/bin/pkexec','--disable-internal-agent',helper,action,*args],
+                              cwd='/',stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=300)
+        u.need(result.returncode==0,'Authorization or administration failed: '+(result.stderr.strip()[-2000:] or str(result.returncode)))
+        return
     terminal(['/usr/bin/sudo','/usr/bin/python3','-I','-B',helper,action,*args])
 
 def digest(path):

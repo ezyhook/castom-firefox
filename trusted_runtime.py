@@ -88,7 +88,7 @@ def persistent_files(record):
     """Fixed paths, never accept paths from an untrusted manifest."""
     validate_record(record)
     files = [(f'system/controller/{name}', record['sources'][name], MAX_SOURCE,
-              'controller/' + name, 0o644) for name in SOURCE_FILES]
+              'controller/' + name, 0o755 if name == 'admin.py' else 0o644) for name in SOURCE_FILES]
     files.append(('config/controller.json', record['config'], MAX_CONFIG, 'controller.json', 0o600))
     files.append(('bin/' + record['active'], record['active'], MAX_BINARY, 'bin/sing-box', 0o755))
     if record['previous']:

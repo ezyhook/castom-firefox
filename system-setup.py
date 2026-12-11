@@ -10,6 +10,22 @@ LEGACY_BASE=Path('/usr/local/lib/castom-firefox')
 LEGACY_BIN=LEGACY_BASE/'bin/sing-box'
 LEGACY_CONF=Path('/etc/castom-firefoxd-v52.json')
 UNIT=Path('/etc/systemd/system/castom-firefoxd.service')
+POLICY=Path('/usr/share/polkit-1/actions/io.github.castomfirefox.admin.policy')
+POLICY_DATA=b'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="io.github.castomfirefox.admin">
+    <description>Manage the protected Castom Firefox gateway</description>
+    <message>Administrator authentication is required to manage sing-box</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/run/castom-firefoxd/trusted/controller/admin.py</annotate>
+  </action>
+</policyconfig>
+'''
 DROP=UNIT.with_name(UNIT.name+'.d')
 SERVICE=UNIT.name
 RUN=Path('/run/castom-firefoxd')
@@ -23,8 +39,8 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': '50d948496dfa9631bda92f63025bee05f229d22f494415ae230fb171898b263b', 'daemon.py': 'd47e6f8af1d72965142e5d53adb9c1978e01057750b81db1556d93858fdc70a3', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': 'ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'}
-BOOTSTRAP_PIN='ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'
+RUNTIME_PINS={'admin.py': 'b59e921e36c5365ea42a8f5c6f368e9c475f92ef394131f43355bb12b585aaf1', 'daemon.py': 'd47e6f8af1d72965142e5d53adb9c1978e01057750b81db1556d93858fdc70a3', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '0900178523580e33dba33782af634b77a40de51c7595d1f9deaa9892ef106ffc'}
+BOOTSTRAP_PIN='0900178523580e33dba33782af634b77a40de51c7595d1f9deaa9892ef106ffc'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
@@ -254,15 +270,18 @@ def install_runtime(project,uid,digest):
     """Fresh root setup for a fully prepared layout 2; no legacy migration.
 
     This is an explicit root action, not selected by the current OneShot.
-    Root only writes the systemd unit and the systemd-managed runtime.
+    Root writes only the systemd unit, Polkit policy and protected runtime.
     """
     bootstrap,record,artifacts,unit=runtime_plan(project,uid,digest)
     runtime_fresh_marker(bootstrap,record)
     prerequisites();fresh_guard()
     need(not exists(bootstrap.PIN),'Existing neutral BPF pin root; refusing to replace')
-    started=False
+    need(shutil.which('pkexec',path=ENV['PATH']),'Missing pkexec (Polkit)')
+    need(not exists(POLICY),'Existing Castom Firefox Polkit policy')
+    started=False;policy_created=False
     put(UNIT,unit,0o644)
     try:
+        put(POLICY,POLICY_DATA,0o644);policy_created=True
         run('systemctl','daemon-reload');runtime_unit_selected(unit)
         started=True;run('systemctl','enable','--now',SERVICE)
         verify_runtime(project,uid,digest)
@@ -280,6 +299,9 @@ def install_runtime(project,uid,digest):
             need(protected(UNIT).read_bytes()==unit,'Controller authorization changed during rollback')
             if exists(bootstrap.PIN):bootstrap.PIN.rmdir()
             if exists(RUN):shutil.rmtree(RUN)
+            if policy_created:
+                need(protected(POLICY).read_bytes()==POLICY_DATA,'Polkit policy changed during rollback')
+                POLICY.unlink()
             UNIT.unlink();run('systemctl','daemon-reload')
         except BaseException:
             print('REVIEW: runtime cleanup not verified; retained state requires recovery',file=sys.stderr)

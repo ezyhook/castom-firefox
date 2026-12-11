@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Explicit layout-2 binary administration from the protected runtime.
 
 The systemd unit is the persistent trust anchor. No privileged operation
@@ -230,9 +230,19 @@ def switch(runtime, old, new, code, old_unit):
     PROOF.unlink(missing_ok=True);CAND.unlink(missing_ok=True)
 
 
+def caller_uid(env):
+    # pkexec supplies PKEXEC_UID itself in its sanitized environment.
+    values = [env[key] for key in ('PKEXEC_UID','SUDO_UID') if key in env]
+    need(len(values)==1 and values[0].isascii() and values[0].isdecimal(),
+         'Expected exactly one authenticated caller UID')
+    uid=int(values[0])
+    need(uid>0,'Run from the authorized desktop user')
+    return uid
+
+
 def main():
-    need(os.geteuid()==0 and HERE==LIB,'Use the protected administrator via sudo')
-    uid=int(os.environ.get('SUDO_UID','0'));need(uid>0,'Run sudo from the authorized desktop user')
+    need(os.geteuid()==0 and HERE==LIB,'Use the protected administrator via pkexec or sudo')
+    uid=caller_uid(os.environ)
     args=sys.argv[1:];need(args and ((args[0] in ('stage','activate') and len(args)==2) or
                                     (args[0]=='rollback' and len(args)==1)),
                            'Usage: admin.py stage SHA256 | activate SHA256 | rollback')

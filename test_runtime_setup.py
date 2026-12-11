@@ -92,12 +92,12 @@ class RuntimeSetup(unittest.TestCase):
                 SETUP.install_runtime(self.project,self.uid,self.digest)
             put.assert_not_called()
 
-    def test_root_install_only_writes_unit(self):
+    def test_root_install_writes_unit_and_policy(self):
         self.markers()
         bootstrap,record,artifacts,unit=SETUP.runtime_plan(self.project,self.uid,self.digest)
-        with patch.object(SETUP,'runtime_plan',return_value=(bootstrap,record,artifacts,unit)),patch.object(SETUP,'prerequisites'),patch.object(SETUP,'fresh_guard'),patch.object(SETUP,'exists',return_value=False),patch.object(SETUP,'put') as put,patch.object(SETUP,'runtime_unit_selected') as selected,patch.object(SETUP,'run') as run,patch.object(SETUP,'verify_runtime') as verify:
+        with patch.object(SETUP,'runtime_plan',return_value=(bootstrap,record,artifacts,unit)),patch.object(SETUP,'prerequisites'),patch.object(SETUP,'fresh_guard'),patch.object(SETUP,'exists',return_value=False),patch.object(SETUP.shutil,'which',return_value='/usr/bin/pkexec'),patch.object(SETUP,'put') as put,patch.object(SETUP,'runtime_unit_selected') as selected,patch.object(SETUP,'run') as run,patch.object(SETUP,'verify_runtime') as verify:
             SETUP.install_runtime(self.project,self.uid,self.digest)
-        put.assert_called_once_with(SETUP.UNIT,unit,0o644)
+        self.assertEqual(put.call_args_list,[call(SETUP.UNIT,unit,0o644),call(SETUP.POLICY,SETUP.POLICY_DATA,0o644)])
         selected.assert_called_once_with(unit)
         run.assert_has_calls([call('systemctl','daemon-reload'),call('systemctl','enable','--now',SETUP.SERVICE)])
         verify.assert_called_once_with(self.project,self.uid,self.digest)
@@ -108,10 +108,11 @@ class RuntimeSetup(unittest.TestCase):
         before={str(p.relative_to(self.project)):p.read_bytes() for p in self.project.rglob('*') if p.is_file()}
         fake=self.project.parent/'fake-unit';run_dir=self.project.parent/'fake-run';pin=self.project.parent/'fake-pin'
         def put(path,data,mode):path.write_bytes(data);path.chmod(mode)
-        with patch.object(bootstrap,'PIN',pin),patch.multiple(SETUP,UNIT=fake,RUN=run_dir),patch.object(SETUP,'runtime_plan',return_value=(bootstrap,record,artifacts,unit)),patch.object(SETUP,'prerequisites'),patch.object(SETUP,'fresh_guard'),patch.object(SETUP,'put',side_effect=put),patch.object(SETUP,'protected',side_effect=lambda p,*a:p),patch.object(SETUP,'runtime_unit_selected'),patch.object(SETUP,'run') as run,patch.object(SETUP,'idle'),patch.object(SETUP,'verify_runtime',side_effect=ValueError('mock API failed')):
+        with patch.object(bootstrap,'PIN',pin),patch.multiple(SETUP,UNIT=fake,RUN=run_dir,POLICY=fake.with_suffix('.policy')),patch.object(SETUP.shutil,'which',return_value='/usr/bin/pkexec'),patch.object(SETUP,'runtime_plan',return_value=(bootstrap,record,artifacts,unit)),patch.object(SETUP,'prerequisites'),patch.object(SETUP,'fresh_guard'),patch.object(SETUP,'put',side_effect=put),patch.object(SETUP,'protected',side_effect=lambda p,*a:p),patch.object(SETUP,'runtime_unit_selected'),patch.object(SETUP,'run') as run,patch.object(SETUP,'idle'),patch.object(SETUP,'verify_runtime',side_effect=ValueError('mock API failed')):
             with self.assertRaisesRegex(ValueError,'mock API failed'):
                 SETUP.install_runtime(self.project,self.uid,self.digest)
         self.assertFalse(fake.exists())
+        self.assertFalse(fake.with_suffix('.policy').exists())
         self.assertIn(call('systemctl','disable','--now',SETUP.SERVICE),run.mock_calls)
         after={str(p.relative_to(self.project)):p.read_bytes() for p in self.project.rglob('*') if p.is_file()}
         self.assertEqual(before,after)
