@@ -308,13 +308,49 @@ def prepare():
     atomic(p/'manifest.json',json.dumps({'version':asset['version'],'binary_sha256':digest,'archive_sha256':asset['sha256'],'checked_baseline':baseline,'checked_profiles':count,'skipped_legacy_archives':skipped},indent=2).encode())
     return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I -B {admin} stage {digest}'
 
-def trial(name):
+def automatic_trial():
+    """Choose one configured proxy without accessing browser profiles."""
+    from proxies import Catalogue
+    from endpoint import prepare as prepare_endpoint
+    from rpc import call
+    catalogue = Catalogue()
+    with catalogue.locked():
+        entries = catalogue.read()
+        need(entries, 'Configure a proxy before running the protected update test')
+        # Prefer local endpoints, then stable catalogue order. Never use direct egress.
+        order = sorted(entries, key=lambda ident: (
+            not entries[ident]['host'].startswith('127.'), ident))
+        ep = None
+        for ident in order:
+            item = entries[ident]
+            try:
+                secret = catalogue.keys().get(item['secret_id']) if item['auth'] else None
+                ep = prepare_endpoint(item, secret)
+                if ipaddress.IPv4Address(ep['ip']).is_loopback:
+                    if not command('/usr/bin/ss','-H','-ltn',f"sport = :{ep['port']}"):
+                        ep = None
+                        continue
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+                ep = None
+                continue
+            break
+        need(ep is not None, 'No usable configured proxy for protected update test')
+        # Do not retry an uncertain privileged RPC result or expose credentials in logs.
+        return call('probe-auto',endpoint=ep)
+
+
+def trial(name=None):
     import backend as b,manage as m
     from proxies import Catalogue
     from endpoint import prepare as prepare_endpoint
     from rpc import call
-    need(b.valid_name(name),'Invalid profile name')
     require_update_controller();_,_,candidate,admin=singbox_paths();all_idle()
+    if ActivePaths(PROJECT).version==2:
+        need(name is None,'Automatic test does not accept a profile')
+        result=automatic_trial()
+        with candidate.open('rb') as f:suffix=' '+hashlib.file_digest(f,'sha256').hexdigest()
+        return str(result)+'\nTo activate:\nsudo /usr/bin/python3 -I -B '+admin+' activate'+suffix
+    need(b.valid_name(name),'Invalid profile name')
     with m.exclusive(name):
         profile=b.read_profile(name); catalogue=Catalogue()
         with catalogue.locked():

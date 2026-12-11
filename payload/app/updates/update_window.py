@@ -48,13 +48,13 @@ class Panel:
         if i>=len(logic.COMPONENTS):return
         self.kind=logic.COMPONENTS[i];self.data=None;self.show('');self.expander.set_expanded(False)
         self.notice.set_text({'firefox':tr('Обновляется независимый Firefox. Перед обновлением создаётся проверенная зашифрованная копия изолированных профилей.'),'singbox':tr('Обновляется только выделенный sing-box. Для регистрации и активации откроется терминал с sudo.'),'flatpak':tr('Обновление и очистка относятся только к отдельной установке Castom Firefox.')}[self.kind])
-        self.names=logic.profiles() if self.kind=='singbox' else []
+        self.names=logic.profiles() if self.kind=='singbox' and logic.ActivePaths(u.PROJECT).version==1 else []
         self.selector.set_model(Gtk.StringList.new([tr('Выбери профиль…'),*self.names]));self.selector.set_selected(0)
         self.render();self.run_action('status')
     def render(self):
         if self.building:return
         locked=self.busy or self.pending;update,rollback,why=logic.allowed(self.kind,self.data,self.selected_profile())
-        self.component.set_sensitive(not locked);self.selector.set_sensitive(not locked);self.testbox.set_visible(self.kind=='singbox')
+        self.component.set_sensitive(not locked);self.selector.set_sensitive(not locked);self.testbox.set_visible(self.kind=='singbox' and logic.ActivePaths(u.PROJECT).version==1)
         self.buttons['rollback'].set_visible(self.kind!='flatpak');self.buttons['runtimes'].set_visible(self.kind=='flatpak');self.buttons['cleanup'].set_visible(self.kind=='flatpak')
         for k,b in self.buttons.items():b.set_sensitive(not locked and (update if k=='update' else rollback if k=='rollback' else True))
         self.reason.set_text(tr('Дождись завершения операции.') if locked else why)
@@ -121,7 +121,7 @@ class Panel:
             self.confirm(tr('Закрой все изолированные браузеры. Сначала будет создана и проверена зашифрованная копия:\n')+str(path)+tr('\nЗатем обновится независимый Firefox Flatpak.'),lambda pw:logic.backup_update(path,pw),action,password=True)
         elif self.kind=='singbox':
             name=self.selected_profile();target=self.data['target']
-            self.confirm(tr('Обновить выделенный sing-box до ')+target+tr('? Закрой все изолированные браузеры. Для административных этапов откроется терминал. Пробный профиль: ')+name,lambda:logic.singbox_update(name,target,self.progress),action)
+            self.confirm(tr('Обновить выделенный sing-box до ')+target+tr('? Закрой все изолированные браузеры. Для административных этапов откроется терминал.')+(tr(' Пробный профиль: ')+name if name else tr(' Прокси для защищённого теста выбирается автоматически.')),lambda:logic.singbox_update(name,target,self.progress),action)
         else:self.confirm(tr('Обновить runtime отдельной установки? Закрой изолированные браузеры.'),lambda:logic.flatpak_action('runtime'),action)
 
 class Window(Gtk.Application,Panel):

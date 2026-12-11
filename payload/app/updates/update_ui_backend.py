@@ -112,7 +112,10 @@ def digest(path):
     return h.hexdigest()
 
 def singbox_update(name,target,progress=lambda _:None):
-    u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
+    if ActivePaths(u.PROJECT).version==2:
+        u.need(name is None,'Automatic test does not accept a profile')
+    else:
+        u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
     with u.operation(),guard(exclusive=True):
         u.all_idle();u.require_update_controller();active,previous,candidate,_=u.singbox_paths()
         layout=ActivePaths(u.PROJECT)
@@ -158,5 +161,5 @@ def allowed(kind,data,profile=None):
     ok=bool(data.get('checked') and data.get('update'))
     reason=tr('Обновление доступно.') if ok else tr('Обновления не требуются.') if data.get('checked') else tr('Проверь наличие обновлений.')
     if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужен выделенный sing-box и контроллер v5.7.')
-    elif kind=='singbox' and ok and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
+    elif kind=='singbox' and ok and ActivePaths(u.PROJECT).version==1 and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
     return ok,bool(data.get('rollback')),reason
