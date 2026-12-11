@@ -655,7 +655,7 @@ class Broker:
             time.sleep(.15)
         raise RuntimeError('Timeout: ' + unit(name, part))
 
-    def start(self, name, req, trial=False):
+    def start(self, name, req, trial=False, disposable=False):
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
@@ -729,6 +729,10 @@ class Broker:
                 require(not pids(name), 'Trial namespace still has processes')
                 self.remove_run(name)
                 require(binary_hash(CANDIDATE)==trial_hash, 'Candidate changed during trial')
+                if disposable:
+                    require(not pin_for(name).exists(), 'Probe BPF pins remain')
+                    cmd('ip','netns','delete',ns(name))
+                    require(not ns_exists(name), 'Probe namespace still exists')
                 PROOF.write_text(json.dumps({'sha256':trial_hash,'authorization':authorization,'profile':name,'external_ip':ip,'time':int(time.time())}))
                 return 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP='+ip
             runtime = f'/run/user/{self.uid}'
@@ -760,11 +764,9 @@ class Broker:
         require(gateway is not None, 'No free test gateway port')
         try:
             result = self.start(name, dict(endpoint=ep, gateway=gateway,
-                                dns=_dns.PRESETS['Cloudflare'], ip_mode='ipv4'), trial=True)
+                                dns=_dns.PRESETS['Cloudflare'], ip_mode='ipv4'), trial=True, disposable=True)
             require(not (RUNS/name).exists() and not pids(name)
                     and not pin_for(name).exists(), 'Incomplete probe cleanup')
-            if ns_exists(name):
-                cmd('ip','netns','delete',ns(name))
             require(not ns_exists(name), 'Probe namespace still exists')
             return result
         except BaseException:
