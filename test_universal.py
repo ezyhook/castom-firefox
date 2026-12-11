@@ -3,6 +3,7 @@ import contextlib
 import io
 import tarfile
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -40,6 +41,81 @@ class Universal(unittest.TestCase):
             i.rc2.entries(checkout)
         (checkout/'client.py').chmod(0o644)
         self.assertEqual(i.rc2.entries(checkout),{'client.py':i.h.digest(b'pass\n')})
+
+    @contextlib.contextmanager
+    def checkout(self, parent=None):
+        root=self.project if parent is None else parent/'arbitrary-source-name'
+        root.mkdir(mode=0o700)
+        shutil.copytree(i.HERE/'payload',root/'payload')
+        for path in (root/'payload',*(root/'payload').rglob('*')):
+            path.chmod(0o700 if path.is_dir() or path.stat().st_mode&0o100 else 0o600)
+        with patch.object(i,'HERE',root):
+            yield root
+
+    def test_default_is_physical_checkout_not_home(self):
+        with self.checkout() as root:
+            self.assertEqual(i.default_project(),root)
+            self.assertEqual(u.classify(root,'absent'),'fresh')
+            with self.assertRaisesRegex(ValueError,'actual project'):
+                u.classify(root,'existing')
+            self.assertFalse((root/'app').exists())
+            alias=root.parent/'link'
+            alias.symlink_to(root,target_is_directory=True)
+            self.assertEqual(i.project_path(alias/'payload/..'),root)
+
+    def test_checkout_relative_plan_does_not_write(self):
+        with self.checkout() as root:
+            before=i.rc2.entries(root)
+            with patch.object(u,'environment',return_value=ENV),patch.object(u,'preflight'),patch.object(u,'controller_state',return_value='absent'),patch.object(i,'dependencies',return_value=[]),patch.object(u.subprocess,'run') as command:
+                u.install(i.default_project(),plan=True)
+                command.assert_not_called()
+            self.assertEqual(before,i.rc2.entries(root))
+            self.assertFalse((root/i.CHECKOUT_MARK).exists())
+
+    def test_checkout_fresh_resume_and_nested_parent(self):
+        with self.checkout() as root:
+            before=i.rc2.entries(root/'payload')
+            i.fresh(root)
+            self.assertEqual(i.inspect(root)[0][0],i.NEW)
+            self.assertEqual(i.rc2.entries(root/'payload'),before)
+            self.assertEqual(u.classify(root,'absent'),'resume')
+            self.assertEqual(u.classify(root,'existing'),'finish')
+            self.assertFalse((root/i.CHECKOUT_MARK).exists())
+            self.assertEqual(i.default_project(),root)
+            with self.checkout(parent=root) as nested:
+                self.assertEqual(i.default_project(),root)
+                self.assertEqual(u.classify(root,'existing'),'finish')
+                self.assertFalse((nested/'app').exists())
+
+    def test_checkout_recovers_interrupted_staging(self):
+        with self.checkout() as root:
+            publish=i.publish_no_replace
+            calls=[]
+            def fail_after_one(source,target):
+                if calls:raise OSError('simulated interruption')
+                publish(source,target);calls.append(target)
+            with patch.object(i,'publish_no_replace',side_effect=fail_after_one):
+                with self.assertRaisesRegex(OSError,'simulated interruption'):i.fresh(root)
+            self.assertTrue((root/i.CHECKOUT_MARK).exists())
+            self.assertFalse((root/i.MARK).exists())
+            self.assertEqual(u.classify(root,'absent'),'fresh')
+            i.fresh(root)
+            self.assertTrue(i.inspect(root)[1])
+            self.assertFalse((root/i.CHECKOUT_MARK).exists())
+
+    def test_checkout_refuses_conflicts_without_overwriting(self):
+        with self.checkout() as root:
+            sentinel=root/'app';sentinel.mkdir();(sentinel/'personal').write_text('keep')
+            with self.assertRaisesRegex(ValueError,'refusing to merge'):u.classify(root,'absent')
+            self.assertEqual((sentinel/'personal').read_text(),'keep')
+            self.assertFalse((root/i.CHECKOUT_MARK).exists())
+
+    def test_checkout_refuses_modified_interrupted_payload(self):
+        with self.checkout() as root:
+            i.h.write(root/i.CHECKOUT_MARK,(b'{"origin":"checkout-staging","uid":'+str(os.getuid()).encode()+b'}',0o600))
+            (root/'VERSION').write_text('unknown')
+            with self.assertRaisesRegex(ValueError,'source differs'):i.fresh(root)
+            self.assertEqual((root/'VERSION').read_text(),'unknown')
 
     def test_unknown_distro_refused(self):
         with self.assertRaisesRegex(ValueError,'Only Ubuntu and Arch'):

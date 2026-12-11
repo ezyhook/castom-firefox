@@ -13,6 +13,10 @@
   restrictive umask; keep read-only planning and strict ownership checks.
 - Environment detection verified on the existing Ubuntu 26.04.1 / GNOME / Wayland
   installation after normalizing checkout permissions.
+- CF-008: default to the physical checkout, stage fresh installations in place
+  without overwriting existing files, and recognize a verified live parent.
+  Recover exact interrupted initial staging. Reserve `/data/` in Git ignore rules;
+  RC3 data paths are unchanged pending a separate migration.
 - Keep the entire RC3 application payload and manifest unchanged.
 
 ## 6.0-rc3 (pre-release)

@@ -162,7 +162,8 @@ filesystem mounts, upstream proxies and browser fingerprinting.
 └── .github/workflows/tests.yml      # Source regression CI
 ```
 
-The repository is an installer package, not the live application directory.
+The repository contains the installer package. RC4 can deploy verified local
+copies into the checkout root; tracked source files remain separate.
 Always use `--project /physical/path/to/project` when operating from a separate
 checkout. Historic versioned paths preserve compatibility; they are not user data.
 
@@ -219,8 +220,8 @@ partial upgrades.
 
 ## RC4 universal installer (candidate)
 
-Use a separate source checkout, never the live application directory. Run as the
-normal desktop user from a Wayland session. Python 3 (at least 3.11), Bash and
+Run from the chosen source checkout as the normal desktop user inside a
+Wayland session. Python 3 (at least 3.11), Bash and
 sudo are required to start; the installer will print the bootstrap commands if
 Python is absent. The application version remains **6.0-rc3** because this
 candidate changes the installer, not the application payload.
@@ -242,12 +243,17 @@ above, or review its ownership and permissions before removing group/other write
 bits. Do not chmod the live application, follow symlinks, or use sudo to run the
 installer. `--plan` never changes checkout permissions.
 
-The default target for `--plan` and the default installation action is
-`castom_firefox` beneath the user's physical home directory. Supply an explicit
-physical absolute `--project` path for other targets. The parent must already
-exist and be owned by the desktop user. The installer will not guess another
-existing controller's project path, overwrite an unknown directory, or install a
-second controller. For example, to inspect an existing project:
+The default target is the physical directory containing `install.sh`, regardless
+of the current working directory, its name or the user's home directory. A fresh
+checkout is staged in place; no additional application directory is created.
+The tracked `payload/` remains the verified source; deployed copies at the
+checkout root are ignored by Git. An interrupted initial staging can be resumed
+only after checking the exact published source files and empty data directories.
+A source checkout directly inside a verified existing RC2/RC3 project defaults
+to that parent instead, for compatibility with existing deployments. A controller
+belonging to a different project is never replaced. Optional `--project` paths
+are resolved physically (relative to the invoking shell's working directory).
+For example, to inspect an existing project:
 
 ```bash
 ./install.sh --plan --project /absolute/path/to/existing/project
@@ -261,7 +267,7 @@ staged verification command with a failing status when required checks fail.
 
 The default action checks actual installed state, asks for consent, installs
 missing distro packages, checks GTK4/Libsecret and host capabilities, compiles a
-BPF probe without privilege, obtains sing-box, stages the application atomically,
+BPF probe without privilege, obtains sing-box, stages the application without replacing existing paths,
 installs the private Firefox Flatpak, checks sing-box in the offline sandbox,
 invokes the existing privileged controller helper after explicit approval, syncs
 XDG launchers and verifies the controller's actual project and user. The same
@@ -313,6 +319,17 @@ still checked at launch. No compositor, PAM, keyring, locale, kernel, AppArmor o
 bpffs mount settings are automatically changed. No ordinary Firefox installation
 is required or modified. Real Ubuntu and Arch desktop integration tests remain
 outstanding; the RC4 tests are local unit tests with mocked privileged operations.
+
+### Data layout status
+
+The checkout-relative installer is the first step towards a project-local
+`data/` layout. This candidate deliberately preserves the RC3 storage ABI: profile
+and archive directories, catalogues, update state, and the independent Flatpak
+store are not relocated yet. `/data/` is reserved and excluded from Git.
+Existing installations are not migrated or rewritten by this change. A separate
+reviewed data-path migration is required before claiming that all persistent
+application data is contained in `data/`. System integration and protected
+privileged code remain outside user-writable storage.
 
 ## Existing RC2 project
 

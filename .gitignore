@@ -1,4 +1,15 @@
-# Repository must be a separate source checkout, never the live project.
+# The checked-out source package is immutable; root-level deployed copies are local.
+/app/
+/system/
+/v5.5/
+/v5.6/
+/v5.7/
+/VERSION
+/castom-firefox
+/README-install.txt
+/.cf6-checkout-staging.json
+/.cf6-checkout-*/
+/data/
 # Runtime state and personal data (including encrypted backups).
 **/profiles-v4/
 **/archives-v4/

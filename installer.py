@@ -9,6 +9,7 @@ import check as baseline
 HERE=Path(__file__).resolve().parent
 OLD=b'6.0-rc2\n'; NEW=b'6.0-rc3\n'
 MARK='fresh-install.json'
+CHECKOUT_MARK='.cf6-checkout-staging.json'
 DATA=('profiles-v4','archives-v4','proxy-catalog','backups','v5.7')
 TOOLS='bash python3 flatpak ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate'.split()
 PKGS={
@@ -61,10 +62,84 @@ def package_plan(distro=None):
     return [['/usr/bin/sudo','/usr/bin/pacman','-Syu','--needed',*PKGS[distro]]]
 
 def project_path(value):
-    p=Path(os.path.abspath(os.path.expanduser(value)))
-    # Match the existing daemon's path grammar; do not silently follow symlinks.
-    need(p.resolve()==p and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(p)) and p!=Path('/'),'Project requires a physical absolute path without spaces')
+    p=Path(value).expanduser().resolve()
+    # The controller still requires a physical path in its restricted grammar.
+    need(re.fullmatch(r'/[A-Za-z0-9_./-]+',str(p)) and p!=Path('/'),'Project requires a physical absolute path without spaces')
     return p
+
+
+def default_project():
+    """Use this checkout, or its verified live parent (legacy nested checkout)."""
+    if any(os.path.lexists(HERE/name) for name in ('VERSION',MARK,CHECKOUT_MARK)):
+        return HERE
+    parent=HERE.parent
+    version=h.read_local(parent/'VERSION')
+    if version is not None and version[0] in (OLD,NEW):
+        inspect(parent)
+        return parent
+    return HERE
+
+
+def checkout_pending(project):
+    """Recognize only this checkout and an exact, recoverable initial staging."""
+    need(project==HERE,'Not the source checkout')
+    h.owned_dir(project)
+    marker=h.read_local(project/CHECKOUT_MARK)
+    if marker is not None:
+        need(json.loads(marker[0])=={'origin':'checkout-staging','uid':os.getuid()},'Invalid checkout staging marker')
+    need(not os.path.lexists(project/MARK),'Checkout already staged')
+    for source in sorted((HERE/'payload').iterdir()):
+        target=project/source.name
+        if not os.path.lexists(target):continue
+        need(marker is not None,'Existing path; refusing to merge: '+str(target))
+        if source.is_dir():
+            need(rc2.entries(target)==rc2.entries(source),'Interrupted checkout source differs: '+str(target))
+            for path in source.rglob('*'):
+                if path.is_file() and path.stat().st_mode&0o100:
+                    need((target/path.relative_to(source)).stat().st_mode&0o100,'Missing executable bit: '+str(target/path.relative_to(source)))
+        else:
+            value=h.read_local(target)
+            expected=NEW if source.name=='VERSION' else source.read_bytes()
+            need(value is not None and value[0]==expected,'Interrupted checkout source differs: '+str(target))
+            need(not source.stat().st_mode&0o100 or value[1]&0o100,'Missing executable bit: '+str(target))
+    for name in DATA:
+        target=project/name
+        if not os.path.lexists(target):continue
+        need(marker is not None,'Existing data path; refusing to merge: '+str(target))
+        h.owned_dir(target)
+        need(not any(target.iterdir()),'Data present before initial staging completed: '+str(target))
+    return True
+
+
+def publish_no_replace(source,target):
+    libc=ctypes.CDLL(None,use_errno=True)
+    if libc.renameat2(-100,os.fsencode(source),-100,os.fsencode(target),1):
+        raise OSError(ctypes.get_errno(),os.strerror(ctypes.get_errno()))
+    h.syncdir(target.parent)
+
+
+def fresh_checkout(project):
+    """Stage a verified payload inside the chosen checkout; never replace files."""
+    checkout_pending(project)
+    if not os.path.lexists(project/CHECKOUT_MARK):
+        h.write(project/CHECKOUT_MARK,(json.dumps({'origin':'checkout-staging','uid':os.getuid()}).encode()+b'\n',0o600))
+    with tempfile.TemporaryDirectory(prefix='.cf6-checkout-',dir=project) as tmp:
+        stage=Path(tmp)/'project';shutil.copytree(HERE/'payload',stage)
+        for path in (stage,*stage.rglob('*')):
+            path.chmod(0o700 if path.is_dir() or path.stat().st_mode&0o100 else 0o600)
+        h.write(stage/'VERSION',(NEW,0o600))
+        for name in DATA:(stage/name).mkdir(mode=0o700)
+        inspect(stage)
+        for path in sorted(stage.iterdir()):
+            checkout_pending(project)
+            target=project/path.name
+            if not os.path.lexists(target):publish_no_replace(path,target)
+        inspect(project)
+        h.write(project/MARK,(json.dumps({'origin':'fresh','uid':os.getuid()}).encode()+b'\n',0o600))
+        inspect(project)
+        h.write(project/CHECKOUT_MARK,None)
+    print('PASS: fresh application staged in checkout:',project)
+
 
 def inspect(project):
     h.owned_dir(project)
@@ -85,6 +160,8 @@ def inspect(project):
     return ver,marker is not None
 
 def fresh(project):
+    if project==HERE:
+        fresh_checkout(project);return
     h.owned_dir(project.parent)
     need(not os.path.lexists(project),'Target already exists; no files replaced')
     with tempfile.TemporaryDirectory(prefix='.cf6-rc3-',dir=project.parent) as tmp:
@@ -190,14 +267,14 @@ def main():
         return
     if a.action in ('plan','install'):
         import universal
-        # New installs default to a physical path in the user's home, not the checkout parent.
-        default=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()/'castom_firefox'
-        project=project_path(a.project or str(default))
+        project=project_path(a.project) if a.project is not None else default_project()
         universal.install(project,a.binary,a.sha256,plan=a.action=='plan');return
-    project=project_path(a.project or str(HERE.parent))
+    project=project_path(a.project) if a.project is not None else default_project()
     if a.action=='check':
         problems=dependencies()
-        if project.exists():
+        if project==HERE and not os.path.lexists(project/MARK) and (os.path.lexists(project/CHECKOUT_MARK) or not os.path.lexists(project/'VERSION')):
+            checkout_pending(project);print('PENDING: fresh checkout deployment:',project)
+        elif project.exists():
             v,isfresh=inspect(project);print('STATE:',v[0].decode().strip(),'FRESH:',isfresh)
             if baseline.ROOT_LIB.exists():live_check(project);print('PASS: controller and private deployment')
             else:print('PENDING: fresh controller installation')

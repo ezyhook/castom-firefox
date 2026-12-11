@@ -91,6 +91,11 @@ def controller_state():
 
 
 def classify(project, controller):
+    if project==stages.HERE and not os.path.lexists(project/stages.MARK):
+        # Never stage into a checkout when a controller already belongs elsewhere.
+        need(controller=='absent','Controller already installed; select its actual project with --project')
+        stages.checkout_pending(project)
+        return 'fresh'
     if not os.path.lexists(project):
         need(controller == 'absent', 'Controller already installed; select its actual project with --project')
         stages.h.owned_dir(project.parent)
