@@ -9,6 +9,7 @@
 /README-install.txt
 /.cf6-checkout-staging.json
 /.cf6-checkout-*/
+/.cf6-data-stage-*/
 /data/
 /deleted-v4/
 /profiles/

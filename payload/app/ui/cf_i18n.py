@@ -3,15 +3,16 @@ import json
 import os
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
+from project_paths import ActivePaths
 from cf_messages import EN
 
 LANGUAGE_CHOICES=(('system','System / Системный'),('ru','Русский'),('en','English'))
 LANGUAGES={key for key,_ in LANGUAGE_CHOICES}
 
 def state_path():
-    base=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
-    if not base.is_absolute():base=Path.home()/'.config'
-    return base/'castom-firefox'/'language.json'
+    return ActivePaths(Path(__file__).resolve().parent.parent.parent).setting('language.json')
 
 def load_choice(path=None):
     p=Path(path) if path is not None else state_path()

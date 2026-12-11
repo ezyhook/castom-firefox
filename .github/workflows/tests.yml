@@ -21,6 +21,10 @@ jobs:
         run: /usr/bin/python3 -B test_universal.py
       - name: Data layout inventory tests
         run: /usr/bin/python3 -B test_data_layout.py
+      - name: Versioned storage userspace tests
+        run: /usr/bin/python3 -B test_storage_v2.py
+      - name: Staged user data conversion tests
+        run: /usr/bin/python3 -B test_data_migration.py
       - name: Trusted runtime candidate tests
         run: /usr/bin/python3 -B test_trusted_runtime.py
       - name: Release path review tests

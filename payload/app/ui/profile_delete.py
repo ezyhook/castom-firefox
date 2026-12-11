@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'core'))
+from project_paths import ActivePaths
 
 
 def require(ok, message):
@@ -57,7 +58,7 @@ def delete(m, action, token, confirmation):
         path = owned_directory(owned_directory(root) / token)
         m.verified_files(model, path, name)
         reject_mounts(path)
-        stage_root = m.PROJECT / 'deleted-v4'
+        stage_root = ActivePaths(m.PROJECT).directory('deletion-stage')
         stage_root.mkdir(mode=0o700, exist_ok=True)
         owned_directory(stage_root)
         require(stage_root.stat().st_mode & 0o077 == 0, 'Deletion staging directory must be private (0700)')

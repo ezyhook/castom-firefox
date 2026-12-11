@@ -522,3 +522,15 @@ License version 2 or later (`GPL-2.0-or-later`). See
 Third-party material and external dependencies retain their own licenses and
 notices. Castom Firefox is an independent project and is not affiliated with
 Mozilla. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+
+### CF-012 development storage status
+
+The layout-2 userspace paths and migration preparation are now implemented and
+covered by automated tests (`test_storage_v2.py`, `test_data_migration.py`).
+The normal installer still selects the legacy storage layout until the trusted
+runtime, verified Flatpak/OSTree relocation and the recoverable migration
+coordinator are integrated. Do not manually create a layout marker or move
+existing profiles. `--data-plan` remains read-only. See [DATA-LAYOUT.md](DATA-LAYOUT.md)
+for the remaining release blockers. Existing RC3 sources remain accepted only
+as an exact known revision, not as a mixture with the candidate.

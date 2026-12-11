@@ -6,9 +6,10 @@ import os
 import stat
 import tempfile
 from pathlib import Path
+from project_paths import ActivePaths
 from dns_settings import PRESETS, validate_dns
 
-ROOT=Path(__file__).resolve().parent.parent.parent/'dns-catalog'
+ROOT=ActivePaths(Path(__file__).resolve().parent.parent.parent).directory('dns')
 
 
 def name_check(name):

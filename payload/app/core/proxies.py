@@ -11,9 +11,10 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from project_paths import ActivePaths
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent / 'proxy-catalog'
+ROOT = ActivePaths(HERE.parent.parent).directory('proxies')
 KINDS = ('SOCKS5', 'HTTP', 'HTTPS')
 ID = re.compile(r'[0-9a-f]{32}')
 LABEL = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?')
@@ -143,9 +144,12 @@ class Catalogue:
 
     def assigned(self, ident):
         root = self.root.parent
+        # A custom catalogue (backup extraction or tests) retains legacy wire paths.
+        project = root.parent if root.name == 'data' and self.root.name == 'proxies' else root
+        paths = ActivePaths(project)
         matches = []
         for folder in ('profiles-v4','archives-v4'):
-            for path in (root/folder).glob('*/config.json'):
+            for path in paths.wire_root(folder).glob('*/config.json'):
                 try:
                     c = json.loads(path.read_text())
                 except (OSError,ValueError) as e:

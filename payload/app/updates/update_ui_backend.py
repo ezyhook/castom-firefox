@@ -8,6 +8,7 @@ from cf_i18n import tr
 import datetime, hashlib, json, os, re, shutil, subprocess, sys, uuid
 from pathlib import Path
 import updates as u
+from project_paths import ActivePaths
 from update_guard import guard
 
 COMPONENTS=('firefox','singbox','flatpak')
@@ -20,7 +21,7 @@ def version(text):
 
 def previous_firefox(f):
     try:
-        old=json.loads((u.HERE/'stage'/u.ROLLBACK_RECORD).read_text())
+        old=json.loads((ActivePaths(u.PROJECT).directory('update-stage')/u.ROLLBACK_RECORD).read_text())
         if isinstance(old,dict) and old.get('installation')=='castom-firefox-private' and old['ref']==f['ref'] and old['origin']==f['origin'] and u.HEX.fullmatch(old['commit']):
             return old['commit']
     except (OSError,ValueError,TypeError,KeyError):pass
@@ -49,10 +50,10 @@ def component_info(kind,online=False):
             d['update']=remote!=f['commit']
         return d
     if kind=='singbox':
-        ready=u.controller().get('updates')=='5.7'
+        ready=ActivePaths(u.PROJECT).version==1 and u.controller().get('updates')=='5.7'
         current=u.sb_version(u.BIN) if ready else tr('не установлен')
         old=u.sb_version(PREV) if ready and PREV.is_file() else None
-        rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(u.BIN),'Канал':'Stable · Linux amd64'}
+        rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(u.BIN) if ready else '—','Канал':'Stable · Linux amd64'}
         d=dict(rows=rows,update=False,rollback=bool(old),checked=online,ready=ready)
         if online and ready:
             a=u.latest();rows['Доступная версия']=a['version'];d['update']=newer(current,a['version']);d['target']=a['version']
@@ -73,10 +74,10 @@ def check(kind,online=False):
 
 def profiles():
     from backend import valid_name
-    return sorted(p.parent.name for p in (u.PROJECT/'profiles-v4').glob('*/config.json') if valid_name(p.parent.name))
+    return sorted(p.parent.name for p in ActivePaths(u.PROJECT).directory('profiles').glob('*/config.json') if valid_name(p.parent.name))
 
 def backup_path():
-    return u.PROJECT/'backups'/('before-firefox-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.cfbackup')
+    return ActivePaths(u.PROJECT).directory('backups')/('before-firefox-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.cfbackup')
 
 def backup_update(path,password):
     sys.path.insert(0,str(u.PROJECT/'app/storage'))
@@ -97,6 +98,7 @@ def terminal(args):
     u.need(r.returncode==0,tr('Операция в терминале отменена или завершилась ошибкой'))
 
 def admin(action,*args):
+    ActivePaths(u.PROJECT).require_legacy_admin()
     u.need(action in ('stage','activate','rollback'),tr('Неизвестная административная операция'))
     if action=='stage':u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
     else:u.need(not args,tr('Лишние аргументы'))
@@ -110,6 +112,7 @@ def digest(path):
     return h.hexdigest()
 
 def singbox_update(name,target,progress=lambda _:None):
+    ActivePaths(u.PROJECT).require_legacy_admin()
     u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
     with u.operation(),guard(exclusive=True):
         u.all_idle();u.need(u.controller().get('updates')=='5.7',tr('Нужен контроллер v5.7'))
@@ -129,6 +132,7 @@ def singbox_update(name,target,progress=lambda _:None):
         return log.split('\nRun explicitly:')[0]+'\n'+tested.split('\nTo activate:')[0]+tr('\nPASS: новая версия активирована, предыдущая сохранена.')
 
 def singbox_rollback():
+    ActivePaths(u.PROJECT).require_legacy_admin()
     with u.operation(),guard(exclusive=True):
         u.all_idle();current,previous=digest(u.BIN),digest(PREV)
         admin('rollback')

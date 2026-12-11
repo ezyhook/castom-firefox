@@ -88,6 +88,6 @@ assert all((p/v/(module+'.py')).is_file() for v,module in manager_shell.PANEL_MO
         target=p/'app/core/launch-netns.sh';target.write_text('#!/bin/bash\nprintf "%s" "$1"\n');self.assertEqual(subprocess.check_output(['/usr/bin/bash',p/'v5.5/launch-netns.sh','us'],text=True),'us')
         target=p/'app/ui/desktop_action.py';target.write_text('import sys;print(" ".join(sys.argv[1:]))\n');self.assertEqual(subprocess.check_output([sys.executable,'-B',p/'v5.6/desktop_action.py','start','us'],text=True).strip(),'start us')
     def test_launcher_security_unchanged(self):
-        p=m.HERE/'payload/app/core/launch-netns.sh';old=(m.HERE/'original/v5.5/launch-netns.sh').read_text();self.assertEqual(p.read_text().replace('export PYTHONDONTWRITEBYTECODE=1\n',''),old)
+        p=m.HERE/'payload/app/core/launch-netns.sh';old=(m.HERE/'original/v5.5/launch-netns.sh').read_text();self.assertEqual(p.read_text().replace('export PYTHONDONTWRITEBYTECODE=1\n','').replace('PRIVATE_STORE="$(/usr/bin/python3 -I "$V4_DIR/private-flatpak.py" store-path)"','PRIVATE_STORE="$HOME/.local/share/castom-firefox/flatpak"'),old)
 
 if __name__=='__main__':unittest.main(verbosity=2)

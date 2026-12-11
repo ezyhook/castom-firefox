@@ -9,7 +9,9 @@
 - [x] Test the independent pinned-runtime materializer with fixture bytes; verify the generated systemd unit syntax. This is not a service integration test.
 - [ ] Integrate the trusted bootstrap, controller and admin with project-local persistent artifacts and root-owned systemd pins; remove active legacy external stores.
 - [ ] Verify authorized sing-box stage/trial/activation/rollback across service restart and reboot; fail closed if a pinned artifact is missing or changed.
-- [ ] Migrate every persistent user-data consumer to `data/`, preserve legacy backups and verify recoverable migration without mixed layouts.
+- [x] Implement and exercise versioned userspace data paths, layout-2 launchers, private Flatpak path resolution and v1/v2 backup readers (CF-012).
+- [x] Exercise private staged copies and managed preference regeneration without source mutation (CF-012).
+- [ ] Integrate locked migration publication, legacy recovery-record review, Flatpak/OSTree relocation and recoverable rollback without mixed layouts.
 - [ ] Review all remaining path references and actual application writes; `python3 -B release_path_review.py --details` must pass before tag CI can pass.
 - [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.
 - [x] Review the prepared source package and Git staged file list.

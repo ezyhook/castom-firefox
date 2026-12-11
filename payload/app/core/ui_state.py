@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from project_paths import ActivePaths
 
 
 def valid_name(name):
@@ -11,10 +12,7 @@ def valid_name(name):
 
 
 def state_path():
-    base = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
-    if not base.is_absolute():
-        base = Path.home() / '.config'
-    return base / 'castom-firefox' / 'manager-state.json'
+    return ActivePaths(Path(__file__).resolve().parent.parent.parent).setting('manager-state.json')
 
 
 def load(path=None):

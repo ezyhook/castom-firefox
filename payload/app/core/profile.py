@@ -8,11 +8,12 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from project_paths import ActivePaths
 from zoneinfo import ZoneInfo
 from dns_settings import settings
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent / 'profiles-v4'
+ROOT = ActivePaths(HERE.parent.parent).directory('profiles')
 LEGACY = HERE.parent.parent / 'profiles'
 TEMPLATE = HERE / 'dns-template.json'
 

@@ -1,6 +1,11 @@
 # CF-010: data layout audit and migration requirements
 
-Status: CF-011 extends the CF-010 audit of the RC3 application with a target path contract and a tested trusted-runtime prototype. **The active RC3 storage migration is not implemented.** Existing RC3 data and privileged source pins remain unchanged. See [ROOT-RUNTIME.md](ROOT-RUNTIME.md) for the revised privilege boundary; it supersedes the earlier permanent external library proposal.
+Status: CF-012 implements the versioned userspace path consumers and a verified,
+non-publishing preparation of legacy user data. The installer remains on the
+legacy layout and refuses to activate layout 2 until privileged runtime,
+Flatpak/OSTree relocation and the final recovery transaction are integrated.
+The original RC3 source hashes remain accepted as one complete known revision;
+mixed source revisions are refused. See [ROOT-RUNTIME.md](ROOT-RUNTIME.md).
 
 ## Required storage contract
 
@@ -61,3 +66,41 @@ Historical `profiles/`, `v4`, `v5.*` sources, old test directories and unknown f
 ## Release gate (CF-011)
 
 `python3 -B release_path_review.py --details` inventories source references in active entry points and payload files. The check is intentionally nonzero while storage migration and privileged integration remain incomplete. Tag CI runs this gate; passing ordinary development tests does not mean release readiness. Static matches include backup wire names and legitimate system integration and require explicit review rather than blind replacement.
+
+
+## CF-012 implementation
+
+- `project_paths.py` is the shared path contract; the identical file is shipped
+  under `payload/app/core/` and checked by the tests. No automatic selection
+  based on `data/` existence. The test-only layout-2 marker is
+  `data/state/install/layout.json`; a malformed or mixed layout fails closed.
+  The current installer never publishes that marker and explicitly refuses
+  layout-2 installations pending the remaining integration.
+- Actual profile/maintenance/catalogue/desktop/preferences/backup/transfer/
+  Flatpak path consumers select the same layout. In layout 2, `.desktop`
+  registration remains under XDG applications, but its PNG icon path is inside
+  `data/icons/`. The private Flatpak launcher derives its store from the same
+  contract, still verifies deployment paths and does not fall back to ordinary
+  Firefox. Old XDG icon copies are not automatically removed in this stage.
+- Backup format 1 remains readable. Layout-2 snapshots use format 2 with an
+  explicit layout discriminator, while tar member roots remain unchanged.
+  Restore/import validates the original managed preferences before regenerating
+  the managed Downloads path; unrelated browser data stays intact. Existing
+  legacy on-disk recovery records still require review before final migration.
+- `data_migration.stage_user_data` is an internal non-root staging primitive,
+  not a live migration command. The future coordinator must hold all offline
+  locks. It copies known user-data roots and settings into a private temporary
+  stage, verifies bytes, modes, group, xattrs and source inode stability, rejects
+  links/special files/mounts/conflicts, and regenerates only managed profile and
+  archive preferences. It does not publish `data/`, copy Flatpak/OSTree,
+  authorize root artifacts, validate every historical recovery record, query
+  secrets or remove source files. It always cleans its own temporary stage.
+- The old sing-box admin interface is explicitly unavailable in layout 2;
+  privileged staging, activation and rollback must use the reviewed trusted
+  runtime in the next integration. No fallback to a user home sing-box binary.
+- `test_storage_v2.py` exercises actual modules in a disposable project,
+  profile creation/archive/restore, proxy references, generated desktop entries,
+  the private Flatpak wrapper, real encrypted snapshots and legacy managed
+  preference conversion. `test_data_migration.py` tests verified preparation
+  and refusal/cleanup on unsafe or interrupted inputs. No real service or live
+  user data is used.

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Exercise actual layout-2 userspace in disposable projects; never enable a service."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import project_paths as p
+import installer
+
+HERE=Path(__file__).resolve().parent
+
+
+def marker(project):
+    root=project/'data'
+    for path in (root,root/'state',root/'state/install'):
+        path.mkdir(mode=0o700,exist_ok=True)
+    f=root/p.LAYOUT_MARKER
+    f.write_bytes(p.LAYOUT_BYTES);f.chmod(0o600)
+    return f
+
+
+class Storage(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory(prefix='cf-layout2-');self.addCleanup(td.cleanup)
+        self.root=Path(td.name);self.project=self.root/'chosen-project'
+        self.project.mkdir(mode=0o700)
+
+    def test_contract_copy_identical(self):
+        self.assertEqual((HERE/'project_paths.py').read_bytes(),(HERE/'payload/app/core/project_paths.py').read_bytes())
+
+    def test_uncommitted_data_does_not_switch(self):
+        (self.project/'data').mkdir(mode=0o700)
+        self.assertEqual(p.ActivePaths(self.project).directory('profiles'),self.project/'profiles-v4')
+
+    def test_explicit_marker_and_all_paths(self):
+        marker(self.project)
+        paths=p.ActivePaths(self.project)
+        self.assertEqual(paths.version,2)
+        for name,relative in p.DIRECTORIES.items():
+            self.assertEqual(paths.directory(name),self.project/'data'/relative)
+        self.assertEqual(paths.setting('manager-state.json'),self.project/'data/config/manager-state.json')
+        with self.assertRaisesRegex(ValueError,'trusted runtime'):paths.require_legacy_admin()
+
+    def test_bad_marker_never_falls_back(self):
+        f=marker(self.project);f.write_text('{}')
+        with self.assertRaisesRegex(ValueError,'Invalid data layout marker'):p.ActivePaths(self.project)
+        f.write_bytes(p.LAYOUT_BYTES);f.chmod(0o644)
+        with self.assertRaisesRegex(ValueError,'Invalid data layout marker'):p.ActivePaths(self.project)
+
+    def test_mixed_roots_rejected(self):
+        marker(self.project);(self.project/'profiles-v4').mkdir()
+        with self.assertRaisesRegex(ValueError,'Mixed data layouts'):p.ActivePaths(self.project)
+
+    def test_symlink_and_insecure_target_rejected(self):
+        marker(self.project)
+        other=self.root/'other';other.mkdir(mode=0o700)
+        target=self.project/'data/profiles';target.symlink_to(other,target_is_directory=True)
+        with self.assertRaisesRegex(ValueError,'Unsafe private data'):p.ActivePaths(self.project).directory('profiles')
+        target.unlink();target.mkdir(mode=0o700);target.chmod(0o755)
+        with self.assertRaisesRegex(ValueError,'Unsafe private data'):p.ActivePaths(self.project).directory('profiles')
+
+    def test_installer_does_not_enable_unfinished_layout(self):
+        shutil.rmtree(self.project);installer.fresh(self.project)
+        # No marker written by normal RC4 install. Force only a synthetic test marker.
+        self.assertEqual(p.layout_version(self.project),1)
+        for old in p.LEGACY_DIRECTORIES.values():
+            target=self.project/old
+            if target.is_dir():target.rmdir()
+        marker(self.project)
+        with self.assertRaisesRegex(ValueError,'not enabled'):installer.inspect(self.project)
+
+    def test_legacy_payload_is_matched_as_a_whole(self):
+        shutil.rmtree(self.project);installer.fresh(self.project)
+        old=dict(installer.rc2.M['payload']);old.pop('app/core/project_paths.py')
+        file=self.project/'app/core/backend.py';previous=file.read_bytes();file.write_bytes(b'legacy fixture')
+        old['app/core/backend.py']=installer.h.digest(b'legacy fixture')
+        (self.project/'app/core/project_paths.py').unlink()
+        with patch.dict(installer.rc2.M,legacy_payload=old):
+            installer.inspect(self.project)
+            file.write_bytes(previous)
+            with self.assertRaisesRegex(ValueError,'mixed payload'):installer.inspect(self.project)
+
+    def test_real_userspace_and_encrypted_snapshot(self):
+        shutil.copytree(HERE/'payload',self.project,dirs_exist_ok=True)
+        marker(self.project)
+        for key in ('profiles','archives','proxies','dns','config','backups','flatpak','deletion-stage','update-stage','icons'):
+            path=p.ProjectPaths(self.project).directory(key)
+            path.mkdir(mode=0o700,parents=True,exist_ok=True)
+        script=r'''
+import argparse,contextlib,importlib.util,json,os,sys
+from pathlib import Path
+from unittest.mock import patch
+project=Path(sys.argv[1]);data=project/'data';xdg=project.parent/'desktop-integration'
+sys.path[:0]=[str(project/'app'/g) for g in ('ui','core','updates','storage','transfer')]
+import backend,manage,profile,proxies,dns_catalog,desktop_entries as d,ui_state,cf_i18n,updates as u,update_ui_backend as ub,backup as b,transfer as t
+assert backend.ROOT==manage.ROOT==profile.ROOT==data/'profiles'
+assert manage.ARCHIVE==data/'archives' and manage.BACKUPS==data/'backups/v55-configs'
+assert proxies.ROOT==data/'proxies' and dns_catalog.ROOT==data/'dns'
+assert ui_state.state_path()==data/'config/manager-state.json' and cf_i18n.state_path()==data/'config/language.json'
+assert u.preferences_path()==data/'config/update-preferences.json' and u.stage_dir()==data/'state/updates'
+assert b.backup_root()==data/'backups' and ub.backup_path().parent==data/'backups'
+ui_state.save('demo');cf_i18n.save_choice('en');u.set_auto(False)
+assert ui_state.load()=='demo' and cf_i18n.load_choice()=='en' and not u.auto_enabled()
+ident='a'*32;catalogue=proxies.Catalogue();catalogue.write({ident:dict(name='Demo',kind='SOCKS5',host='127.0.0.1',port=1096,auth=False,secret_id=None)})
+args=argparse.Namespace(name='demo',timezone='Europe/Warsaw',locale='en_US.UTF-8',language='en-US',port=1105,proxy=ident)
+with patch.object(profile.subprocess,'check_output',return_value='en_US.utf8\n'):profile.create(args)
+c,home=profile.load('demo');assert home==data/'profiles/demo/home'
+assert str(home/'Downloads') in (home/'firefox/user.js').read_text()
+assert catalogue.assigned(ident)==[('profiles-v4','demo')]
+assert backend.archives()==[] and d.profile_names(project)==['demo'] and ub.profiles()==['demo']
+assert d.sync(project,xdg)==1
+assert (data/'icons'/ (d.APP+'.png')).is_file() and (data/'icons'/(d.ICONS[1]+'.png')).is_file()
+assert not (xdg/'castom-firefox').exists()
+manager=(xdg/'applications'/(d.APP+'.desktop')).read_text();entry=(xdg/'applications'/(d.PREFIX+'demo.desktop')).read_text()
+assert 'Icon='+str(data/'icons'/(d.APP+'.png')) in manager
+assert 'Icon='+str(data/'icons'/(d.ICONS[1]+'.png')) in entry
+assert 'Exec=/usr/bin/python3 '+str(project/'v5.6/desktop_action.py')+' start demo' in entry
+assert all(str(project/'v5.6/desktop_action.py')+' '+verb+' demo' in entry for verb in ('downloads','edit','status','stop'))
+# Test private-store environment without running Flatpak or touching the host store.
+spec=importlib.util.spec_from_file_location('cf_fp',project/'app/core/private-flatpak.py');fp=importlib.util.module_from_spec(spec);spec.loader.exec_module(fp)
+store,env=fp.store_env();assert store==data/'flatpak' and env['FLATPAK_USER_DIR']==str(store)
+import subprocess
+assert subprocess.check_output(['/usr/bin/python3','-I','-B',str(project/'app/core/private-flatpak.py'),'store-path'],text=True).strip()==str(store)
+# Real encrypted snapshot; same wire roots, distinct on-disk layout metadata.
+(home/'firefox/cookies.sqlite').write_bytes(b'preserved browser data')
+(home/'Downloads/document.txt').write_text('download')
+backup=data/'backups/profile.cfbackup';password='synthetic-layout-password-123'
+with patch.object(b,'offline',side_effect=lambda **kw:contextlib.nullcontext(b.names(project))):
+    result=b.create(backup,password,components=None,code=False)
+assert result['format']==b.FORMAT_V2 and result['layout']==2
+assert b.read_snapshot(backup,password)==result and 'profiles-v4/demo/home/firefox/cookies.sqlite' in result['entries']
+extracted=project.parent/'extracted';b.extract(backup,password,extracted)
+assert t.source_config(profile,extracted/'profiles-v4/demo','demo',result)==c
+# Read a legacy-layout snapshot configuration, then restore managed preferences to data/.
+legacy=project.parent/'legacy-extract'
+import shutil
+shutil.copytree(extracted/'profiles-v4/demo',legacy)
+oldmeta={'format':b.FORMAT,'project':str(project)}
+(legacy/'home/firefox/user.js').write_text(profile.preferences(c,project/'profiles-v4/demo/home'))
+assert t.source_config(profile,legacy,'demo',oldmeta)==c
+assert b.restore_managed(profile,legacy,'demo',oldmeta)==c
+assert (legacy/'home/firefox/user.js').read_text()==profile.preferences(c,home)
+assert (legacy/'home/firefox/cookies.sqlite').read_bytes()==b'preserved browser data'
+assert (legacy/'home/Downloads/document.txt').read_text()=='download'
+# Archive stays discoverable and keeps proxy references; restoration retains browser data.
+manage.archive(profile,'demo');token=next(manage.ARCHIVE.iterdir()).name
+assert backend.archives()==[token] and d.profile_names(project)==[]
+assert catalogue.assigned(ident)==[('archives-v4','demo')]
+with patch.object(manage,'validate_target'):manage.restore(profile,token)
+assert (home/'firefox/cookies.sqlite').read_bytes()==b'preserved browser data'
+# No old root is recreated, including the legacy update stage.
+for old in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog','backups','deleted-v4','v5.7/stage'):
+    assert not (project/old).exists(),old
+with patch.object(u,'controller',side_effect=AssertionError('legacy controller should not be called')):
+    try:u.prepare()
+    except ValueError as exc:assert 'trusted runtime' in str(exc)
+    else:raise AssertionError('unsafe update allowed')
+print('PASS: layout 2 real userspace, launcher paths, encrypted snapshot and legacy preference restoration')
+'''
+        # No real profiles, systemd, keyring or network are accessed.
+        env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1','XDG_CONFIG_HOME':str(self.root/'legacy-config'),'XDG_DATA_HOME':str(self.root/'legacy-data')}
+        result=subprocess.run([sys.executable,'-B','-c',script,str(self.project)],env=env,capture_output=True,text=True,timeout=90)
+        self.assertEqual(result.returncode,0,result.stdout+'\n'+result.stderr)
+        self.assertIn('PASS: layout 2 real userspace',result.stdout)
+
+
+if __name__=='__main__':unittest.main(verbosity=2)

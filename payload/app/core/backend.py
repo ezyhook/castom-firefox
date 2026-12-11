@@ -6,11 +6,12 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from project_paths import ActivePaths
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 V4 = PROJECT / 'v4'
-ROOT = PROJECT / 'profiles-v4'
+ROOT = ActivePaths(PROJECT).directory('profiles')
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 
 
@@ -134,6 +135,6 @@ def maintenance_args(action, name, *args):
 
 
 def archives():
-    root = PROJECT / 'archives-v4'
+    root = ActivePaths(PROJECT).directory('archives')
     return sorted(p.name for p in root.glob('*') if p.is_dir() and not p.is_symlink() and
                   re.fullmatch(r'[a-z][a-z0-9-]{0,19}--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}', p.name))

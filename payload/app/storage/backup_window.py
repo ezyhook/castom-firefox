@@ -22,7 +22,7 @@ class Panel:
         self.busy = self.pending = self.building = False
         self.preview = None
         self.target_items = []
-        self.new_archive = str(b.PROJECT/'backups'/ui.new_name('castom-', '.cfbackup'))
+        self.new_archive = str(b.backup_root()/ui.new_name('castom-', '.cfbackup'))
         self.read_archive = ''
 
     def label(self, text, css=None):
@@ -122,7 +122,7 @@ class Panel:
         self.archive_label.set_text(tr('Файл новой копии (не должен существовать)') if creating else tr('Существующий файл резервной копии (.cfbackup)'))
         self.pick.set_label(tr('Сохранить как…') if creating else tr('Открыть файл…'))
         if creating:
-            if not self.new_archive or Path(self.new_archive).expanduser().exists(): self.new_archive=str(b.PROJECT/'backups'/ui.new_name('castom-','.cfbackup'))
+            if not self.new_archive or Path(self.new_archive).expanduser().exists(): self.new_archive=str(b.backup_root()/ui.new_name('castom-','.cfbackup'))
             self.archive.set_text(self.new_archive)
         else:self.archive.set_text(self.read_archive)
         self.preview=None
@@ -181,7 +181,7 @@ class Panel:
         creating=self.mode in ui.CREATE
         action=Gtk.FileChooserAction.SELECT_FOLDER if kind=='dest' else (Gtk.FileChooserAction.SAVE if creating else Gtk.FileChooserAction.OPEN)
         dialog=Gtk.FileChooserNative.new(tr('Выбрать родительский каталог') if kind=='dest' else (tr('Новый файл копии') if creating else tr('Открыть резервную копию')),self.win,action,tr('Выбрать'),tr('Отмена'))
-        default=b.PROJECT/'backups'
+        default=b.backup_root()
         try:
             if default.is_dir():dialog.set_current_folder(Gio.File.new_for_path(str(default)))
             if kind=='archive' and creating:dialog.set_current_name(Path(self.archive.get_text()).name)
@@ -246,7 +246,7 @@ class Panel:
             self.building=True;self.password.set_text('');self.building=False
         if not success and action=='preview':self.preview=None
         if success and action in ui.CREATE:
-            self.read_archive=archive;self.new_archive=str(b.PROJECT/'backups'/ui.new_name('castom-','.cfbackup'))
+            self.read_archive=archive;self.new_archive=str(b.backup_root()/ui.new_name('castom-','.cfbackup'))
             # The next create cannot accidentally overwrite this copy.
             self.building=True;self.archive.set_text(self.new_archive);self.building=False
         if success:

@@ -144,14 +144,22 @@ def fresh_checkout(project):
 def inspect(project):
     h.owned_dir(project)
     ver=h.read_local(project/'VERSION');need(ver is not None and ver[0] in (OLD,NEW),'Expected RC2 or RC3 VERSION')
-    for rel,expected in rc2.M['payload'].items():
-        if rel=='VERSION':continue
-        p=project/rel
-        value=h.read_local(p)
-        need(value is not None and h.digest(value[0])==expected,'Unexpected installed source: '+rel)
+    # Match one complete source revision, never a mixture of old/new hashes.
+    # The layout-2 code is present for offline testing only; OneShot must not
+    # activate it before the privileged runtime and data migration are ready.
+    from project_paths import layout_version
+    need(layout_version(project)==1,'Layout 2 migration is not enabled in this installer candidate')
+    current=rc2.M['payload']; legacy=rc2.M['legacy_payload']
+    files={rel:h.read_local(project/rel) for rel in set(current)|set(legacy) if rel!='VERSION'}
+    def matches(expected):
+        return all(files[rel] is not None and h.digest(files[rel][0])==digest
+                   for rel,digest in expected.items() if rel!='VERSION') and all(
+                   files[rel] is None for rel in set(files)-set(expected))
+    need(matches(current) or matches(legacy),'Unexpected installed source revision (modified or mixed payload)')
+    for rel,value in files.items():
+        if value is None:continue
         want_exec=(HERE/'payload'/rel).stat().st_mode&0o100
         # RC2 preserved the old mode of this Python compatibility bridge.
-        # Every desktop entry invokes it via /usr/bin/python3; +x is optional.
         need(rel=='v5.6/desktop_action.py' or not want_exec or value[1]&0o100,'Missing executable bit: '+rel)
     marker=h.read_local(project/MARK)
     if marker is not None:

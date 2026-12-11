@@ -17,7 +17,7 @@ PROXY_PLACEHOLDER=tr('Выберите прокси…')
 class Panel:
     def __init__(self):
         self.busy=False;self.pending=False;self.building=True;self.preview=None;self.mode=0
-        self.export_path=str(t.PROJECT/'backups'/t.ui.new_name('profile-','.cfbackup'));self.import_path=''
+        self.export_path=str(t.b.backup_root(t.PROJECT)/t.ui.new_name('profile-','.cfbackup'));self.import_path=''
         self.sources=[];self.proxy_ids=[None];self.local_names=[]
     def label(self,text):return Gtk.Label(label=text,xalign=0,wrap=True,max_width_chars=68)
     def field(self,box,title,w):box.append(self.label(title));box.append(w);return w
@@ -114,7 +114,7 @@ class Panel:
     def choose(self,*_):
         if self.busy or self.pending:return
         self.pending=True;self.refresh();d=Gtk.FileChooserNative.new(tr('Выбрать файл'),self.win,Gtk.FileChooserAction.SAVE if self.mode==0 else Gtk.FileChooserAction.OPEN,tr('Выбрать'),tr('Отмена'))
-        default=t.PROJECT/'backups'
+        default=t.b.backup_root(t.PROJECT)
         if default.is_dir():d.set_current_folder(Gio.File.new_for_path(str(default)))
         if self.mode==0:d.set_current_name(Path(self.path.get_text()).name)
         else:
@@ -152,7 +152,7 @@ class Panel:
             self.preview=result;self.sources=t.profiles(result[1]);self.source.set_model(Gtk.StringList.new(self.sources));self.source.set_selected(0);self.proxy.set_selected(0);self.importbox.set_visible(True);self.output(tr('Копия проверена. Выбери профиль и прокси. Убедись, что версия Firefox здесь не старше исходной.\n')+t.ui.report(result[1]))
         else:
             self.clear_preview();self.password.set_text('');self.output(tr('Готово. Пароль очищен.\n')+result)
-            if mode==0:self.path.set_text(str(t.PROJECT/'backups'/t.ui.new_name('profile-','.cfbackup')))
+            if mode==0:self.path.set_text(str(t.b.backup_root(t.PROJECT)/t.ui.new_name('profile-','.cfbackup')))
             else:
                 try:self.reload_local()
                 except Exception:pass

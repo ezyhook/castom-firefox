@@ -7,6 +7,8 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from project_paths import ActivePaths
 
 FLATPAK='/usr/bin/flatpak'
 REF='app/org.mozilla.firefox/x86_64/stable'
@@ -18,7 +20,7 @@ def store_env():
     uid=os.getuid()
     need(uid!=0,'Private Flatpak must run as normal user')
     home=Path(pwd.getpwuid(uid).pw_dir)
-    store=home/'.local/share/castom-firefox/flatpak'
+    store=ActivePaths(Path(__file__).resolve().parent.parent.parent).directory('flatpak')
     st=store.lstat()
     need(stat.S_ISDIR(st.st_mode) and st.st_uid==uid and not st.st_mode&0o077,
          'Private Flatpak directory must be owned by user and mode 0700')
@@ -49,6 +51,8 @@ def verify(store,env):
     location('runtime/'+runtime)
 
 def main(args):
+    if args == ['store-path']:
+        print(store_env()[0]); return
     need(args and args[0] in ('info','list','remote-info','run','update','uninstall'),'Unexpected private Flatpak command')
     need('--user' in args and not any(a=='--system' or a.startswith('--installation') for a in args),'Only private user installation is supported')
     store,env=store_env()

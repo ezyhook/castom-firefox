@@ -61,7 +61,7 @@ echo "========== START FIREFOX =========="
 
 # Variables in the inner shell expand inside Flatpak.
 # shellcheck disable=SC2016
-PRIVATE_STORE="$HOME/.local/share/castom-firefox/flatpak"
+PRIVATE_STORE="$(/usr/bin/python3 -I "$V4_DIR/private-flatpak.py" store-path)"
 exec /usr/bin/python3 -I "$V4_DIR/private-flatpak.py" run --user \
     --sandbox \
     --share=network \

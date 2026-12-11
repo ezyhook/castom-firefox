@@ -1,7 +1,7 @@
 # CF-011 — persistent project artifacts and protected runtime
 
 **Status: implementation prototype, not an installed controller.** The current RC4
-installer still deploys the RC3 application with the old external stores. This
+installer still selects the legacy application layout with the old external stores. CF-012 includes tested layout-2 userspace consumers, but does not publish the layout marker. This
 work does not modify the live application, its profiles or its system service.
 It is a release blocker until the new storage contract, controller/admin and
 migration are integrated and verified. Do not manually install the rendered
@@ -81,7 +81,7 @@ interrupted sessions still require end-to-end testing.
 - Version the new application and independent controller source pins. Update
   every installer, live-check, daemon, admin and UI path consumer together.
   The current `system-setup.py`, controller/admin and application still use
-  the legacy paths. The old RC3 source hashes have not changed in this commit.
+  the legacy paths. The old root source pins remain unchanged; CF-012 preserves the RC3 user-source hashes separately.
 - Prepare all persistent artifacts as the desktop user; verify the initial
   download and source pins before root authorization. Do not trust a checksum
   merely because it occurs in the user-writable data directory.

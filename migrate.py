@@ -40,11 +40,15 @@ def expected_tree(name):return {k[len(name)+1:]:v for k,v in M['payload'].items(
 def verify_tree(project,name):
     p=project/name
     if not p.exists() and not p.is_symlink(): return False
-    need(entries(p)==expected_tree(name),'Existing tree is not RC2: '+name)
+    actual=entries(p)
+    legacy={k[len(name)+1:]:v for k,v in M['legacy_payload'].items() if k.startswith(name+'/')}
+    need(actual in (expected_tree(name),legacy),'Existing tree is not a known source revision: '+name)
     return True
 
 def inspect(project,allow_damaged_trees=False):
     h.owned_dir(project); files={}; selected=[]
+    from project_paths import layout_version
+    need(layout_version(project)==1,'Layout 2 is not supported by the legacy migration')
     for rel,old in M['old'].items():
         x=file(project/rel); need(x is not None,'Missing installed file: '+rel)
         sha=digest(x[0]); new=M['payload'].get(rel) if rel in SWITCH else None

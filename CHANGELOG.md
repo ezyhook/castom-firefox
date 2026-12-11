@@ -1,5 +1,19 @@
 # Changelog
 
+## CF-012 — versioned user storage and verified staging (development)
+
+- Route profiles, archives, catalogues, preferences, backups, transfer,
+  launchers and independent Flatpak through one versioned data-path contract.
+- Preserve exact RC3 source compatibility; refuse mixed revisions and implicit
+  layout switching. Layout 2 remains disabled in OneShot until integration.
+- Read legacy encrypted snapshots and introduce layout-2 snapshot metadata
+  without renaming archive members; verify and regenerate managed preferences.
+- Prepare private verified copies of known user roots, without moving or deleting
+  source files. Flatpak/OSTree and privileged authorization remain pending.
+- Block legacy sing-box admin operations in layout 2 and remove fixed home
+  binary fallback. Add targeted userspace and staged data conversion tests.
+
+
 ## 6.0-rc4 installer candidate (application remains 6.0-rc3)
 
 - Add a default interactive installation action and a read-only `--plan`.

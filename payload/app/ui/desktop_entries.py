@@ -7,6 +7,9 @@ import re
 import stat
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
+from project_paths import ActivePaths
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
@@ -35,7 +38,7 @@ def owner(project):
 
 
 def profile_names(project):
-    root = Path(project)/'profiles-v4'
+    root = ActivePaths(project).directory('profiles')
     if root.is_symlink():
         raise ValueError('Refusing symlink profiles directory')
     names = []
@@ -58,15 +61,18 @@ def command(project,*args):
     return ' '.join(['/usr/bin/python3',str(Path(project).resolve()/'v5.6/desktop_action.py'),*args])
 
 
-def icon_path(base, icon):
+def icon_path(base, icon, project=PROJECT):
+    paths=ActivePaths(project)
+    if paths.version==2:
+        return paths.directory('icons')/(icon+'.png')
     return Path(base)/'castom-firefox/desktop-icons/v562'/(icon+'.png')
 
 def legacy_png_path(base, icon):
     return Path(base)/'icons/hicolor/128x128/apps'/(icon+'.png')
 
 
-def icon_value(base, icon):
-    path=str(icon_path(base,icon))
+def icon_value(base, icon, project=PROJECT):
+    path=str(icon_path(base,icon,project))
     if not Path(path).is_absolute() or any(c in path for c in '\r\n'):
         raise ValueError('Invalid absolute icon path')
     return path.replace('\\','\\\\')
@@ -81,9 +87,9 @@ def entry(project,name=None,base=None):
            'Comment=Isolated Firefox profiles', 'Terminal=false','DBusActivatable=false',
            'Categories=Network;WebBrowser;', owner(project)]
     if name is None:
-        lines+=['Icon='+icon_value(base,APP),'Exec='+command(project,'manager'),'StartupNotify=true']
+        lines+=['Icon='+icon_value(base,APP,project),'Exec='+command(project,'manager'),'StartupNotify=true']
     else:
-        lines+=['Icon='+icon_value(base,ICONS[1]),'Exec='+command(project,'start',name),'StartupNotify=false',
+        lines+=['Icon='+icon_value(base,ICONS[1],project),'Exec='+command(project,'start',name),'StartupNotify=false',
                 'Actions=Downloads;Settings;Diagnostics;StopNetwork;']
         for action,label,verb in [('Downloads','Open Downloads','downloads'),('Settings','Profile settings','edit'),('Diagnostics','Diagnostics','status'),('StopNetwork','Disconnect network','stop')]:
             lines+=['','[Desktop Action '+action+']','Name='+label,'Name[ru]='+{'Downloads':'Открыть Downloads','Settings':'Настройки профиля','Diagnostics':'Диагностика','StopNetwork':'Отключить сеть'}[action],'Exec='+command(project,verb,name)]
@@ -141,9 +147,11 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False):
         fcntl.flock(stream,fcntl.LOCK_EX)
         wanted={APP+'.desktop':entry(project,base=base)}
         wanted.update({PREFIX+n+'.desktop':entry(project,n,base) for n in profile_names(project)})
-        icon_paths={base/'icons/hicolor/scalable/apps'/(i+'.svg'):(Path(icon_dir)/(i+'.svg')).read_bytes() for i in ICONS}
-        icon_paths.update({icon_path(base,i):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS})
-        icon_paths.update({legacy_png_path(base,i):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS})
+        paths=ActivePaths(project)
+        icon_paths={icon_path(base,i,project):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS}
+        if paths.version==1:
+            icon_paths.update({base/'icons/hicolor/scalable/apps'/(i+'.svg'):(Path(icon_dir)/(i+'.svg')).read_bytes() for i in ICONS})
+            icon_paths.update({legacy_png_path(base,i):(Path(icon_dir)/(i+'.png')).read_bytes() for i in ICONS})
         # Preflight conflicts before changing any entry.
         for name in wanted: read_owned(apps/name,marker)
         for path,content in icon_paths.items():
@@ -151,6 +159,8 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False):
                 st=path.lstat()
                 if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or path.read_bytes()!=content:
                     raise ValueError('Refusing unrelated icon: '+str(path))
+        if paths.version==2:
+            paths.directory('icons').mkdir(mode=0o700,exist_ok=True)
         for path,content in icon_paths.items(): write_atomic(path,content)
         for name,text in wanted.items(): write_atomic(apps/name,text.encode(),marker,force=force_refresh)
         for p in apps.glob(PREFIX+'*.desktop'):
@@ -170,7 +180,7 @@ def uninstall(project=PROJECT,base=None,icon_dir=HERE/'icons'):
         try:
             if read_owned(path,marker): path.unlink()
         except (OSError,ValueError): pass
-    if not remove_icons: return
+    if not remove_icons or ActivePaths(project).version==2: return
     for icon in ICONS:
         for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon),legacy_png_path(base,icon)):
             try:

@@ -55,7 +55,7 @@ def clone(original,name,downloads=True):
         if entry['auth']:
             secret=cat.keys().get(entry['secret_id']);t.credentials(secret['user'],secret['password'],entry['kind']);del secret
         t.choose_port(model,c);b.m.validate_target(model,c)
-        base=project/'backups';base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
+        base=b.backup_root(project);base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
         b.need(not base.stat().st_mode&0o077,'backups must be private (0700)')
         stage=Path(tempfile.mkdtemp(prefix='.cf5103-clone-',dir=base))
         try:

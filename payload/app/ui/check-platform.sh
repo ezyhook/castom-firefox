@@ -20,7 +20,15 @@ try: wayland_environment(); print('Wayland socket verified')
 except ValueError as e: raise SystemExit(str(e))
 PY
 check /usr/bin/python3 -I "$DIR/../core/private-flatpak.py" info --user app/org.mozilla.firefox/x86_64/stable
-if [[ -x "$HOME/main/bin/sing-box" ]]; then "$HOME/main/bin/sing-box" version; elif [[ -x /usr/bin/sing-box ]]; then /usr/bin/sing-box version; else echo 'FAIL: sing-box missing'; FAIL=1; fi
+check /usr/bin/python3 - "$DIR" <<'PY'
+import sys
+sys.path.insert(0,sys.argv[1]+"/../updates")
+import updates
+try:
+    updates.ActivePaths(updates.PROJECT).require_legacy_admin()
+    print("Dedicated sing-box:", updates.sb_version(updates.BIN))
+except (OSError,ValueError) as exc: raise SystemExit(str(exc))
+PY
 if ! curl -V | grep -qw HTTP2; then echo 'FAIL: curl lacks HTTP/2'; FAIL=1; fi
 printf 'Default directory handler: '; xdg-mime query default inode/directory || true
 if gdbus introspect --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets >/dev/null 2>&1; then echo 'PASS: Secret Service'; else echo 'WARN: Secret Service unavailable (needed for authenticated proxies)'; fi

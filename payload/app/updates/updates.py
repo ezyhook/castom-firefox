@@ -6,6 +6,7 @@ HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
 BACKEND=PROJECT/'app/core'
 sys.path.insert(0,str(BACKEND))
+from project_paths import ActivePaths
 import offline_sandbox
 BIN=Path('/usr/local/lib/castom-firefox/bin/sing-box')
 ADMIN='/usr/local/lib/castom-firefoxd-v57/admin.py'
@@ -32,8 +33,12 @@ def command(*args,timeout=40):
     return r.stdout.strip()
 
 def stage_dir():
-    # Keep the existing root-admin ABI and update lock.
-    p=PROJECT/'v5.7/stage'; p.mkdir(mode=0o700,exist_ok=True)
+    # The old privileged update ABI is never used in layout v2.
+    paths=ActivePaths(PROJECT); p=paths.directory('update-stage')
+    if paths.version==2:
+        # state/ exists before the marker is published; no implicit public parents.
+        p.mkdir(mode=0o700,exist_ok=True)
+    else: p.mkdir(mode=0o700,parents=True,exist_ok=True)
     need(p.resolve()==p and p.stat().st_uid==os.getuid() and not p.stat().st_mode&0o077,'Unsafe update stage directory')
     return p
 
@@ -101,7 +106,7 @@ def all_idle(flatpak=False,all_apps=False):
     need(not active,'Close all isolated browsers first:\n'+active)
     from rpc import call
     from backend import valid_name
-    for p in (PROJECT/'profiles-v4').glob('*/config.json'):
+    for p in ActivePaths(PROJECT).directory('profiles').glob('*/config.json'):
         need(valid_name(p.parent.name),'Unexpected profile name')
         call('idle',name=p.parent.name)
     # Managed profiles are checked above and protected by the update guard.
@@ -115,7 +120,7 @@ def validate_configs(binary):
     from dns_settings import settings
     d=model(); cat=Catalogue().read(); count=0; skipped=[]
     for folder in ('profiles-v4','archives-v4'):
-        for path in sorted((PROJECT/folder).glob('*/config.json')):
+        for path in sorted(ActivePaths(PROJECT).wire_root(folder).glob('*/config.json')):
             need(path.resolve()==path and path.is_file(),'Unsafe profile config: '+str(path))
             c=json.loads(path.read_text()); pid=c.get('proxy_id')
             if pid is None and folder=='archives-v4': skipped.append(path.parent.name); continue
@@ -133,6 +138,7 @@ def validate_configs(binary):
     return count,skipped
 
 def prepare():
+    ActivePaths(PROJECT).require_legacy_admin()
     need(platform.machine()=='x86_64','Only x86_64 supported')
     need(controller().get('updates')=='5.7','Install update controller first')
     all_idle(); asset=latest(); current=sb_version(BIN)
@@ -148,6 +154,7 @@ def prepare():
     return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I {ADMIN} stage {digest}'
 
 def trial(name):
+    ActivePaths(PROJECT).require_legacy_admin()
     import backend as b,manage as m
     from proxies import Catalogue
     from endpoint import prepare as prepare_endpoint
@@ -172,12 +179,12 @@ def info():
     return dict(ref=ref,commit=commit,runtime=runtime.removeprefix('runtime/'),origin=origin,installation='castom-firefox-private')
 
 def status():
-    c=controller(); f=info(); binary=BIN if c.get('updates')=='5.7' else Path.home()/'main/bin/sing-box'
+    c=controller(); f=info(); ActivePaths(PROJECT).require_legacy_admin(); need(c.get('updates')=='5.7','Expected dedicated controller'); binary=BIN
     return 'Controller: '+str(c)+'\nFirefox: '+command('/usr/bin/flatpak','info','--user',APP_REF)+'\nSing-box: '+sb_version(binary)+'\nPath: '+str(binary)+'\nRuntime: '+f['runtime']+'\nPrevious sing-box: '+(sb_version(BIN.with_name('sing-box.previous')) if BIN.with_name('sing-box.previous').is_file() else 'none')
 
 def check_data():
     f=info(); remote=command('/usr/bin/flatpak','remote-info','--user','--show-commit',f['origin'],f['ref'],timeout=90)
-    need(HEX.fullmatch(remote),'Invalid remote commit'); a=latest(); c=controller(); current=sb_version(BIN if c.get('updates')=='5.7' else Path.home()/'main/bin/sing-box')
+    need(HEX.fullmatch(remote),'Invalid remote commit'); a=latest(); c=controller(); ActivePaths(PROJECT).require_legacy_admin(); need(c.get('updates')=='5.7','Expected dedicated controller'); current=sb_version(BIN)
     newer=VERSION.fullmatch(current) is not None and tuple(map(int,a['version'].split('.')))>tuple(map(int,current.split('.')))
     return {'firefox_update':remote!=f['commit'],'singbox_update':newer,'installed_commit':f['commit'],'remote_commit':remote,'installed_singbox':current,'latest_singbox':a['version'],'archive_sha256':a['sha256']}
 
@@ -186,9 +193,7 @@ def check():
     return 'Firefox: '+('different remote commit available' if x['firefox_update'] else 'up to date')+'\nInstalled: '+x['installed_commit']+'\nRemote: '+x['remote_commit']+'\nInstalled sing-box: '+x['installed_singbox']+'\nLatest stable sing-box: '+x['latest_singbox']+'\nArchive SHA256: '+x['archive_sha256']
 
 def preferences_path():
-    base=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
-    if not base.is_absolute():base=Path.home()/'.config'
-    return base.resolve()/'castom-firefox/update-preferences.json'
+    return ActivePaths(PROJECT).setting('update-preferences.json')
 
 def auto_enabled():
     p=preferences_path()

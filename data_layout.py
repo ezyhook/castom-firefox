@@ -6,18 +6,10 @@ from pathlib import Path
 import pwd
 import re
 import stat
-from project_paths import ProjectPaths, SETTINGS
+from project_paths import ProjectPaths, SETTINGS, LEGACY_DIRECTORIES
 
 # On-disk destinations only. Archive member names are a separate wire format.
-DIRECTORIES = (
-    ('profiles', 'profiles-v4'),
-    ('archives', 'archives-v4'),
-    ('deletion-stage', 'deleted-v4'),
-    ('proxies', 'proxy-catalog'),
-    ('dns', 'dns-catalog'),
-    ('backups', 'backups'),
-    ('update-stage', 'v5.7/stage'),
-)
+DIRECTORIES = tuple(LEGACY_DIRECTORIES.items())
 
 @dataclass(frozen=True)
 class Entry:

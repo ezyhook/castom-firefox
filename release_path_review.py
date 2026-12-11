@@ -11,7 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENTRYPOINTS = ('system-setup.py', 'installer.py', 'universal.py', 'check.py',
-               'helpers.py', 'migrate.py', 'install.sh', 'uninstall.sh')
+               'helpers.py', 'migrate.py', 'install.sh', 'uninstall.sh',
+               'project_paths.py', 'data_layout.py', 'data_migration.py', 'trusted_runtime.py')
 RULES = (
     ('privileged-legacy', re.compile(r'/usr/local/lib/castom-firefox|/etc/castom-firefoxd-v[0-9]+\.json')),
     ('legacy-user-data', re.compile(r'profiles-v4|archives-v4|deleted-v4|proxy-catalog|dns-catalog|v5\.7/stage|fresh-install\.json')),
@@ -24,11 +25,11 @@ RULES = (
 # Explicit architecture blockers. Changing a string is not sufficient to clear
 # these; remove only after implementation and corresponding acceptance evidence.
 BLOCKERS = (
-    'Active userspace still uses the RC3 storage layout.',
+    'Layout-2 userspace is implemented and tested offline; OneShot still selects the legacy layout.',
     'Root setup still installs persistent controller/binary/config outside data/.',
     'Runtime materializer is a candidate; daemon/admin/installer are not wired to it.',
     'Trusted sing-box activation and rollback across reboot need integration.',
-    'Existing-data migration and legacy encrypted backup compatibility are not implemented.',
+    'User-data preparation and v1/v2 snapshot compatibility are tested; locked publication, recovery records and Flatpak/OSTree migration remain incomplete.',
     'Private mount aliases need a verified portable rule; do not remove the protection.',
     'Actual filesystem writes, launchers and isolation are not verified on both target desktops.',
 )

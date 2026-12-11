@@ -49,7 +49,7 @@ def source_config(model,source,original,manifest):
     b.need(not (source/b.m.MARKER).exists(),'Interrupted edit in source profile')
     c=model.validate(json.loads(b.m.regular(source/'config.json').read_text()),original)
     b.need(json.loads(b.m.regular(source/'sing-box-dns.json').read_text())==model.gateway(c),'Invalid managed DNS template in source')
-    oldhome=Path(manifest['project'])/'profiles-v4'/original/'home'
+    oldhome=b.snapshot_home(manifest,original)
     b.need(b.m.regular(source/'home/firefox/user.js').read_text()==model.preferences(c,oldhome),'Source managed user.js differs; repair on original installation first')
     return c
 
@@ -77,7 +77,7 @@ def import_profile(path,password,original,name,proxy,port=None,expected=None):
     b.password_bytes(password)
     if expected is not None:b.need(ui.fingerprint(path)==expected,'Archive changed; read it again')
     # Private staging under encrypted project home, outside managed profile root.
-    base=PROJECT/'backups';base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
+    base=b.backup_root(PROJECT);base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
     b.need(not base.stat().st_mode&0o077,'backups must be private (0700)')
     stage=Path(tempfile.mkdtemp(prefix='.cf59-import-',dir=base))
     final=b.m.ROOT/name

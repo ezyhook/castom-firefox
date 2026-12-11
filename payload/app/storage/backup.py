@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
 sys.path.insert(0,str(PROJECT/'app/core'))
+from project_paths import ActivePaths
 import manage as m
 from proxies import Catalogue
 from dns_catalog import Catalogue as DNSCatalogue
@@ -15,6 +16,7 @@ sys.path.insert(0,str(PROJECT/'app/updates'))
 import updates
 
 FORMAT='castom-firefox-backup-1'
+FORMAT_V2='castom-firefox-backup-2'
 MANIFEST='manifest.json'
 DATA=('profiles-v4','archives-v4','proxy-catalog','dns-catalog','settings','sources')
 SOURCE=('app','system','bpf','VERSION','castom-firefox')
@@ -29,10 +31,13 @@ def need(ok,msg):
 def owned(p,kind):
     s=p.lstat(); need(kind(s.st_mode) and s.st_uid==os.getuid() and p.resolve()==p,'Unsafe file or directory: '+str(p)); return s
 
+def backup_root(project=None):
+    return ActivePaths(PROJECT if project is None else project).directory('backups')
+
 def names(project):
     model=m.model(); result=[]
     for folder in ('profiles-v4','archives-v4'):
-        root=project/folder
+        root=ActivePaths(project).wire_root(folder)
         if not root.exists() and not root.is_symlink(): continue
         owned(root,stat.S_ISDIR)
         for p in sorted(root.iterdir()):
@@ -53,7 +58,7 @@ def offline(extra=(),guard_held=False,ensure_dns=False):
         for name in sorted({x[2] for x in before}|set(extra)):
             stack.enter_context(m.exclusive(name))
         stack.enter_context(Catalogue().locked())
-        dns=PROJECT/'dns-catalog'
+        dns=ActivePaths(PROJECT).directory('dns')
         had_dns=dns.exists() or dns.is_symlink()
         if ensure_dns or had_dns:
             stack.enter_context(DNSCatalogue().locked());had_dns=True
@@ -118,12 +123,12 @@ def sources(selected,archives,catalogues,settings,code,entries):
     for folder,token,name in entries:
         if folder=='archives-v4' and not archives: continue
         if folder=='profiles-v4' and selected is not None and token not in selected: continue
-        p=PROJECT/folder/token; reject_mounts(p); m.verified_files(model,p,name);yield p,folder+'/'+token
+        p=ActivePaths(PROJECT).wire_root(folder)/token; reject_mounts(p); m.verified_files(model,p,name);yield p,folder+'/'+token
     if catalogues:
         Catalogue().read()
-        if (PROJECT/'dns-catalog').exists(): DNSCatalogue().read()
+        if ActivePaths(PROJECT).directory('dns').exists(): DNSCatalogue().read()
         for folder in ('proxy-catalog','dns-catalog'):
-            p=PROJECT/folder/'catalog.json'
+            p=ActivePaths(PROJECT).wire_root(folder)/'catalog.json'
             if p.exists() or p.is_symlink(): yield p,folder+'/catalog.json'
     if settings:
         profile_state=ui_state.state_path()
@@ -174,6 +179,8 @@ def write_snapshot(out,password,entries,selected=None,archives=True,catalogues=T
                 for p,rel in sources(selected,archives,catalogues,settings,code,entries): tar_entry(t,p,rel,records,cache,downloads)
                 need(records,'No data selected')
                 manifest={'format':FORMAT,'created':datetime.now(timezone.utc).isoformat(),'project':str(PROJECT),'uid':os.getuid(),'cache_excluded':cache,'downloads_included':downloads,'keyring_included':False,'components':components,'entries':records}
+                if ActivePaths(PROJECT).version==2:
+                    manifest.update(format=FORMAT_V2,layout=2)
                 raw=json.dumps(manifest,ensure_ascii=True,sort_keys=True).encode();need(len(raw)<=MAX_MANIFEST,'Manifest too large')
                 ti=tarfile.TarInfo(MANIFEST);ti.size=len(raw);ti.mode=0o600;t.addfile(ti,io.BytesIO(raw))
             z.stdin.close();finish(z,'Zstandard');finish(g,'Encryption')
@@ -186,8 +193,13 @@ def write_snapshot(out,password,entries,selected=None,archives=True,catalogues=T
 def safe_destination(path):
     raw=Path(path).expanduser().absolute();need(raw.name not in ('','.','..'),'Invalid destination');p=raw.parent.resolve(strict=True)/raw.name;need(p.parent.is_dir(),'Destination parent must exist')
     need(not p.exists() and not p.is_symlink(),'Destination already exists')
-    for root in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog',*SOURCE,'v5.5','v5.6','v5.7','v5.8','v5.9'):
-        q=PROJECT/root; need(q!=p and q not in p.parents,'Destination cannot be inside managed data')
+    paths=ActivePaths(PROJECT)
+    forbidden=[PROJECT/root for root in (*SOURCE,'v5.5','v5.6','v5.7','v5.8','v5.9')]
+    forbidden += [paths.directory(key) for key in ('profiles','archives','proxies','dns')]
+    if paths.version==2:
+        from project_paths import DIRECTORIES
+        forbidden += [paths.directory(key) for key in DIRECTORIES if key not in ('backups','downloads')]
+    for q in forbidden: need(q!=p and q not in p.parents,'Destination cannot be inside managed data')
     return p
 
 def create(path,password,guard_held=False,locked_entries=None,**options):
@@ -242,8 +254,12 @@ def scan_tar(stream,dest=None,select=None):
             records[ti.name]={'type':'file','size':count,'sha256':h.hexdigest()}
     # Drain decompressor so upstream authentication is checked even after tar EOF.
     while stream.read(1024*1024): pass
-    need(type(manifest) is dict and manifest.get('format')==FORMAT and manifest.get('keyring_included') is False and manifest.get('entries')==records,'Manifest or SHA256 mismatch')
-    need(set(manifest)=={'format','created','project','uid','cache_excluded','downloads_included','keyring_included','components','entries'} and isinstance(manifest['project'],str) and manifest['project'].startswith('/') and not any(ord(c)<32 for c in manifest['project']) and type(manifest['uid']) is int and type(manifest['cache_excluded']) is bool and type(manifest['downloads_included']) is bool,'Invalid manifest metadata')
+    need(type(manifest) is dict and manifest.get('format') in (FORMAT,FORMAT_V2) and manifest.get('keyring_included') is False and manifest.get('entries')==records,'Manifest or SHA256 mismatch')
+    fields={'format','created','project','uid','cache_excluded','downloads_included','keyring_included','components','entries'}
+    if manifest['format']==FORMAT_V2:
+        need(type(manifest.get('layout')) is int and manifest['layout']==2,'Invalid snapshot layout')
+        fields.add('layout')
+    need(set(manifest)==fields and isinstance(manifest['project'],str) and manifest['project'].startswith('/') and not any(ord(c)<32 for c in manifest['project']) and type(manifest['uid']) is int and type(manifest['cache_excluded']) is bool and type(manifest['downloads_included']) is bool,'Invalid manifest metadata')
     components=manifest['components']
     if components is not None:
         need(type(components) is dict and set(components)=={'firefox'} and type(components['firefox']) is dict and isinstance(components['firefox'].get('commit'),str) and HEX.fullmatch(components['firefox']['commit']),'Invalid component metadata')
@@ -285,9 +301,27 @@ def rename2(a,b,flag):
     if fn(-100,os.fsencode(a),-100,os.fsencode(b),flag):
         err=ctypes.get_errno();raise OSError(err,os.strerror(err),str(b))
 
+def snapshot_home(manifest,name):
+    # Wire names are stable; the recorded layout selects the original managed HOME.
+    m.model().name_check(name)
+    root=Path(manifest['project'])
+    if manifest.get('format')==FORMAT_V2:
+        need(type(manifest.get('layout')) is int and manifest['layout']==2,'Invalid snapshot layout')
+        return root/'data/profiles'/name/'home'
+    need(manifest.get('format')==FORMAT,'Invalid snapshot format')
+    return root/'profiles-v4'/name/'home'
+
+def restore_managed(model,source,name,manifest):
+    old=snapshot_home(manifest,name); new=ActivePaths(PROJECT).directory('profiles')/name/'home'
+    if old==new:
+        return m.verified_files(model,source,name)
+    c=m.verified_files(model,source,name,expected_home=old)
+    m.atomic(source/'home/firefox/user.js',model.preferences(c,new).encode())
+    return m.verified_files(model,source,name)
+
 def restore_profile(path,password,name,confirmation):
     model=m.model();model.name_check(name);need(confirmation==name,'Exact profile name confirmation required')
-    backups=PROJECT/'backups';backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
+    backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
     stage=Path(tempfile.mkdtemp(prefix='v58-restore-',dir=backups));keep=False
     try:
@@ -295,7 +329,7 @@ def restore_profile(path,password,name,confirmation):
         need(result.get('project')==str(PROJECT) and result.get('uid')==os.getuid(),'Different installation: use Extract, migration is not supported yet')
         source=stage/'profiles-v4'/name;need(source.is_dir(),'Profile absent from snapshot')
         with offline(extra=(name,)):
-            c=m.verified_files(model,source,name);m.validate_target(model,c)
+            c=restore_managed(model,source,name,result);m.validate_target(model,c)
             need('proxy_id' in c,'Legacy profile needs migration first')
             for sub in ('Downloads','.cache','.config','.local/share','.local/state'):
                 (source/'home'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -313,8 +347,8 @@ def restore_profile(path,password,name,confirmation):
 def rollback_profile(token,name,confirmation):
     model=m.model();model.name_check(name);need(confirmation==name,'Exact profile name confirmation required')
     need(re.fullmatch(r'v58-restore-[a-z0-9_]{8}',token),'Invalid rollback directory ID')
-    stage=owned(PROJECT/'backups'/token,stat.S_ISDIR)
-    source=PROJECT/'backups'/token/'profiles-v4'/name
+    stage=owned(backup_root()/token,stat.S_ISDIR)
+    source=backup_root()/token/'profiles-v4'/name
     with offline(extra=(name,)):
         final=m.ROOT/name
         for p in (source,final):owned(p,stat.S_ISDIR);reject_mounts(p);m.verified_files(model,p,name)
@@ -326,7 +360,7 @@ def rollback_profile(token,name,confirmation):
 def restore_archive(path,password,token,confirmation):
     match=m.ID.fullmatch(token);need(match and token==confirmation,'Exact archive ID confirmation required')
     name=match[1];model=m.model();model.name_check(name)
-    backups=PROJECT/'backups';backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
+    backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
     stage=Path(tempfile.mkdtemp(prefix='v58-archive-',dir=backups))
     try:
@@ -334,7 +368,7 @@ def restore_archive(path,password,token,confirmation):
         need(result.get('project')==str(PROJECT) and result.get('uid')==os.getuid(),'Different installation: use Extract')
         source=stage/'archives-v4'/token;need(source.is_dir(),'Archive absent from snapshot')
         with offline(extra=(name,)):
-            m.verified_files(model,source,name)
+            restore_managed(model,source,name,result)
             for sub in ('Downloads','.cache','.config','.local/share','.local/state'):(source/'home'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
             sync_tree(source)
             final=m.directory(m.ARCHIVE)/token
@@ -344,7 +378,7 @@ def restore_archive(path,password,token,confirmation):
 
 def restore_catalogues(path,password,confirmation):
     need(confirmation=='MERGE','Type MERGE to confirm non-destructive catalogue merge')
-    backups=PROJECT/'backups';backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
+    backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
     stage=Path(tempfile.mkdtemp(prefix='v58-catalog-',dir=backups));keep=False
     try:

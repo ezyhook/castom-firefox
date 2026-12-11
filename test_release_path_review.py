@@ -42,9 +42,9 @@ class Review(unittest.TestCase):
     def test_known_blocking_consumers_found(self):
         results = list(audit.findings())
         self.assertTrue(any(kind == 'privileged-legacy' and path == 'system-setup.py' for kind, path, *_ in results))
-        self.assertTrue(any(kind == 'legacy-user-data' and path.endswith('/desktop_entries.py') for kind, path, *_ in results))
-        self.assertTrue(any(kind == 'legacy-flatpak' and path.endswith('/private-flatpak.py') for kind, path, *_ in results))
-        self.assertTrue(any(kind == 'fixed-home' and path.endswith('/check-platform.sh') for kind, path, *_ in results))
+        self.assertTrue(any(kind == 'legacy-user-data' and path.endswith('/project_paths.py') for kind, path, *_ in results))
+        self.assertTrue(any(kind == 'legacy-flatpak' and path.endswith('/project_paths.py') for kind, path, *_ in results))
+        self.assertFalse(any(kind == 'fixed-home' and path.endswith('/check-platform.sh') for kind, path, *_ in results))
         self.assertFalse(any(path.startswith(('fixtures/', 'tests/')) for _, path, *_ in results))
 
     def test_release_stays_blocked(self):
