@@ -20,6 +20,8 @@
 - CF-009: resync manager and profile desktop entries on a verified existing
   RC3 installation; verify every generated launcher and its absolute icon and
   command paths after synchronization.
+- CF-010: document the full data layout audit, add a read-only `--data-plan`
+  inventory and exclude legacy/deletion data from Git. No migration yet.
 - Keep the entire RC3 application payload and manifest unchanged.
 
 ## 6.0-rc3 (pre-release)

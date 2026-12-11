@@ -265,6 +265,11 @@ Unsupported environments and unmet hard requirements stop before installation.
 `--plan` reports missing package/capability checks; `--check` remains the explicit
 staged verification command with a failing status when required checks fail.
 
+`./install.sh --data-plan` inventories legacy data and the proposed `data/`
+layout without creating, changing or moving any files. It reports conflicts,
+unsafe paths and separate filesystems. It does not enable migration or certify
+readiness. See [the data layout audit](DATA-LAYOUT.md) for the remaining work.
+
 The default action checks actual installed state, asks for consent, installs
 missing distro packages, checks GTK4/Libsecret and host capabilities, compiles a
 BPF probe without privilege, obtains sing-box, stages the application without replacing existing paths,

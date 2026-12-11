@@ -274,7 +274,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 candidate (application 6.0-rc3)')
     g=p.add_mutually_exclusive_group(required=False)
-    for opt in ('plan','install','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
+    for opt in ('plan','data-plan','install','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
     p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
@@ -297,6 +297,9 @@ def main():
         project=project_path(a.project) if a.project is not None else default_project()
         universal.install(project,a.binary,a.sha256,plan=a.action=='plan');return
     project=project_path(a.project) if a.project is not None else default_project()
+    if a.action=='data-plan':
+        import data_layout
+        need(data_layout.report(project),'Data inventory requires review; no files changed');return
     if a.action=='check':
         problems=dependencies()
         if project==HERE and not os.path.lexists(project/MARK) and (os.path.lexists(project/CHECKOUT_MARK) or not os.path.lexists(project/'VERSION')):

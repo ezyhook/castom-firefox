@@ -10,6 +10,8 @@
 /.cf6-checkout-staging.json
 /.cf6-checkout-*/
 /data/
+/deleted-v4/
+/profiles/
 # Runtime state and personal data (including encrypted backups).
 **/profiles-v4/
 **/archives-v4/

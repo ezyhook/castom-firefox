@@ -19,5 +19,7 @@ jobs:
         run: /usr/bin/python3 -B test_installer.py
       - name: Universal installer orchestration tests
         run: /usr/bin/python3 -B test_universal.py
+      - name: Data layout inventory tests
+        run: /usr/bin/python3 -B test_data_layout.py
       - name: Application regression tests
         run: /usr/bin/python3 -B test_current.py
