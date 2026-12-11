@@ -127,7 +127,7 @@ class RuntimeSetup(unittest.TestCase):
             stage.prepare(self.project,self.data,self.binary,self.digest)
         self.assertEqual(wrong.read_bytes(),b'local edit')
 
-    def test_runtime_daemon_uses_canonical_browser_entry_and_rejects_update(self):
+    def test_runtime_daemon_uses_canonical_browser_entry_and_locked_update(self):
         folder=self.project.parent/'controller';folder.mkdir()
         for name in runtime.SOURCE_FILES:shutil.copyfile(stage.source(name),folder/name)
         spec=importlib.util.spec_from_file_location('runtime_daemon_test',folder/'daemon.py')
@@ -137,11 +137,13 @@ class RuntimeSetup(unittest.TestCase):
         self.assertEqual(daemon.PINROOT,runtime.PIN)
         self.assertEqual(broker.browser_command('demo'),['/usr/bin/bash',self.project/'app/core/launch-netns.sh','demo'])
         with self.assertRaises(ValueError):broker.browser_command('../invalid')
-        status=broker.dispatch({'op':'ping'})
+        trust=folder/'trust.json';record=runtime.build_record(self.project,self.uid,SETUP.RUNTIME_PINS,self.digest)
+        trust.write_bytes(runtime.canonical(record))
+        with patch.object(daemon,'TRUST',trust):status=broker.dispatch({'op':'ping'})
         for key,value in SETUP.RUNTIME_EXPECTED.items():self.assertEqual(status[key],value)
-        with patch.object(daemon,'validate',return_value=('probe-update','demo')),patch.object(broker,'start') as start:
-            with self.assertRaisesRegex(ValueError,'not enabled'):broker.dispatch({})
-            start.assert_not_called()
+        self.assertEqual(status['active_sha256'],self.digest);self.assertIsNone(status['previous_sha256'])
+        with patch.object(daemon,'validate',return_value=('probe-update','demo')),patch.object(daemon,'update_lock') as lock,patch.object(broker,'start',return_value='ok') as start:
+            self.assertEqual(broker.dispatch({}),'ok');lock.assert_called_once();start.assert_called_once_with('demo',{},trial=True)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

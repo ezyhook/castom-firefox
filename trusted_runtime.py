@@ -20,6 +20,7 @@ from pathlib import Path
 
 RUN = Path('/run/castom-firefoxd')
 PIN = Path('/sys/fs/bpf/castom_firefoxd')
+LEGACY_PIN = Path('/sys/fs/bpf/castom_firefoxd_v55')
 UNIT = Path('/etc/systemd/system/castom-firefoxd.service')
 DROP = UNIT.with_name(UNIT.name + '.d')
 SERVICE = UNIT.name
@@ -28,7 +29,7 @@ LIB = BASE / 'controller'
 BIN = BASE / 'bin/sing-box'
 CONF = BASE / 'controller.json'
 SOURCE_FILES = ('admin.py', 'daemon.py', 'dns-template.json', 'dns_settings.py',
-                'filter.c', 'start-gateway.py')
+                'filter.c', 'start-gateway.py', 'bootstrap.py')
 MAX_SOURCE = 1024 * 1024
 MAX_BINARY = 150 * 1024 * 1024
 MAX_CONFIG = 4096
@@ -300,9 +301,14 @@ def require_idle_publication(runtime):
                      '--no-legend', '--plain', 'castom-firefox*-*.service'])
     need(not active.strip(), 'Managed services remain; refusing runtime exchange')
     namespaces = output(['/usr/bin/ip', 'netns', 'list'])
-    need(not any(line.split()[0].startswith('castom-firefox') for line in namespaces.splitlines() if line.strip()),
-         'Managed namespaces remain; refusing runtime exchange')
-    for pin in (PIN, Path('/sys/fs/bpf/castom_firefoxd_v55')):
+    # The broker intentionally retains empty namespaces after a stopped session.
+    for line in namespaces.splitlines():
+        if not line.strip():continue
+        name=line.split()[0]
+        if name.startswith('castom-firefox'):
+            need(re.fullmatch(r'castom-firefox4-[a-z][a-z0-9-]{0,19}',name), 'Unexpected managed namespace')
+            need(not output(['/usr/bin/ip','netns','pids',name]).strip(), 'Managed namespace still has processes')
+    for pin in (PIN, LEGACY_PIN):
         if os.path.lexists(pin):
             protected_directory(pin)
             need(not any(pin.iterdir()), 'Managed BPF pins remain; refusing runtime exchange')
@@ -340,6 +346,7 @@ def materialize(record, runtime=RUN):
             # Invalidate any previous trial before replacing trusted runtime.
             # The root lock prevents a concurrent broker start/trial operation.
             (runtime/'update-probe.json').unlink(missing_ok=True)
+            (runtime/'sing-box.candidate').unlink(missing_ok=True)
             publish(stage, runtime/'trusted')
     return runtime/'trusted'
 
@@ -355,7 +362,8 @@ def render_unit(record, reviewed_bootstrap, expected_sha256):
     need(isinstance(reviewed_bootstrap, bytes) and 0 < len(reviewed_bootstrap) <= 64 * 1024,
          'Invalid reviewed bootstrap')
     need(isinstance(expected_sha256, str) and HEX.fullmatch(expected_sha256) and
-         sha(reviewed_bootstrap) == expected_sha256, 'Bootstrap SHA-256 mismatch')
+         sha(reviewed_bootstrap) == expected_sha256 and record['sources']['bootstrap.py'] == expected_sha256,
+         'Bootstrap SHA-256 mismatch')
     encoded_code = base64.b64encode(reviewed_bootstrap).decode('ascii')
     encoded_record = base64.b64encode(canonical(record)).decode('ascii')
     project = record['project']

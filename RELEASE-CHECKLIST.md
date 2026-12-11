@@ -9,7 +9,8 @@
 - [x] Test the independent pinned-runtime materializer with fixture bytes; verify the generated systemd unit syntax. This is not a service integration test.
 - [x] Implement the layout-2 fresh root handoff, independent source pins, canonical daemon and root-owned systemd authorization (CF-014); exercise mocked service install and rollback.
 - [ ] Integrate the fresh handoff and legacy controller migration with OneShot; retire external legacy stores only after verification.
-- [ ] Verify authorized sing-box stage/trial/activation/rollback across service restart and reboot; fail closed if a pinned artifact is missing or changed.
+- [x] Implement layout-2 protected sing-box stage/trial/activation/rollback, content-addressed persistent blobs, authorization-bound proof, and atomic unit authorization; test mocked restart/rollback and fresh runtime reconstruction (CF-015).
+- [ ] Verify the actual protected sing-box trial, activation, rollback and power interruption/restart on real services; fail closed if a pinned artifact is missing or changed.
 - [x] Implement and exercise versioned userspace data paths, layout-2 launchers, private Flatpak path resolution and v1/v2 backup readers (CF-012).
 - [x] Exercise private staged copies and managed preference regeneration without source mutation (CF-012).
 - [x] Test canonical manager/profile launchers, neutral layout-2 locks, edit recovery and snapshot rollback without versioned executable bridges (CF-013).

@@ -1,4 +1,4 @@
-# Protected runtime and project-local artifacts (CF-011 / CF-014)
+# Protected runtime and project-local artifacts (CF-011 / CF-014 / CF-015)
 
 **Status: layout-2 fresh root handoff implemented; not selected by OneShot.**
 `runtime_stage.py` prepares independently pinned artifacts as the desktop user.
@@ -7,8 +7,9 @@ transaction and exact unit/runtime verification. `runtime-controller/daemon.py`
 uses the protected runtime, the canonical application launcher and a neutral BPF
 pin directory. The old payload controller and exact RC3 pins remain unchanged
 for compatibility. Do not manually activate the candidate on a live installation:
-locked legacy migration, Flatpak relocation and persistent sing-box updates are
-still release blockers. No service has been started in the test environment.
+locked legacy migration, Flatpak relocation and real service/update acceptance
+are still release blockers. CF-015 implements protected sing-box updates and
+rollback. No real service has been started in the test environment.
 
 ## Required contract
 
@@ -26,6 +27,8 @@ that user-side module with privilege.
 | `BIN` | `data/bin/<approved-sha256>` | `/run/castom-firefoxd/trusted/bin/sing-box` |
 | `CONF` | `data/config/controller.json` | `/run/castom-firefoxd/trusted/controller.json` |
 | previous binary | `data/bin/<previous-approved-sha256>` | `/run/castom-firefoxd/trusted/bin/sing-box.previous` |
+| candidate | `data/bin/<candidate-sha256>` | `/run/castom-firefoxd/sing-box.candidate` |
+| bootstrap | `data/system/controller/bootstrap.py` | `/run/castom-firefoxd/trusted/controller/bootstrap.py` |
 | BPF object | compiled from verified `filter.c` | `/run/castom-firefoxd/trusted/controller/filter.o` |
 | `UNIT`, `DROP`, `SERVICE` | systemd configuration, root-owned | systemd-managed |
 | `RUN` | none | `/run/castom-firefoxd` |
@@ -76,10 +79,52 @@ use a shell or a user-controlled `EnvironmentFile`, and points `ExecStart` at
 protected runtime code. `RequiresMountsFor` accounts for the project filesystem
 and BPF mount. Runtime copies are prepared from authorized bytes at service startup. An
 exact protected copy (including compiled BPF checksum) is reused on restart;
-replacement is refused while session markers, managed services, namespaces or
-BPF pins remain. If the project is missing or the bytes do not match, service startup
+replacement is refused while session markers, managed services, processes in
+managed namespaces, or BPF pins remain. Empty, recognized managed namespaces
+may remain after a normal stopped session. If the project is missing or the bytes do not match, service startup
 fails closed. Runtime failure handling and controller restart with active or
 interrupted sessions still require end-to-end testing.
+
+## CF-015: protected sing-box update transaction
+
+The layout-2 CLI and GUI select the protected administrator at
+`/run/castom-firefoxd/trusted/controller/admin.py`, not a user-owned script or
+legacy external installation. The installed bootstrap is itself a pinned source
+artifact. The protected administrator checks the exact systemd unit, selected
+fragment, absence of drop-ins, active service and authorized project/UID before
+changing authorization. Candidate bytes are verified from the fixed
+`data/bin/<sha256>` path; only the user publishes files there. Root never writes
+into the project.
+
+1. User preparation verifies the official archive digest and offline candidate
+   version/configurations and publishes an immutable-by-convention hash-named
+   blob (existing conflicting bytes are refused, not overwritten).
+2. Explicit sudo `stage SHA256` copies the pinned bytes into protected runtime
+   and invalidates earlier trial evidence. The broker runs the candidate with
+   the existing DynamicUser and BPF policy and writes root-only proof after
+   cleanup, binding the candidate hash to the current authorization record.
+3. Explicit sudo `activate SHA256` requires valid, unexpired proof and verifies
+   both the proposed active and retained previous binary in the project.
+   `rollback` swaps the two already-authorized hashes without granting a new
+   authorization. No automatic deletion of older blobs is performed.
+4. An exclusive administrator lock prevents new broker starts until the
+   transaction completes. The update lock serializes idle checks, service stop
+   and atomic replacement of the root-owned systemd unit. Release the update
+   lock before starting systemd, since its bootstrap takes that same lock.
+   Verify the exact protected files and API hashes after startup. For ordinary
+   failures, restore the old unit and verify restart; if recovery fails, report
+   the retained authorization rather than claiming success.
+5. The single atomic unit is the persistent trust anchor. A process or power
+   interruption leaves either the old or the new fully authorized record.
+   On boot only that record is materialized; if an interruption left systemd
+   using stale loaded unit metadata, administrator review, daemon-reload and
+   a start of the selected unit may be required. Both approved hash-named
+   blobs and all pinned source/config artifacts must remain intact. Missing or
+   changed approved bytes fail closed, not a fallback to an arbitrary binary.
+
+The tested reboot is a fresh temporary runtime reconstruction, not a physical
+reboot or live gateway test. Real service restart, network proof, interruption
+recovery and rollback on both target desktops remain release acceptance items.
 
 ## Remaining integration and security review
 
@@ -90,12 +135,9 @@ interrupted sessions still require end-to-end testing.
 - Integrate initial offline binary checks before root authorization and verify
   the complete installation, including the private Flatpak and launchers.
   Never trust a checksum merely because it occurs in user-writable data.
-- Adapt stage/trial/activation/rollback to content-addressed binaries. Only an
-  explicitly approved, verified trial may authorize a new active hash; retain
-  the previous hash for rollback in protected systemd metadata. Serialize with
-  broker and administrator locks, reconcile restart/crash state, and never let
-  root write to a user-controlled parent. The prototype alone does not provide
-  safe persistent update activation.
+- Exercise the implemented content-addressed update transaction with a real
+  service, real protected trial, restart/power interruption and rollback. Verify
+  administrator lock behavior and recovery on the actual host, not just fixtures.
 - Preserve the existing dynamic UID gateway sandbox, BPF hooks, fail-closed
   checks and mount-alias protection. The explicit `/mnt/home` safeguard is a
   portability review item, not something to remove without an equivalent.
@@ -120,7 +162,10 @@ service started. The unit was syntax-checked using `systemd-analyze verify`.
 The non-root CI run skips four root-only cases. Local root simulation covers
 those cases separately. `test_runtime_setup.py` exercises the actual pinned
 controller source handoff, user staging, exact unit, rejection of a legacy
-controller, failure rollback, canonical launcher and blocked update RPC. No production service or system config is changed.
+controller, failure rollback, canonical launcher and locked update RPC.
+`test_runtime_update.py` verifies pinned candidates, authorization-bound proof,
+atomic authorization policy, simulated service rollback, protected locks and
+fresh runtime reconstruction. No production service or system config is changed.
 
 `release_path_review.py --details` lists remaining known source path references;
 `RELEASE-CHECKLIST.md` and the tag CI gate explicitly block release readiness

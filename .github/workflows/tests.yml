@@ -29,6 +29,8 @@ jobs:
         run: /usr/bin/python3 -B test_trusted_runtime.py
       - name: Layout-2 root setup handoff tests
         run: /usr/bin/python3 -B test_runtime_setup.py
+      - name: Protected runtime sing-box update tests
+        run: /usr/bin/python3 -B test_runtime_update.py
       - name: Release path review tests
         run: /usr/bin/python3 -B test_release_path_review.py
       - name: Release path gate (tags only)

@@ -30,7 +30,7 @@ BLOCKERS = (
     'Legacy OneShot still installs outside data/; layout-2 fresh root setup exists but is not selected by OneShot.',
     'Legacy controller still requires v5.5 launch bridge; final layout must deploy only canonical application paths.',
     'Layout-2 root handoff and canonical daemon are implemented; live controller migration and OneShot selection remain blocked.',
-    'Trusted sing-box activation and rollback across reboot need integration.',
+    'Protected sing-box activation and rollback are implemented and tested with simulated services; real trial, restart and interruption recovery remain unverified.',
     'User-data preparation and v1/v2 snapshot compatibility are tested; locked publication, recovery records and Flatpak/OSTree migration remain incomplete.',
     'Private mount aliases need a verified portable rule; do not remove the protection.',
     'Actual filesystem writes, launchers and isolation are not verified on both target desktops.',

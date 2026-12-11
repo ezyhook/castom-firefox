@@ -133,4 +133,14 @@ fresh root action writes only the systemd unit and prepares trusted runtime
 copies; it refuses an existing controller or mixed legacy layout. The new daemon
 uses the canonical network launcher and neutral BPF pin root. No layout marker
 is published by these changes; the user migration, Flatpak relocation and
-protected update transaction remain required before OneShot switches layouts.
+real service/update acceptance remain required before OneShot switches layouts.
+
+### CF-015: content-addressed sing-box updates
+
+The layout-2 update UI and CLI publish verified candidates to `data/bin/<sha256>`.
+Only the protected administrator can change the active and previous hashes in
+the systemd trust anchor after a successful authorization-bound trial. The
+protected candidate, proof and execution copies live under `/run/`; the persistent
+source/config artifacts and both approved binaries stay in `data/`. The legacy
+admin is not used for layout 2. See `ROOT-RUNTIME.md` for the transaction and
+remaining live acceptance requirements. OneShot does not enable layout 2 yet.

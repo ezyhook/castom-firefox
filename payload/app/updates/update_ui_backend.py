@@ -1,4 +1,4 @@
-"""Component-specific update workflow; root code remains unchanged."""
+"""Component-specific update workflow with legacy and protected runtime administration."""
 
 import sys as _cf_sys
 from pathlib import Path as _CfPath
@@ -12,8 +12,6 @@ from project_paths import ActivePaths
 from update_guard import guard
 
 COMPONENTS=('firefox','singbox','flatpak')
-PREV=u.BIN.with_name('sing-box.previous')
-CAND=u.BIN.with_name('sing-box.candidate')
 
 def version(text):
     m=re.search(r'^\s*Version:\s*(.+)$',text,re.M)
@@ -50,10 +48,12 @@ def component_info(kind,online=False):
             d['update']=remote!=f['commit']
         return d
     if kind=='singbox':
-        ready=ActivePaths(u.PROJECT).version==1 and u.controller().get('updates')=='5.7'
-        current=u.sb_version(u.BIN) if ready else tr('не установлен')
-        old=u.sb_version(PREV) if ready and PREV.is_file() else None
-        rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(u.BIN) if ready else '—','Канал':'Stable · Linux amd64'}
+        active,previous,_,_=u.singbox_paths()
+        try:u.require_update_controller();ready=True
+        except (OSError,ValueError):ready=False
+        current=u.sb_version(active) if ready else tr('не установлен')
+        old=u.sb_version(previous) if ready and previous.is_file() else None
+        rows={'Установленная версия':current,'Резервная версия':old or tr('нет'),'Путь':str(active) if ready else '—','Канал':'Stable · Linux amd64'}
         d=dict(rows=rows,update=False,rollback=bool(old),checked=online,ready=ready)
         if online and ready:
             a=u.latest();rows['Доступная версия']=a['version'];d['update']=newer(current,a['version']);d['target']=a['version']
@@ -98,11 +98,11 @@ def terminal(args):
     u.need(r.returncode==0,tr('Операция в терминале отменена или завершилась ошибкой'))
 
 def admin(action,*args):
-    ActivePaths(u.PROJECT).require_legacy_admin()
+    u.require_update_controller();_,_,_,helper=u.singbox_paths()
     u.need(action in ('stage','activate','rollback'),tr('Неизвестная административная операция'))
-    if action=='stage':u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
+    if action=='stage' or action=='activate' and ActivePaths(u.PROJECT).version==2:u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
     else:u.need(not args,tr('Лишние аргументы'))
-    terminal(['/usr/bin/sudo','/usr/bin/python3','-I',u.ADMIN,action,*args])
+    terminal(['/usr/bin/sudo','/usr/bin/python3','-I','-B',helper,action,*args])
 
 def digest(path):
     u.need(path.is_file() and not path.is_symlink(),tr('Отсутствует ожидаемый бинарник: ')+str(path))
@@ -112,31 +112,32 @@ def digest(path):
     return h.hexdigest()
 
 def singbox_update(name,target,progress=lambda _:None):
-    ActivePaths(u.PROJECT).require_legacy_admin()
     u.need(name in profiles(),tr('Выбери профиль для защищённого теста'))
     with u.operation(),guard(exclusive=True):
-        u.all_idle();u.need(u.controller().get('updates')=='5.7',tr('Нужен контроллер v5.7'))
-        u.need(newer(u.sb_version(u.BIN),target),tr('Новой стабильной версии нет'))
+        u.all_idle();u.require_update_controller();active,previous,candidate,_=u.singbox_paths()
+        layout=ActivePaths(u.PROJECT)
+        u.need(newer(u.sb_version(active),target),tr('Новой стабильной версии нет'))
         progress(tr('Загрузка и проверка конфигураций…'));log=u.prepare()
         meta=json.loads((u.stage_dir()/'manifest.json').read_text());sha=meta['binary_sha256']
         u.need(meta['version']==target and u.HEX.fullmatch(sha),tr('Релиз изменился. Проверь обновления повторно.'))
-        u.need(digest(u.stage_dir()/'sing-box')==sha,tr('Кандидат изменён'))
-        original=digest(u.BIN)
+        staged=layout.directory('bin')/sha if layout.version==2 else u.stage_dir()/'sing-box'
+        u.need(digest(staged)==sha,tr('Кандидат изменён'))
+        original=digest(active)
         progress(tr('Авторизация: установка кандидата…'));admin('stage',sha)
-        u.need(digest(CAND)==sha,tr('Регистрация кандидата не подтверждена'))
+        u.need(digest(candidate)==sha,tr('Регистрация кандидата не подтверждена'))
         progress(tr('Защищённый сетевой тест…'));tested=u.trial(name)
         u.need('PASS: protected candidate gateway; all six BPF filters;' in tested,tr('Защищённый тест не подтверждён'))
-        u.need(digest(CAND)==sha and digest(u.BIN)==original,tr('Бинарник изменился во время теста'))
-        progress(tr('Авторизация: активация кандидата…'));admin('activate')
-        u.need(digest(u.BIN)==sha and digest(PREV)==original and not CAND.exists(),tr('Активация не подтверждена; проверь состояние'))
+        u.need(digest(candidate)==sha and digest(active)==original,tr('Бинарник изменился во время теста'))
+        progress(tr('Авторизация: активация кандидата…'));admin('activate',*([sha] if layout.version==2 else []))
+        u.need(digest(active)==sha and digest(previous)==original and not candidate.exists(),tr('Активация не подтверждена; проверь состояние'))
         return log.split('\nRun explicitly:')[0]+'\n'+tested.split('\nTo activate:')[0]+tr('\nPASS: новая версия активирована, предыдущая сохранена.')
 
 def singbox_rollback():
-    ActivePaths(u.PROJECT).require_legacy_admin()
     with u.operation(),guard(exclusive=True):
-        u.all_idle();current,previous=digest(u.BIN),digest(PREV)
+        u.all_idle();u.require_update_controller();active,previous,_,_=u.singbox_paths()
+        current,old=digest(active),digest(previous)
         admin('rollback')
-        u.need(digest(u.BIN)==previous and digest(PREV)==current,tr('Откат не подтверждён'))
+        u.need(digest(active)==old and digest(previous)==current,tr('Откат не подтверждён'))
         return tr('PASS: предыдущий sing-box восстановлен.')
 
 def flatpak_action(action):

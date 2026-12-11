@@ -274,7 +274,9 @@ readiness. See [the data layout audit](DATA-LAYOUT.md) for the remaining work.
 The [trusted runtime handoff](ROOT-RUNTIME.md) implements project-local persistent
 controller artifacts with independently pinned root execution copies under `/run`.
 CF-014 adds the actual layout-2 controller and explicit fresh root setup. OneShot
-still selects the legacy deployment pending migration and update integration;
+still selects the legacy deployment pending migration and live acceptance;
+CF-015 adds protected content-addressed sing-box stage/trial/activation/rollback
+for layout 2, with systemd-owned persistent authorization;
 do not manually activate the new root action on an existing installation.
 It is not enabled by `./install.sh`. Maintainer release review:
 `python3 -B release_path_review.py --details` (currently nonzero by design).

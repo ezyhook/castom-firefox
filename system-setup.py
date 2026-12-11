@@ -20,9 +20,9 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': 'e1fa40d465cf970d13f77f348d8841ada88ba78078caae68b17dc6b2a9bc7904', 'daemon.py': '03758cea0d4829cc6639a702cc81705afd2ce4e7d35ed9daa6a0655d53cd8151', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
-BOOTSTRAP_PIN='1f4b3677ed2ebc32a7afb34d8f194cd87faa1ca386dedf2b0948a57a7a8afafe'
-RUNTIME_EXPECTED=dict(EXPECTED, updates='disabled', storage_layout=2)
+RUNTIME_PINS={'admin.py': '84e422bc25051eb415faf3f276bd03484f164f17bb10a0535af1c2815e01c5fd', 'daemon.py': '4330eecef06050c2eb6bef730b366cddfa38c26c0cae2c432e4046ba42713018', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': 'ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'}
+BOOTSTRAP_PIN='ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'
+RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
 After=local-fs.target
@@ -231,13 +231,19 @@ def runtime_unit_selected(unit):
     need(protected(UNIT).read_bytes()==unit,'Unexpected systemd authorization unit')
     need(run('systemctl','show',SERVICE,'-p','FragmentPath','--value')==str(UNIT),'Unexpected controller unit location')
     need(not run('systemctl','show',SERVICE,'-p','DropInPaths','--value'),'Unexpected controller unit overrides')
+    need(run('systemctl','show',SERVICE,'-p','NeedDaemonReload','--value')=='no','Controller unit requires daemon-reload')
 
 
 def verify_runtime(project,uid,digest):
-    bootstrap,record,artifacts,unit=runtime_plan(project,uid,digest)
+    bootstrap,code=reviewed_bootstrap(uid)
+    current=json.loads(protected(RUN/'trusted/trust.json').read_text())
+    record=bootstrap.build_record(project,uid,RUNTIME_PINS,digest,current['previous'])
+    need(current==record,'Unexpected active runtime authorization')
+    artifacts=bootstrap.verify_artifacts(record)
+    unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
     runtime_unit_selected(unit)
     bootstrap.verify_materialized(record,artifacts)
-    api(uid,RUNTIME_EXPECTED)
+    api(uid,dict(RUNTIME_EXPECTED,active_sha256=digest,previous_sha256=record['previous']))
     print('PASS: layout-2 systemd authorization, protected runtime and controller API')
 
 

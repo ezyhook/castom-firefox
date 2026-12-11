@@ -25,6 +25,7 @@ class TrustedRuntime(unittest.TestCase):
             import pwd
             self.uid = pwd.getpwnam('nobody').pw_uid
         self.sources = {name: ('fixture ' + name).encode() for name in r.SOURCE_FILES}
+        self.sources['bootstrap.py']=Path(r.__file__).read_bytes()
         self.pins = {name: r.sha(content) for name, content in self.sources.items()}
         for name, content in self.sources.items():
             self.write('system/controller/'+name, content)

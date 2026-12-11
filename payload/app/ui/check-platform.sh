@@ -25,8 +25,8 @@ import sys
 sys.path.insert(0,sys.argv[1]+"/../updates")
 import updates
 try:
-    updates.ActivePaths(updates.PROJECT).require_legacy_admin()
-    print("Dedicated sing-box:", updates.sb_version(updates.BIN))
+    updates.require_update_controller()
+    print("Dedicated sing-box:", updates.sb_version(updates.singbox_paths()[0]))
 except (OSError,ValueError) as exc: raise SystemExit(str(exc))
 PY
 if ! curl -V | grep -qw HTTP2; then echo 'FAIL: curl lacks HTTP/2'; FAIL=1; fi

@@ -24,6 +24,7 @@ def root_setup():
 
 
 def source(name):
+    if name=='bootstrap.py':return HERE/'trusted_runtime.py'
     directory='runtime-controller' if name in ('admin.py','daemon.py') else 'payload/system/controller'
     return HERE/directory/name
 

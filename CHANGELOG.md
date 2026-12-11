@@ -1,5 +1,20 @@
 # Changelog
 
+## CF-015 — persistent sing-box authorization (development)
+
+- Store candidate executables by SHA-256 in `data/bin/`; stage only pinned
+  bytes in protected runtime, and bind successful trial proof to the current
+  controller authorization. Keep the existing offline and BPF gateway checks.
+- Add protected administrator stage/activate/rollback operations. Atomically
+  replace the root-owned systemd authorization, retain active and previous
+  hashes, serialize broker starts and restore the old unit on failed startup.
+- Rebuild both authorized binary copies on restart; allow retained empty
+  namespaces but refuse live processes, managed services or BPF pins.
+- Select runtime update paths in the CLI and GUI for layout 2; retain legacy
+  paths solely for legacy deployments. OneShot still selects layout 1.
+- Test real staged files, proof binding, lock ordering, mocked service rollback
+  and simulated reboot materialization. Real service acceptance remains open.
+
 ## CF-014 — protected controller handoff (development)
 
 - Add actual layout-2 controller and independent source/bootstrap pins. Use

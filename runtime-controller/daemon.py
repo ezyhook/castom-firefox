@@ -25,7 +25,8 @@ RUNTIME = Path('/run/castom-firefoxd')
 RUNS = RUNTIME / 'runs'
 SOCK = RUNTIME / 'control.sock'
 BIN = RUNTIME / 'trusted/bin/sing-box'
-CANDIDATE = BIN.with_name('sing-box.candidate')
+CANDIDATE = RUNTIME/'sing-box.candidate'
+TRUST = RUNTIME/'trusted/trust.json'
 PROOF = RUNTIME / 'update-probe.json'
 PRIVATE_MOUNT = Path('/mnt/home')
 REAP_INTERVAL = 2.0
@@ -34,12 +35,19 @@ AUDIT_INTERVAL = 4.0
 
 @contextlib.contextmanager
 def update_lock():
-    fd=os.open(RUNTIME/'update.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    # Administrator holds an exclusive lock through service restart and API
+    # verification. The bootstrap uses only update.lock, avoiding deadlock.
+    fds=[]
     try:
-        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        for name,mode in (('admin.lock',fcntl.LOCK_SH),('update.lock',fcntl.LOCK_EX)):
+            fd=os.open(RUNTIME/name,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+            fds.append(fd)
+            info=os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o077 and info.st_nlink==1,'Unsafe update lock')
+            fcntl.flock(fd,mode|fcntl.LOCK_NB)
         yield
     finally:
-        os.close(fd)
+        for fd in reversed(fds):os.close(fd)
 
 
 def binary_hash(path):
@@ -502,7 +510,10 @@ class Broker:
             all_idle()
             PROOF.unlink(missing_ok=True)
             require(CANDIDATE.is_file() and not CANDIDATE.is_symlink(), 'No staged sing-box candidate')
+            info=CANDIDATE.lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and stat.S_IMODE(info.st_mode)==0o755 and info.st_nlink==1,'Unsafe staged candidate')
             trial_hash=binary_hash(CANDIDATE)
+            authorization=binary_hash(TRUST)
         path = RUNS / name
         require(not path.exists(), 'Stale session state; inspect daemon journal')
         require(not pin_for(name).exists(),'Stale BPF pins; inspect daemon')
@@ -564,7 +575,7 @@ class Broker:
                 require(not pids(name), 'Trial namespace still has processes')
                 self.remove_run(name)
                 require(binary_hash(CANDIDATE)==trial_hash, 'Candidate changed during trial')
-                PROOF.write_text(json.dumps({'sha256':trial_hash,'profile':name,'external_ip':ip,'time':int(time.time())}))
+                PROOF.write_text(json.dumps({'sha256':trial_hash,'authorization':authorization,'profile':name,'external_ip':ip,'time':int(time.time())}))
                 return 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP='+ip
             runtime = f'/run/user/{self.uid}'
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
@@ -581,9 +592,10 @@ class Broker:
 
     def dispatch(self, req):
         op, name = validate(req)
-        require(op != 'probe-update', 'Runtime binary updates are not enabled')
         if op == 'ping':
-            return {'version':'5.5', 'uid':self.uid, 'updates':'disabled', 'storage_layout':2, 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
+            trust=json.loads(TRUST.read_text())
+            require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
+            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
         if op == 'idle':
             idle(name)
             return 'PASS: idle'

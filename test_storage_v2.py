@@ -206,10 +206,45 @@ assert (merged/'proxies/catalog.json').is_file() and not (merged/'proxy-catalog'
 # No old root is recreated, including the legacy update stage.
 for old in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog','backups','deleted-v4','v5.7/stage'):
     assert not (project/old).exists(),old
-with patch.object(u,'controller',side_effect=AssertionError('legacy controller should not be called')):
+with patch.object(u,'controller',return_value={'version':'5.5','updates':'5.7'}):
     try:u.prepare()
-    except ValueError as exc:assert 'trusted runtime' in str(exc)
-    else:raise AssertionError('unsafe update allowed')
+    except ValueError as exc:assert 'protected runtime controller' in str(exc)
+    else:raise AssertionError('unsafe legacy update allowed')
+# A layout-2 candidate is saved under its content hash, never in the old stage.
+import hashlib
+blob=bytearray(100);blob[:6]=b'\x7fELF\x02\x01';blob[18:20]=b'\x3e\x00';blob=bytes(blob);digest=hashlib.sha256(blob).hexdigest()
+controller={'version':'5.5','uid':os.getuid(),'updates':'runtime','storage_layout':2,'active_sha256':'a'*64,'previous_sha256':None}
+with patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'latest',return_value={'version':'1.14.9','url':'https://example.invalid','size':1,'sha256':'b'*64}),patch.object(u,'fetch',return_value=b'fixture'),patch.object(u,'extract_binary',return_value=blob),patch.object(u,'sb_version',side_effect=['1.14.8','1.14.9']),patch.object(u,'validate_configs',return_value=(1,[])):
+    log=u.prepare()
+    assert (data/'bin'/digest).read_bytes()==blob and not (u.stage_dir()/'sing-box').exists()
+    assert '/run/castom-firefoxd/trusted/controller/admin.py stage '+digest in log
+    with patch.object(ub,'terminal') as terminal:
+        ub.admin('activate',digest)
+        assert terminal.call_args.args[0][-3:]==['/run/castom-firefoxd/trusted/controller/admin.py','activate',digest]
+# Exercise the GUI orchestration and verify the resulting on-disk hashes.
+fake=project.parent/'fake-runtime';active=fake/'trusted/bin/sing-box';active.parent.mkdir(parents=True)
+old=b'old executable fixture';active.write_bytes(old)
+previous=active.with_name('sing-box.previous');candidate=fake/'sing-box.candidate'
+assert not previous.exists()
+def root_action(action,*args):
+    if action=='stage':
+        assert args==(digest,);candidate.write_bytes((data/'bin'/digest).read_bytes())
+    elif action=='activate':
+        assert args==(digest,);previous.write_bytes(active.read_bytes());active.write_bytes(candidate.read_bytes());candidate.unlink()
+    elif action=='rollback':
+        assert not args;current=active.read_bytes();active.write_bytes(previous.read_bytes());previous.write_bytes(current)
+    else:raise AssertionError(action)
+with patch.object(u,'RUNTIME',fake),patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'sb_version',return_value='1.14.8'),patch.object(u,'prepare',return_value=log),patch.object(u,'trial',return_value='PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP=192.0.2.42'),patch.object(ub,'guard',return_value=contextlib.nullcontext()),patch.object(ub,'admin',side_effect=root_action) as admin:
+    ub.singbox_update('demo','1.14.9')
+    assert active.read_bytes()==blob and previous.read_bytes()==old and not candidate.exists()
+    ub.singbox_rollback()
+    assert active.read_bytes()==old and previous.read_bytes()==blob
+    assert [x.args for x in admin.call_args_list]==[('stage',digest),('activate',digest),('rollback',)]
+assert u.publish_content(blob,digest)==data/'bin'/digest
+(data/'bin'/digest).write_bytes(b'tampered')
+try:u.publish_content(blob,digest)
+except ValueError:pass
+else:raise AssertionError('overwrote content-addressed file')
 print('PASS: layout 2 real userspace, launcher paths, encrypted snapshot and legacy preference restoration')
 '''
         # No real profiles, systemd, keyring or network are accessed.

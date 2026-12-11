@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """User-side update checks, verified downloads and Flatpak transactions."""
-import argparse, contextlib, fcntl, hashlib, importlib.util, ipaddress, json, os, platform, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request
+import argparse, contextlib, ctypes, fcntl, hashlib, importlib.util, ipaddress, json, os, platform, re, shutil, stat, subprocess, sys, tarfile, tempfile, urllib.request
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
@@ -10,6 +10,7 @@ from project_paths import ActivePaths
 import offline_sandbox
 BIN=Path('/usr/local/lib/castom-firefox/bin/sing-box')
 ADMIN='/usr/local/lib/castom-firefoxd-v57/admin.py'
+RUNTIME=Path('/run/castom-firefoxd')
 APP='org.mozilla.firefox'
 APP_REF='app/org.mozilla.firefox/x86_64/stable'
 PRIVATE_FLATPAK=BACKEND/'private-flatpak.py'
@@ -33,7 +34,7 @@ def command(*args,timeout=40):
     return r.stdout.strip()
 
 def stage_dir():
-    # The old privileged update ABI is never used in layout v2.
+    # Keep private update state with the selected application layout.
     paths=ActivePaths(PROJECT); p=paths.directory('update-stage')
     if paths.version==2:
         # state/ exists before the marker is published; no implicit public parents.
@@ -101,6 +102,53 @@ def controller():
     from rpc import call
     r=call('ping'); need(r.get('version')=='5.5','Expected controller API v5.5'); return r
 
+def singbox_paths():
+    """Return active, previous, candidate and administrator paths for this layout."""
+    if ActivePaths(PROJECT).version==2:
+        active=RUNTIME/'trusted/bin/sing-box'
+        return active,active.with_name('sing-box.previous'),RUNTIME/'sing-box.candidate',str(RUNTIME/'trusted/controller/admin.py')
+    return BIN,BIN.with_name('sing-box.previous'),BIN.with_name('sing-box.candidate'),ADMIN
+
+
+def require_update_controller(status=None):
+    status=controller() if status is None else status
+    if ActivePaths(PROJECT).version==2:
+        previous=status.get('previous_sha256')
+        active=status.get('active_sha256')
+        need(status.get('storage_layout')==2 and status.get('updates')=='runtime' and
+             status.get('uid')==os.getuid() and isinstance(active,str) and HEX.fullmatch(active) and
+             (previous is None or isinstance(previous,str) and HEX.fullmatch(previous) and previous!=active),
+             'Expected protected runtime controller')
+    else:
+        need(status.get('updates')=='5.7','Expected dedicated legacy update controller')
+    return status
+
+
+def publish_content(data,digest):
+    """Publish the persistent candidate as the user; never overwrite an approved blob."""
+    paths=ActivePaths(PROJECT);need(paths.version==2 and HEX.fullmatch(digest) and hashlib.sha256(data).hexdigest()==digest,
+                                    'Invalid content-addressed candidate')
+    root=paths.directory('bin');root.mkdir(mode=0o700,exist_ok=True)
+    root=paths.directory('bin');path=root/digest
+    if os.path.lexists(path):
+        st=path.lstat()
+        need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and not st.st_mode&0o077 and st.st_nlink==1 and
+             st.st_size==len(data) and path.read_bytes()==data,'Conflicting persistent candidate')
+        return path
+    fd,tmp=tempfile.mkstemp(prefix='.candidate-',dir=root)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            os.fchmod(f.fileno(),0o600);f.write(data);f.flush();os.fsync(f.fileno())
+        libc=ctypes.CDLL(None,use_errno=True)
+        if libc.renameat2(-100,os.fsencode(tmp),-100,os.fsencode(path),1):
+            err=ctypes.get_errno();raise OSError(err,os.strerror(err))
+        fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    finally:Path(tmp).unlink(missing_ok=True)
+    return path
+
+
 def all_idle(flatpak=False,all_apps=False):
     active=command('/usr/bin/systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service')
     need(not active,'Close all isolated browsers first:\n'+active)
@@ -138,29 +186,28 @@ def validate_configs(binary):
     return count,skipped
 
 def prepare():
-    ActivePaths(PROJECT).require_legacy_admin()
     need(platform.machine()=='x86_64','Only x86_64 supported')
-    need(controller().get('updates')=='5.7','Install update controller first')
-    all_idle(); asset=latest(); current=sb_version(BIN)
+    require_update_controller();active,_,_,admin=singbox_paths()
+    all_idle(); asset=latest(); current=sb_version(active)
     if VERSION.fullmatch(current): need(tuple(map(int,asset['version'].split('.'))) >= tuple(map(int,current.split('.'))),'Refusing automatic downgrade')
     p=stage_dir(); data=extract_binary(fetch(asset['url'],asset['size']),asset)
     with tempfile.TemporaryDirectory(prefix='.candidate-',dir=p) as td:
         candidate=Path(td)/'sing-box'; atomic(candidate,data,0o700)
         need(sb_version(candidate)==asset['version'],'Candidate version mismatch')
         count,skipped=validate_configs(candidate)
-        atomic(p/'sing-box',data,0o700)
-    digest=hashlib.sha256(data).hexdigest()
+        digest=hashlib.sha256(data).hexdigest()
+        if ActivePaths(PROJECT).version==2:publish_content(data,digest)
+        else:atomic(p/'sing-box',data,0o700)
     atomic(p/'manifest.json',json.dumps({'version':asset['version'],'binary_sha256':digest,'archive_sha256':asset['sha256'],'checked_profiles':count,'skipped_legacy_archives':skipped},indent=2).encode())
-    return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I {ADMIN} stage {digest}'
+    return f'PASS: official archive SHA256; sing-box {asset["version"]}; checked {count} profile configurations. Legacy archives skipped: {", ".join(skipped) or "none"}\nRun explicitly:\nsudo /usr/bin/python3 -I -B {admin} stage {digest}'
 
 def trial(name):
-    ActivePaths(PROJECT).require_legacy_admin()
     import backend as b,manage as m
     from proxies import Catalogue
     from endpoint import prepare as prepare_endpoint
     from rpc import call
     need(b.valid_name(name),'Invalid profile name')
-    need(controller().get('updates')=='5.7','Install update controller first'); all_idle()
+    require_update_controller();_,_,candidate,admin=singbox_paths();all_idle()
     with m.exclusive(name):
         profile=b.read_profile(name); catalogue=Catalogue()
         with catalogue.locked():
@@ -168,7 +215,10 @@ def trial(name):
             secret=catalogue.keys().get(item['secret_id']) if item['auth'] else None
             ep=prepare_endpoint(item,secret)
             result=call('probe-update',name=name,endpoint=ep,gateway=profile['gateway'],dns=profile['dns'],ip_mode=profile['ip_mode'],wayland=os.environ.get('WAYLAND_DISPLAY',''))
-    return str(result)+'\nTo activate:\nsudo /usr/bin/python3 -I '+ADMIN+' activate'
+    suffix=''
+    if ActivePaths(PROJECT).version==2:
+        with candidate.open('rb') as f:suffix=' '+hashlib.file_digest(f,'sha256').hexdigest()
+    return str(result)+'\nTo activate:\nsudo /usr/bin/python3 -I -B '+admin+' activate'+suffix
 
 def info():
     def fp(opt): return command('/usr/bin/flatpak','info','--user',opt,APP_REF)
@@ -179,12 +229,13 @@ def info():
     return dict(ref=ref,commit=commit,runtime=runtime.removeprefix('runtime/'),origin=origin,installation='castom-firefox-private')
 
 def status():
-    c=controller(); f=info(); ActivePaths(PROJECT).require_legacy_admin(); need(c.get('updates')=='5.7','Expected dedicated controller'); binary=BIN
-    return 'Controller: '+str(c)+'\nFirefox: '+command('/usr/bin/flatpak','info','--user',APP_REF)+'\nSing-box: '+sb_version(binary)+'\nPath: '+str(binary)+'\nRuntime: '+f['runtime']+'\nPrevious sing-box: '+(sb_version(BIN.with_name('sing-box.previous')) if BIN.with_name('sing-box.previous').is_file() else 'none')
+    c=require_update_controller();f=info();binary,previous,_,_=singbox_paths()
+    return 'Controller: '+str(c)+'\nFirefox: '+command('/usr/bin/flatpak','info','--user',APP_REF)+'\nSing-box: '+sb_version(binary)+'\nPath: '+str(binary)+'\nRuntime: '+f['runtime']+'\nPrevious sing-box: '+(sb_version(previous) if previous.is_file() else 'none')
+
 
 def check_data():
     f=info(); remote=command('/usr/bin/flatpak','remote-info','--user','--show-commit',f['origin'],f['ref'],timeout=90)
-    need(HEX.fullmatch(remote),'Invalid remote commit'); a=latest(); c=controller(); ActivePaths(PROJECT).require_legacy_admin(); need(c.get('updates')=='5.7','Expected dedicated controller'); current=sb_version(BIN)
+    need(HEX.fullmatch(remote),'Invalid remote commit');a=latest();require_update_controller();current=sb_version(singbox_paths()[0])
     newer=VERSION.fullmatch(current) is not None and tuple(map(int,a['version'].split('.')))>tuple(map(int,current.split('.')))
     return {'firefox_update':remote!=f['commit'],'singbox_update':newer,'installed_commit':f['commit'],'remote_commit':remote,'installed_singbox':current,'latest_singbox':a['version'],'archive_sha256':a['sha256']}
 
