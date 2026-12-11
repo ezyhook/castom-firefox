@@ -317,11 +317,16 @@ def upgrade(project):
     with installer.h.lock():
         installer.rc2.idle(project)
         info = lifecycle.inspect(project)
-        state = lifecycle.verify_controller(project)
+        state = lifecycle.root_state(project)
+        need(not state.get('pending'),
+             'An interrupted controller update requires --recover first')
         pins = runtime_stage.root_setup().RUNTIME_PINS
         if info['current'] and state['sources'] == pins:
+            lifecycle.verify_controller(project, state)
             print('PASS: application and controller already match this release')
             return
+        # Snapshot and root preparation verify the exact old artifacts and idle
+        # state. A broken old RPC must not prevent replacing a recognized revision.
         journal = snapshot(project, info, state)
         try:
             lifecycle.root_action('runtime-prepare', project, journal['authorization_sha256'])

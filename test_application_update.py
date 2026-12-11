@@ -63,6 +63,7 @@ class ApplicationUpdate(unittest.TestCase):
         self.sentinel.parent.mkdir(mode=0o700)
         self.host.write(self.sentinel, b'profile-data-must-survive\x00')
         self.events = []
+        self.old_api_unavailable = False
         self.enterContext(patch.object(installer.h, 'lock', return_value=contextlib.nullcontext()))
         self.enterContext(patch.object(installer.rc2, 'idle'))
         self.enterContext(patch.object(lifecycle, 'root_state', side_effect=lambda p: self.host.state()))
@@ -84,6 +85,8 @@ class ApplicationUpdate(unittest.TestCase):
             return setup.abort_runtime_upgrade(project, self.host.uid, *args)
         if action == 'runtime-verify':
             record = lifecycle.record_from_state(project, self.host.state())
+            if self.old_api_unavailable and record == self.old_record:
+                raise ValueError('Old controller API unavailable')
             self.host.bootstrap.verify_artifacts(record)
             self.assertEqual(record, self.host.materialized)
             return
@@ -123,6 +126,14 @@ class ApplicationUpdate(unittest.TestCase):
         self.assertIsNone(self.host.state()['pending'])
         self.assertFalse(update.journal_path(self.project).exists())
         self.desktop.assert_not_called()
+        self.assert_data_retained()
+
+    def test_recognized_revision_can_be_repaired_when_old_rpc_is_unavailable(self):
+        self.old_api_unavailable = True
+        update.upgrade(self.project)
+        self.assertTrue(lifecycle.inspect(self.project)['current'])
+        self.assertTrue(self.host.state()['active'])
+        self.assertEqual(self.host.state()['sources'], self.host.setup.RUNTIME_PINS)
         self.assert_data_retained()
 
     def test_recover_after_partial_user_source_publication(self):

@@ -162,7 +162,9 @@ class TrustedRuntime(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
     def test_runtime_publish_and_failed_verification_preserves_old_copy(self):
-        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/run') as temp:
+        # Materialized executables require a protected executable filesystem;
+        # /run can be mounted noexec, including on the CI runner.
+        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/var/cache') as temp:
             runtime = Path(temp)
             def compile_fixture(path):
                 (path/'filter.o').write_bytes(b'fake BPF object, never loaded')
@@ -182,7 +184,7 @@ class TrustedRuntime(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
     def test_restart_reuses_exact_runtime_and_refuses_exchange_with_sessions(self):
-        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/run') as temp:
+        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/var/cache') as temp:
             runtime = Path(temp)
             def compile_fixture(path):
                 (path/'filter.o').write_bytes(b'fake BPF object, never loaded')
