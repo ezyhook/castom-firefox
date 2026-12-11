@@ -1,5 +1,18 @@
 # Changelog
 
+## CF-014 — protected controller handoff (development)
+
+- Add actual layout-2 controller and independent source/bootstrap pins. Use
+  the canonical `app/core/launch-netns.sh`, project-local persistent artifacts,
+  protected `/run` execution and a neutral BPF pin root.
+- Implement user-only staging and explicit fresh root setup/verification; root
+  writes only the systemd trust anchor and protected runtime. Retain the old
+  controller and its pins for migration compatibility.
+- Reuse an exact verified runtime at restart; refuse to replace it with managed
+  sessions, namespaces or pins present. Record the compiled BPF checksum.
+- Persistent sing-box update authorization and legacy migration remain blocked;
+  OneShot still does not activate layout 2. Tests simulate service operations.
+
 ## CF-012 — versioned user storage and verified staging (development)
 
 - Route profiles, archives, catalogues, preferences, backups, transfer,

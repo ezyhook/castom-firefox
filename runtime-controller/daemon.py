@@ -1,0 +1,674 @@
+#!/usr/bin/env python3
+"""Single-user, local privileged broker. Never import or execute user code as root."""
+import json
+import fcntl
+import hashlib
+import contextlib
+import importlib.util
+import ipaddress
+import os
+import pwd
+import grp
+import re
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent
+_spec=importlib.util.spec_from_file_location('cf_dns_settings',LIB/'dns_settings.py')
+_dns=importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_dns)
+RUNTIME = Path('/run/castom-firefoxd')
+RUNS = RUNTIME / 'runs'
+SOCK = RUNTIME / 'control.sock'
+BIN = RUNTIME / 'trusted/bin/sing-box'
+CANDIDATE = BIN.with_name('sing-box.candidate')
+PROOF = RUNTIME / 'update-probe.json'
+PRIVATE_MOUNT = Path('/mnt/home')
+REAP_INTERVAL = 2.0
+AUDIT_INTERVAL = 4.0
+
+
+@contextlib.contextmanager
+def update_lock():
+    fd=os.open(RUNTIME/'update.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def binary_hash(path):
+    with path.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+
+
+def all_idle():
+    require(not any(RUNS.iterdir()), 'Close all managed profiles before testing updates')
+    active=cmd('systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service').stdout
+    require(not active.strip(), 'Profile services still active')
+    for line in cmd('ip','netns','list').stdout.splitlines():
+        if line.strip() and line.split()[0].startswith('castom-firefox'):
+            require(not cmd('ip','netns','pids',line.split()[0]).stdout.strip(), 'Profile namespace still has processes')
+CONF = RUNTIME / 'trusted/controller.json'
+NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
+PARTS = ('dns', 'relay-host', 'relay-netns', 'browser')
+HOOKS = {'cf_connect4': 'cgroup_inet4_connect', 'cf_connect6': 'cgroup_inet6_connect',
+         'cf_sendmsg4': 'cgroup_udp4_sendmsg', 'cf_sendmsg6': 'cgroup_udp6_sendmsg'}
+PINROOT = Path('/sys/fs/bpf/castom_firefoxd')
+COMMON_TAG = '691ef55febf78432'
+ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
+
+
+def require(ok, text):
+    if not ok:
+        raise ValueError(text)
+
+
+def safe_name(name):
+    require(isinstance(name, str) and NAME.fullmatch(name) and name != 'test', 'Invalid profile name')
+    return name
+
+
+def endpoint(value):
+    require(type(value) is dict and set(value)=={'kind','host','ip','port','credentials'}, 'Invalid endpoint')
+    kind,host,ip,port,secret=(value[k] for k in ('kind','host','ip','port','credentials'))
+    require(kind in ('SOCKS5','HTTP','HTTPS'), 'Invalid proxy protocol')
+    require(isinstance(ip,str) and len(ip)<=15, 'IPv4 endpoint required')
+    addr=ipaddress.IPv4Address(ip)
+    require(str(addr)==ip and not (addr.is_unspecified or addr.is_multicast or addr.is_reserved or addr.is_link_local or addr in ipaddress.IPv4Network('0.0.0.0/8') or addr==ipaddress.IPv4Address('255.255.255.255')), 'Invalid upstream IPv4')
+    require(isinstance(host,str) and 0<len(host)<=253, 'Invalid proxy hostname')
+    try:
+        literal=ipaddress.IPv4Address(host)
+    except ValueError:
+        require('.' in host and not re.fullmatch(r'[0-9.]+',host) and all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',x) for x in host.split('.')), 'Invalid proxy hostname')
+    else:
+        require(literal==addr,'Numeric proxy address mismatch')
+    require(type(port) is int and 1<=port<=65535, 'Invalid proxy port')
+    if secret is not None:
+        require(type(secret) is dict and set(secret)=={'user','password'}, 'Invalid credentials')
+        for key in ('user','password'):
+            v=secret[key]
+            require(isinstance(v,str) and 0<len(v)<=(255 if key=='user' else 1024) and all(32<=ord(c)!=127 for c in v), 'Invalid credentials')
+            try:
+                encoded=v.encode('utf-8')
+            except UnicodeError:
+                raise ValueError('Invalid credential encoding') from None
+            if kind=='SOCKS5': require(len(encoded)<=255,'SOCKS5 credential too long')
+        require(':' not in secret['user'],'Invalid username')
+    return value
+
+
+def gateway_config(ep, gateway, dns=None, ip_mode="dual"):
+    endpoint(ep)
+    c=json.loads((LIB/'dns-template.json').read_text())
+    c['log']={'disabled':True}
+    c['inbounds'][0]['listen_port']=gateway
+    out={'type':'socks' if ep['kind']=='SOCKS5' else 'http','tag':'upstream','server':ep['ip'],'server_port':ep['port']}
+    if ep['kind']=='SOCKS5': out.update(version='5',network='tcp')
+    if ep['kind']=='HTTPS': out['tls']={'enabled':True,'server_name':ep['host'],'insecure':False}
+    if ep['credentials'] is not None:
+        out.update(username=ep['credentials']['user'],password=ep['credentials']['password'])
+    c['outbounds']=[out]
+    return _dns.apply_dns(c,_dns.PRESETS['Cloudflare'] if dns is None else dns,ip_mode)
+
+
+def validate(req):
+    require(type(req) is dict, 'Invalid request')
+    op = req.get('op')
+    require(op in ('ping', 'start', 'stop', 'status', 'idle', 'journal', 'session', 'probe-update'), 'Unknown operation')
+    if op == 'ping':
+        require(set(req) == {'op'}, 'Unexpected fields')
+        return op, None
+    name = safe_name(req.get('name'))
+    keys = {'op', 'name'}
+    if op in ('start','probe-update'):
+        keys |= {'endpoint', 'gateway', 'wayland','dns','ip_mode'}
+        _dns.validate_dns(req.get('dns'))
+        require(req.get('ip_mode') in ('dual','ipv4'),'Invalid IP mode')
+        ep=endpoint(req.get('endpoint'))
+        require(type(req.get('gateway')) is int and 1101 <= req['gateway'] <= 1199, 'Invalid gateway port')
+        require(not (ipaddress.IPv4Address(ep['ip']).is_loopback and ep['port']==req['gateway']), 'Upstream and gateway conflict')
+        require(isinstance(req.get('wayland'), str) and re.fullmatch(r'wayland-[0-9]{1,4}', req['wayland']), 'Invalid Wayland display')
+    require(set(req) == keys, 'Unexpected fields')
+    return op, name
+
+
+def cmd(tool, *args, timeout=30, check=True):
+    executable = shutil.which(tool, path=ENV['PATH'])
+    require(executable, 'Missing system binary: ' + tool)
+    p = subprocess.run([executable, *map(str, args)], cwd='/', env=ENV,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    if check and p.returncode:
+        raise RuntimeError(f'{tool}: {p.stderr.strip()[-1800:] or p.stdout.strip()[-1800:]}')
+    return p
+
+
+def unit(name, part):
+    return f'castom-firefox4-{part}-{safe_name(name)}.service'
+
+
+def ns(name):
+    return 'castom-firefox4-' + safe_name(name)
+
+
+def state(name, part):
+    p = cmd('systemctl', 'show', unit(name, part), '-p', 'LoadState', '-p', 'ActiveState', '-p', 'MainPID', '-p', 'ControlGroup', check=False, timeout=5)
+    data = dict(line.split('=', 1) for line in p.stdout.splitlines() if '=' in line)
+    require('ActiveState' in data and 'MainPID' in data and (p.returncode == 0 or data.get('LoadState') == 'not-found'), 'Cannot inspect unit: ' + unit(name, part))
+    return data
+
+
+def status_states(name):
+    """Batch only the initial status read; security and lifecycle reads stay fresh."""
+    expected={unit(name,p):p for p in PARTS}
+    try:
+        result=cmd('systemctl','show','--all','--no-pager',
+                   '-p','Id','-p','LoadState','-p','ActiveState','-p','MainPID','-p','ControlGroup',
+                   *expected,check=False,timeout=5)
+        records={}
+        for block in re.split(r'\n[ \t]*\n',result.stdout.strip()):
+            data={}
+            for line in block.splitlines():
+                key,sep,value=line.partition('=')
+                if not sep or key in data: raise ValueError('Malformed unit record')
+                data[key]=value
+            identity=data.get('Id')
+            if identity not in expected or identity in records: raise ValueError('Unexpected unit identity')
+            if not {'LoadState','ActiveState','MainPID','ControlGroup'} <= data.keys() or not data['MainPID'].isascii() or not data['MainPID'].isdecimal() or not data['ActiveState']:
+                raise ValueError('Incomplete unit record')
+            if data['LoadState']=='not-found' and (data['ActiveState']!='inactive' or data['MainPID']!='0'):
+                raise ValueError('Inconsistent missing unit')
+            records[identity]=data
+        if set(records)!=set(expected) or result.returncode:
+            raise ValueError('Incomplete batch')
+        return {part:records[identity]['ActiveState'] for identity,part in expected.items()}
+    except (ValueError,OSError,subprocess.SubprocessError):
+        return {part:state(name,part)['ActiveState'] for part in PARTS}
+
+
+def ns_exists(name):
+    return ns(name) in {line.split()[0] for line in cmd('ip', 'netns', 'list').stdout.splitlines() if line.strip()}
+
+
+def pids(name):
+    if not ns_exists(name):
+        return []
+    return [int(x) for x in cmd('ip', 'netns', 'pids', ns(name)).stdout.split()]
+
+
+def browser_present(name):
+    s = state(name, 'browser')
+    if s['ActiveState'] not in ('inactive', 'failed') or s['MainPID'] != '0':
+        return True
+    relay = state(name, 'relay-netns').get('ControlGroup', '')
+    for pid in pids(name):
+        try:
+            groups = Path(f'/proc/{pid}/cgroup').read_text().splitlines()
+        except FileNotFoundError:
+            continue
+        # All other remaining processes, even if Flatpak moved cgroups, block cleanup/editing.
+        if not relay or not any(g.split(':', 2)[-1] == relay or g.split(':', 2)[-1].startswith(relay + '/') for g in groups):
+            return True
+    return False
+
+
+def idle(name):
+    for part in PARTS:
+        s = state(name, part)
+        require(s['ActiveState'] == 'inactive' and s['MainPID'] == '0', 'Service not confirmed inactive: ' + unit(name, part))
+    require(not pids(name), 'Namespace still has processes: ' + ns(name))
+
+
+def listener(port):
+    return bool(cmd('ss', '-H', '-ltn', f'sport = :{port}').stdout.strip())
+
+
+def gateway_ready(name, port):
+    info=state(name,'dns')
+    pid=info['MainPID']
+    if not pid.isdecimal() or pid=='0':
+        return False
+    rows=cmd('ss','-H','-ltnp',f'sport = :{port}').stdout.splitlines()
+    return len(rows)==1 and ('pid='+pid+',') in rows[0] and '127.0.0.1:'+str(port) in rows[0]
+
+
+def raw_map(ip,port):
+    return socket.inet_aton(ip)+struct.pack('!HH',port,0)
+
+
+def one_json(result):
+    obj=json.loads(result.stdout)
+    if isinstance(obj,list):
+        require(len(obj)==1,'Unexpected BPF result')
+        obj=obj[0]
+    require(type(obj) is dict,'Unexpected BPF result')
+    return obj
+
+
+def pin_for(name):
+    return PINROOT / safe_name(name)
+
+
+def cleanup_pins(name):
+    pin=pin_for(name)
+    if pin.exists():
+        for sub,files in [('progs',HOOKS),('maps',('endpoint_cfg',))]:
+            for f in files:
+                (pin/sub/f).unlink(missing_ok=True)
+            if (pin/sub).exists(): (pin/sub).rmdir()
+        pin.rmdir()
+
+
+def pin_programs(name,ip,port,load=True):
+    pin=pin_for(name)
+    mp=pin/'maps/endpoint_cfg'
+    progs=pin/'progs'
+    raw=raw_map(ip,port)
+    if load:
+        require(not pin.exists(),'Stale BPF pins; inspect daemon')
+        pin.mkdir(mode=0o700)
+        (pin/'maps').mkdir(mode=0o700)
+        cmd('bpftool','prog','loadall',LIB/'filter.o',progs,'pinmaps',pin/'maps')
+        cmd('bpftool','map','update','pinned',mp,'key','hex','00','00','00','00','value','hex',*raw.hex(' ').split())
+        cmd('bpftool','map','freeze','pinned',mp)
+    meta=one_json(cmd('bpftool','-j','map','show','pinned',mp))
+    require(meta['name']=='endpoint_cfg' and meta['type']=='array' and meta.get('bytes_key',meta.get('key'))==4,'Unexpected map shape')
+    require(meta.get('bytes_value',meta.get('value'))==8 and meta['max_entries']==1 and meta['flags']==128,'Unexpected map flags/shape')
+    require(meta.get('frozen')==1,'Map is not frozen')
+    lookup=one_json(cmd('bpftool','-j','map','lookup','pinned',mp,'key','hex','00','00','00','00'))
+    val=lookup.get('formatted',lookup).get('value')
+    require(val=={'addr':int.from_bytes(raw[:4],'little'),'port':int.from_bytes(raw[4:6],'little'),'reserved':0},'BPF map endpoint mismatch')
+    ids={}
+    for prog in HOOKS:
+        info=one_json(cmd('bpftool','-j','prog','show','pinned',progs/prog))
+        require(info['name']==prog and info['type']=='cgroup_sock_addr','BPF identity mismatch')
+        if prog=='cf_connect4':
+            require(info.get('map_ids')==[meta['id']],'BPF map not linked to connect4')
+        else:
+            require(info['tag']==COMMON_TAG,'BPF deny program mismatch')
+        ids[prog]=int(info['id'])
+    return progs,ids
+
+
+def verify(name, ids):
+    cg = state(name, 'dns').get('ControlGroup', '')
+    require(cg.startswith('/system.slice/') and cg.endswith('/' + unit(name, 'dns')), 'Unexpected gateway cgroup')
+    output = cmd('bpftool', 'cgroup', 'show', '/sys/fs/cgroup' + cg, 'effective').stdout
+    rows = [line.split() for line in output.splitlines() if line.split()]
+    for prog, hook in HOOKS.items():
+        require(any(len(row) >= 3 and row[0] == str(ids[prog]) and row[1] == hook and row[-1] == prog for row in rows), 'Missing BPF hook: ' + prog)
+    for hook, prog in [('cgroup_inet_ingress', 'sd_fw_ingress'), ('cgroup_inet_egress', 'sd_fw_egress')]:
+        require(any(len(row) >= 3 and row[1] == hook and row[-1] == prog for row in rows), 'Missing systemd IP filter: ' + hook)
+    return output
+
+
+def deny_paths(home,project):
+    paths=[]
+    # /home can be a bind mount of a subdirectory on /mnt/home.
+    # realpath does not resolve alternate mount points. Deny the whole known
+    # private volume when present; keep home/project rules on other systems.
+    mounted_private = os.path.lexists(PRIVATE_MOUNT)
+    if mounted_private:
+        require(PRIVATE_MOUNT.resolve(strict=True)==PRIVATE_MOUNT,
+                'Unexpected symlink for private volume')
+    for v in ((PRIVATE_MOUNT, home, project) if mounted_private else (home, project)):
+        p=Path(v).resolve(strict=True)
+        require(p.is_dir() and p!=Path('/') and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(p)), 'Unsupported private path')
+        require(not any(x==p or p in x.parents for x in (LIB,RUNTIME,Path('/usr'),Path('/etc'),Path('/proc'),Path('/sys'),Path('/dev'),Path('/run'))), 'Private path overlaps required system paths')
+        if not any(x==p or x in p.parents for x in paths): paths.append(p)
+    return ' '.join(map(str,paths))+('' if mounted_private else ' -'+str(PRIVATE_MOUNT))+' -/run/user'
+
+def gateway_properties(name, home, project):
+    safe_name(name)
+    return ['Type=exec','DynamicUser=yes','User=cf-gw-'+name,
+        'UMask=0077','KillMode=control-group','NoNewPrivileges=yes','CapabilityBoundingSet=',
+        'ProtectControlGroups=yes','BindsTo=castom-firefoxd.service','After=castom-firefoxd.service',
+        'PrivatePIDs=yes','ProtectProc=invisible','ProtectSystem=strict','ProtectHome=yes',
+        'InaccessiblePaths='+deny_paths(home,project), 'PrivateTmp=disconnected','PrivateDevices=yes',
+        'ProtectKernelTunables=yes','ProtectKernelModules=yes','ProtectKernelLogs=yes','ProtectClock=yes',
+        'RestrictNamespaces=yes','RestrictSUIDSGID=yes','MemoryMax=512M','TasksMax=64',
+        'TimeoutStopSec=15s']
+
+def verify_private_volume(pid):
+    # Check that the known host mount root is not the same object inside the
+    # gateway mount namespace, before authorizing the executable gate.
+    if not os.path.lexists(PRIVATE_MOUNT):
+        return
+    host = PRIVATE_MOUNT.stat()
+    target = Path('/proc')/str(pid)/'root'/str(PRIVATE_MOUNT).lstrip('/')
+    try:
+        visible = target.stat()
+    except FileNotFoundError:
+        require((Path('/proc')/str(pid)/'root').exists(), 'Gateway disappeared during filesystem check')
+        return
+    require((host.st_dev,host.st_ino)!=(visible.st_dev,visible.st_ino),
+            'Private volume is still visible inside gateway namespace')
+
+
+def verify_process(name,owner,host_net):
+    st=state(name,'dns'); pid=int(st['MainPID']); require(pid>0,'Missing gateway PID')
+    proc=Path('/proc')/str(pid)
+    info=dict(l.split(':',1) for l in (proc/'status').read_text().splitlines() if ':' in l)
+    uids=list(map(int,info['Uid'].split()))
+    require(len(set(uids))==1 and uids[0] not in (0,owner),'Gateway UID is not independent')
+    require(info['NSpid'].split()[-1]=='1' and len(info['NSpid'].split())>=2,'Private PID namespace not confirmed')
+    require(int(info['CapEff'].strip(),16)==0 and int(info['CapBnd'].strip(),16)==0 and info['NoNewPrivs'].strip()=='1','Unexpected privilege state')
+    require(os.readlink(proc/'ns/net')==host_net,'Gateway needs host network with BPF (not PrivateNetwork)')
+    verify_private_volume(pid)
+    return uids[0]
+
+
+class Broker:
+    def __init__(self, config):
+        require(type(config['uid']) is int and config['uid'] > 0, 'Invalid allowed UID')
+        self.uid = config['uid']
+        self.last_verified = {}
+        self.audit_counts = {}
+        self.last_reap = float('-inf')
+        user = pwd.getpwuid(self.uid)
+        require(user.pw_gid > 0, 'Invalid primary group')
+        self.gid, self.home, self.user = user.pw_gid, user.pw_dir, user.pw_name
+        self.project = Path(config['project'])
+        require(self.project.is_absolute() and re.fullmatch(r'/[A-Za-z0-9_./-]+', str(self.project)), 'Invalid project path')
+        require(re.fullmatch(r'/[A-Za-z0-9_./-]+', self.home), 'Invalid home path')
+
+    def browser_command(self, name):
+        return ['/usr/bin/bash', self.project/'app/core/launch-netns.sh', safe_name(name)]
+
+    def run_unit(self, name, part, properties, args, env=None, restricted=True):
+        if part == 'dns':
+            require(restricted and env is None, 'Unexpected gateway launch parameters')
+            account = 'cf-gw-' + safe_name(name)
+            for lookup in (pwd.getpwnam, grp.getgrnam):
+                try:
+                    lookup(account)
+                except KeyError:
+                    pass
+                else:
+                    raise ValueError('Gateway account already exists: ' + account)
+            common = gateway_properties(name, self.home, self.project)
+            opts = ['--unit=' + unit(name,part), '--collect', '--expand-environment=no']
+            opts += ['--property=' + x for x in common + properties]
+            cmd('systemd-run', *opts, '--', *args)
+            verify_process(name, self.uid, os.readlink('/proc/self/ns/net'))
+            return
+        common = ['Type=exec', f'User={self.uid}', f'Group={self.gid}', 'UMask=0077', 'KillMode=control-group']
+        if restricted:
+            deps = ['castom-firefoxd.service']
+            if part == 'relay-host':
+                deps.append(unit(name,'dns'))
+            elif part == 'relay-netns':
+                deps.append(unit(name,'relay-host'))
+            common += ['NoNewPrivileges=yes', 'CapabilityBoundingSet=', 'ProtectControlGroups=yes',
+                       'BindsTo='+' '.join(deps), 'After='+' '.join(deps)]
+        args1 = ['--unit=' + unit(name, part), '--collect', '--expand-environment=no']
+        args1 += ['--property=' + x for x in common + properties]
+        args1 += ['--setenv=' + k + '=' + v for k, v in (env or {}).items()]
+        cmd('systemd-run', *args1, '--', *args)
+
+    def stop_network(self, name):
+        require((RUNS / safe_name(name)).is_dir(), 'Not a managed session; use its original controller')
+        errors = []
+        for part in ('relay-netns', 'relay-host', 'dns'):
+            try:
+                current = state(name, part)
+                if current.get('LoadState') != 'not-found':
+                    cmd('systemctl', 'stop', unit(name, part), timeout=40)
+                current = state(name, part)
+                require(current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0', 'Service still running')
+            except Exception as exc:
+                errors.append(part+': '+str(exc))
+        require(not errors, '; '.join(errors))
+        (RUNS/name/'gateway.json').unlink(missing_ok=True)
+
+    def remove_run(self, name):
+        require(shutil.rmtree.avoids_symlink_attacks, 'Safe rmtree unavailable')
+        cleanup_pins(name)
+        shutil.rmtree(RUNS / safe_name(name))
+        self.last_verified.pop(name, None)
+        self.audit_counts.pop(name, None)
+
+    def reap(self):
+        for path in RUNS.iterdir():
+            if not NAME.fullmatch(path.name) or path.name == 'test' or not path.is_dir() or path.is_symlink():
+                continue
+            try:
+                if not browser_present(path.name):
+                    self.stop_network(path.name)
+                    if not pids(path.name):
+                        self.remove_run(path.name)
+            except Exception as e:
+                print(f'Cleanup {path.name}: {e}', flush=True)
+
+    def verify_gateway(self, name, session):
+        """Fresh checks; timestamps schedule audits, never authorize RPC replies."""
+        try:
+            _, ids = pin_programs(name, session['upstream_ip'], session['upstream'], load=False)
+            output = verify(name, ids)
+            uid = verify_process(name, self.uid, os.readlink('/proc/self/ns/net'))
+        except Exception as exc:
+            self.last_verified.pop(name, None)
+            self.stop_network(name)
+            raise ValueError('BPF verification failed; network stopped: '+str(exc)) from exc
+        self.last_verified[name] = time.monotonic()
+        return output, uid
+
+    def maintenance(self):
+        """Cooperative maintenance between RPCs, never concurrent with start/stop."""
+        if time.monotonic() - self.last_reap >= REAP_INTERVAL:
+            self.reap()
+            self.last_reap = time.monotonic()
+        for path in RUNS.iterdir():
+            name = path.name
+            if not NAME.fullmatch(name) or name == 'test' or not path.is_dir() or path.is_symlink():
+                continue
+            if time.monotonic() - self.last_verified.get(name, float('-inf')) < AUDIT_INTERVAL:
+                continue
+            try:
+                try:
+                    active = state(name, 'dns')['ActiveState']
+                    if active in ('inactive', 'failed'):
+                        self.last_verified.pop(name, None)
+                        continue
+                    require(active == 'active', 'Gateway not confirmed active')
+                    session = json.loads((path/'session.json').read_text())
+                except Exception as exc:
+                    self.last_verified.pop(name, None)
+                    self.stop_network(name)
+                    raise ValueError('Gateway state not verified; network stopped: '+str(exc)) from exc
+                self.verify_gateway(name, session)
+                self.audit_counts[name] = self.audit_counts.get(name, 0) + 1
+            except Exception as exc:
+                print(f'Periodic gateway audit {name}: {exc}', flush=True)
+
+    def wait(self, name, part, predicate, seconds=12):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            require(state(name, part)['ActiveState'] == 'active', 'Service failed: ' + unit(name, part))
+            if predicate():
+                return
+            time.sleep(.15)
+        raise RuntimeError('Timeout: ' + unit(name, part))
+
+    def start(self, name, req, trial=False):
+        self.reap()
+        self.last_verified.pop(name, None)
+        idle(name)
+        if trial:
+            all_idle()
+            PROOF.unlink(missing_ok=True)
+            require(CANDIDATE.is_file() and not CANDIDATE.is_symlink(), 'No staged sing-box candidate')
+            trial_hash=binary_hash(CANDIDATE)
+        path = RUNS / name
+        require(not path.exists(), 'Stale session state; inspect daemon journal')
+        require(not pin_for(name).exists(),'Stale BPF pins; inspect daemon')
+        require(len(list(RUNS.iterdir())) < 16, 'Session limit reached')
+        ep=endpoint(req['endpoint'])
+        ip_addr,port,gateway=ep['ip'],ep['port'],req['gateway']
+        if ipaddress.IPv4Address(ip_addr).is_loopback:
+            require(listener(port),'Upstream not listening')
+            for other in RUNS.glob('*/session.json'):
+                require(json.loads(other.read_text()).get('gateway')!=port,'Upstream points at a managed gateway')
+        require(not listener(gateway), 'Gateway port occupied')
+        if not ns_exists(name):
+            cmd('ip', 'netns', 'add', ns(name))
+        links = json.loads(cmd('ip', '-n', ns(name), '-j', 'link', 'show').stdout)
+        require([link['ifname'] for link in links] == ['lo'], 'Unexpected namespace interfaces')
+        cmd('ip', '-n', ns(name), 'link', 'set', 'lo', 'up')
+        host_ns = os.readlink('/proc/self/ns/net')
+        target_ns = cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/readlink', '/proc/self/ns/net').stdout.strip()
+        require(re.fullmatch(r'net:\[[0-9]+\]', target_ns) and target_ns != host_ns, 'Invalid namespace')
+        require(not cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/ss', '-H', '-ltn', 'sport = :1080').stdout.strip(), 'Namespace listener occupied')
+        path.mkdir(mode=0o755)
+        path.chmod(0o755)
+        try:
+            pin, ids = pin_programs(name,ip_addr,port)
+            relay = path / 'relay'
+            relay.mkdir(mode=0o700)
+            os.chown(relay, self.uid, self.gid)
+            sock = relay / 'singbox.sock'
+            config = gateway_config(ep,gateway,req['dns'],req['ip_mode'])
+            config_path = path / 'gateway.json'
+            config_path.write_text(json.dumps(config))
+            config_path.chmod(0o600)
+            gate = path / 'verified'
+            binary = CANDIDATE if trial else BIN
+            require(binary.is_file() and not binary.is_symlink(), 'Dedicated sing-box missing')
+            # User executable is only executed after systemd drops privileges.
+            allowed='127.0.0.1/32' + (' '+ip_addr+'/32' if ip_addr!='127.0.0.1' else '')
+            props = ['IPAddressDeny=any', 'IPAddressAllow='+allowed, 'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK', 'LimitCORE=0', 'LoadCredential=gateway.json:'+str(config_path)]
+            props += ['BPFProgram=' + hook + ':' + str(pin / prog) for hook, prog in [('connect4','cf_connect4'),('connect6','cf_connect6'),('sendmsg4','cf_sendmsg4'),('sendmsg6','cf_sendmsg6')]]
+            self.run_unit(name, 'dns', props, ['/usr/bin/python3', '-I', '-u', LIB/'start-gateway.py', gate, binary, ip_addr, port])
+            output = verify(name, ids)
+            gate.touch(mode=0o644)
+            gate.chmod(0o644)
+            self.wait(name, 'dns', lambda: gateway_ready(name,gateway),seconds=30)
+            verify_process(name, self.uid, host_ns)
+            config_path.unlink()  # systemd holds its read-only credential copy
+            self.run_unit(name, 'relay-host', ['IPAddressDeny=any','IPAddressAllow=127.0.0.1/32','RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'], ['/usr/bin/socat',f'UNIX-LISTEN:{sock},fork,mode=0600',f'TCP4:127.0.0.1:{gateway}'])
+            self.wait(name, 'relay-host', sock.is_socket)
+            netprop = 'NetworkNamespacePath=/run/netns/' + ns(name)
+            self.run_unit(name, 'relay-netns', [netprop], ['/usr/bin/socat','TCP4-LISTEN:1080,bind=127.0.0.1,reuseaddr,fork',f'UNIX-CONNECT:{sock}'])
+            self.wait(name, 'relay-netns', lambda: bool(cmd('ip','netns','exec',ns(name),'/usr/bin/ss','-H','-ltn','sport = :1080').stdout.strip()))
+            ip = cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',f'--reuid={self.uid}',f'--regid={self.gid}','--init-groups','--inh-caps=-all','--','/usr/bin/curl','-q','--noproxy','','--socks5-hostname','127.0.0.1:1080','--connect-timeout','8','--max-time','20','--fail','--silent','--show-error','https://api.ipify.org',timeout=25).stdout.strip()
+            require(ipaddress.ip_address(ip).version==4,'IPv4 egress test failed')
+            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'dns':req['dns'],'ip_mode':req['ip_mode']}))
+            for part in PARTS[:3]:
+                require(state(name, part)['ActiveState'] == 'active', 'Network service lost: ' + part)
+            if trial:
+                self.stop_network(name)
+                require(not pids(name), 'Trial namespace still has processes')
+                self.remove_run(name)
+                require(binary_hash(CANDIDATE)==trial_hash, 'Candidate changed during trial')
+                PROOF.write_text(json.dumps({'sha256':trial_hash,'profile':name,'external_ip':ip,'time':int(time.time())}))
+                return 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP='+ip
+            runtime = f'/run/user/{self.uid}'
+            env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
+            # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
+            self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
+            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + ip + '\nFirefox launch requested; check browser journal.'
+        except BaseException:
+            # Keep marker if cleanup fails, so a later reap can retry.
+            if path.exists():
+                self.stop_network(name)
+                if not browser_present(name) and not pids(name):
+                    self.remove_run(name)
+            raise
+
+    def dispatch(self, req):
+        op, name = validate(req)
+        require(op != 'probe-update', 'Runtime binary updates are not enabled')
+        if op == 'ping':
+            return {'version':'5.5', 'uid':self.uid, 'updates':'disabled', 'storage_layout':2, 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
+        if op == 'idle':
+            idle(name)
+            return 'PASS: idle'
+        if op in ('start','probe-update'):
+            with update_lock():
+                return self.start(name, req, trial=(op=='probe-update'))
+        if op == 'stop':
+            self.stop_network(name)
+            return 'PASS: network stopped; browser not killed'
+        if op == 'session':
+            return {'browser_present':browser_present(name),'managed':(RUNS/name).is_dir()}
+        if op == 'status':
+            path = RUNS/name
+            answer = {'services':status_states(name), 'browser_present':browser_present(name), 'namespace':ns(name), 'pids':pids(name), 'managed':path.is_dir()}
+            if (path/'session.json').is_file():
+                answer.update(json.loads((path/'session.json').read_text()))
+                if answer['services']['dns']=='active':
+                    answer['bpf'], answer['gateway_uid'] = self.verify_gateway(name, answer)
+            return answer
+        if op == 'journal':
+            args = ['--no-pager','-n','100','-o','cat']
+            for part in PARTS:
+                args += ['-u',unit(name,part)]
+            return cmd('journalctl', *args).stdout[-45000:]
+        raise AssertionError(op)
+
+
+def peer_uid(conn):
+    return struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))[1]
+
+
+def receive(conn):
+    data = b''
+    while b'\n' not in data and len(data) <= 16384:
+        part = conn.recv(16385-len(data))
+        if not part:
+            break
+        data += part
+    require(len(data) <= 16384 and data.endswith(b'\n') and data.count(b'\n') == 1, 'Invalid request framing')
+    return json.loads(data)
+
+
+def handle(conn, broker):
+    conn.settimeout(3)
+    try:
+        require(peer_uid(conn) == broker.uid, 'Unauthorized UID')
+        answer = {'ok':True, 'result':broker.dispatch(receive(conn))}
+    except Exception as exc:
+        answer = {'ok':False,'error':str(exc)[:4000]}
+    conn.sendall((json.dumps(answer,ensure_ascii=False)+'\n').encode())
+
+
+def main():
+    require(os.getuid() == 0, 'Root service only')
+    require(LIB == RUNTIME / 'trusted/controller', 'Controller must run from protected runtime')
+    os.umask(0o077)
+    broker = Broker(json.loads(CONF.read_text()))
+    require(RUNTIME.is_dir() and RUNTIME.stat().st_uid == 0 and not (RUNTIME.stat().st_mode & 0o022), 'Unsafe runtime')
+    require(cmd('findmnt','-n','-o','FSTYPE','--target','/sys/fs/bpf').stdout.strip()=='bpf','bpffs not mounted')
+    PINROOT.mkdir(mode=0o700,exist_ok=True)
+    require(PINROOT.stat().st_uid==0 and not PINROOT.is_symlink() and not PINROOT.stat().st_mode & 0o077,'Unsafe pin root')
+    RUNS.mkdir(mode=0o755, exist_ok=True)
+    RUNS.chmod(0o755)
+    if SOCK.exists() or SOCK.is_symlink():
+        require(stat.S_ISSOCK(SOCK.lstat().st_mode), 'Unexpected control path')
+        SOCK.unlink()
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
+        server.bind(str(SOCK))
+        os.chown(SOCK,broker.uid,broker.gid)
+        SOCK.chmod(0o600)
+        server.listen(8)
+        server.settimeout(2)
+        print(f'Controller ready for UID={broker.uid}',flush=True)
+        while True:
+            broker.maintenance()
+            try:
+                conn,_ = server.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                try:
+                    handle(conn,broker)
+                except OSError as exc:
+                    print('Client disconnected:',exc,flush=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -123,3 +123,14 @@ preserved, not silently rewritten. The pinned legacy root controller still
 requires its `v5.5/launch-netns.sh` bridge; the final controller must use
 `app/core/launch-netns.sh` directly and the final installation must not deploy
 versioned compatibility directories. Release remains blocked.
+
+### CF-014: protected controller handoff
+
+`runtime_stage.py` prepares the controller source, canonical configuration and
+content-addressed binary under the private staged `data/` tree. The independent
+root pins in `system-setup.py` authorize only those exact bytes. The implemented
+fresh root action writes only the systemd unit and prepares trusted runtime
+copies; it refuses an existing controller or mixed legacy layout. The new daemon
+uses the canonical network launcher and neutral BPF pin root. No layout marker
+is published by these changes; the user migration, Flatpak relocation and
+protected update transaction remain required before OneShot switches layouts.

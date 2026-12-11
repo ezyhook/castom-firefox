@@ -180,6 +180,37 @@ class TrustedRuntime(unittest.TestCase):
                 self.assertEqual((target/'controller/daemon.py').read_bytes(), old)
 
     @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
+    def test_restart_reuses_exact_runtime_and_refuses_exchange_with_sessions(self):
+        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/run') as temp:
+            runtime = Path(temp)
+            def compile_fixture(path):
+                (path/'filter.o').write_bytes(b'fake BPF object, never loaded')
+                (path/'filter.o').chmod(0o644)
+            with patch.object(r, 'compile_bpf', side_effect=compile_fixture) as compile:
+                target = r.materialize(self.record, runtime)
+                (runtime/'runs').mkdir(mode=0o755)
+                (runtime/'runs/demo').mkdir(mode=0o700)
+                self.assertEqual(r.materialize(self.record, runtime), target)
+                self.assertEqual(compile.call_count, 1)
+                old = (target/'controller/daemon.py').read_bytes()
+                other = self.binary[:-1] + b'x'
+                digest = r.sha(other)
+                self.write('bin/'+digest, other)
+                with self.assertRaisesRegex(ValueError, 'session markers remain'):
+                    r.materialize(dict(self.record, active=digest), runtime)
+                self.assertEqual((target/'controller/daemon.py').read_bytes(), old)
+                self.assertEqual((target/'bin/sing-box').read_bytes(), self.binary)
+                self.assertEqual(compile.call_count, 1)
+                # Root-only accidental corruption must also prevent reuse.
+                (target/'controller/filter.o').write_bytes(b'damaged')
+                with self.assertRaisesRegex(ValueError, 'session markers remain'):
+                    r.materialize(self.record, runtime)
+                (runtime/'runs/demo').rmdir()
+                r.materialize(self.record, runtime)
+                self.assertEqual(compile.call_count, 2)
+                self.assertEqual((target/'controller/filter.o').read_bytes(), b'fake BPF object, never loaded')
+
+    @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
     def test_wrong_artifact_owner(self):
         os.chown(self.data/'system/controller/daemon.py', 0, -1)
         with self.assertRaisesRegex(ValueError, 'Unsafe artifact'):

@@ -27,6 +27,8 @@ jobs:
         run: /usr/bin/python3 -B test_data_migration.py
       - name: Trusted runtime candidate tests
         run: /usr/bin/python3 -B test_trusted_runtime.py
+      - name: Layout-2 root setup handoff tests
+        run: /usr/bin/python3 -B test_runtime_setup.py
       - name: Release path review tests
         run: /usr/bin/python3 -B test_release_path_review.py
       - name: Release path gate (tags only)

@@ -1,11 +1,14 @@
-# CF-011 — persistent project artifacts and protected runtime
+# Protected runtime and project-local artifacts (CF-011 / CF-014)
 
-**Status: implementation prototype, not an installed controller.** The current RC4
-installer still selects the legacy application layout with the old external stores. CF-012 includes tested layout-2 userspace consumers, but does not publish the layout marker. This
-work does not modify the live application, its profiles or its system service.
-It is a release blocker until the new storage contract, controller/admin and
-migration are integrated and verified. Do not manually install the rendered
-unit against the RC3 controller: the existing daemon still has legacy paths.
+**Status: layout-2 fresh root handoff implemented; not selected by OneShot.**
+`runtime_stage.py` prepares independently pinned artifacts as the desktop user.
+`system-setup.py` now verifies them and implements an explicit fresh root install
+transaction and exact unit/runtime verification. `runtime-controller/daemon.py`
+uses the protected runtime, the canonical application launcher and a neutral BPF
+pin directory. The old payload controller and exact RC3 pins remain unchanged
+for compatibility. Do not manually activate the candidate on a live installation:
+locked legacy migration, Flatpak relocation and persistent sing-box updates are
+still release blockers. No service has been started in the test environment.
 
 ## Required contract
 
@@ -26,7 +29,7 @@ that user-side module with privilege.
 | BPF object | compiled from verified `filter.c` | `/run/castom-firefoxd/trusted/controller/filter.o` |
 | `UNIT`, `DROP`, `SERVICE` | systemd configuration, root-owned | systemd-managed |
 | `RUN` | none | `/run/castom-firefoxd` |
-| `PIN` | none | `/sys/fs/bpf/castom_firefoxd_v55` |
+| `PIN` | none | `/sys/fs/bpf/castom_firefoxd` |
 
 The existing path grammar still restricts the physical project path to ASCII
 letters, digits, dot, underscore, slash and hyphen. Support for spaces and
@@ -39,7 +42,7 @@ rename or replace an ancestor. Do not run `python3` on `project/data/system`
 from a privileged service, even after `chown root`. The dynamic gateway UID is
 also intentionally prevented from reading the project and user home.
 
-The proposed root-owned systemd unit contains an independently reviewed bootstrap
+The root-owned layout-2 systemd unit contains an independently reviewed bootstrap
 and the exact authorization record: desktop UID, physical project, controller
 source hashes, controller configuration digest and approved active/previous
 sing-box digests. The bootstrap bytes must match a pin in the explicitly
@@ -68,23 +71,25 @@ Root authorization changes require explicit privileged operations.
    prepublication verification/compile failure. Invalidate previous trial
    evidence before publication. Never write into the user project as root.
 
-The candidate unit embeds the reviewed bootstrap in `ExecStartPre`, does not
+The layout-2 unit embeds the reviewed bootstrap in `ExecStartPre`, does not
 use a shell or a user-controlled `EnvironmentFile`, and points `ExecStart` at
 protected runtime code. `RequiresMountsFor` accounts for the project filesystem
-and BPF mount. Runtime copies are recreated from authorized bytes at service
-startup. If the project is missing or the bytes do not match, service startup
+and BPF mount. Runtime copies are prepared from authorized bytes at service startup. An
+exact protected copy (including compiled BPF checksum) is reused on restart;
+replacement is refused while session markers, managed services, namespaces or
+BPF pins remain. If the project is missing or the bytes do not match, service startup
 fails closed. Runtime failure handling and controller restart with active or
 interrupted sessions still require end-to-end testing.
 
 ## Remaining integration and security review
 
-- Version the new application and independent controller source pins. Update
-  every installer, live-check, daemon, admin and UI path consumer together.
-  The current `system-setup.py`, controller/admin and application still use
-  the legacy paths. The old root source pins remain unchanged; CF-012 preserves the RC3 user-source hashes separately.
-- Prepare all persistent artifacts as the desktop user; verify the initial
-  download and source pins before root authorization. Do not trust a checksum
-  merely because it occurs in the user-writable data directory.
+- Integrate the implemented fresh root handoff and user staging into OneShot
+  and the locked legacy migration transaction. The new controller, bootstrap
+  and root verification use separate reviewed pins. The existing legacy branch
+  is retained until migration; no active controller is replaced automatically.
+- Integrate initial offline binary checks before root authorization and verify
+  the complete installation, including the private Flatpak and launchers.
+  Never trust a checksum merely because it occurs in user-writable data.
 - Adapt stage/trial/activation/rollback to content-addressed binaries. Only an
   explicitly approved, verified trial may authorize a new active hash; retain
   the previous hash for rollback in protected systemd metadata. Serialize with
@@ -112,8 +117,10 @@ wrong digests, wrong owner/mode, previous binary verification, unit rendering an
 protected runtime publication. The root-only tests use a private temporary
 `/run` directory; compilation is mocked and no real BPF object is loaded or
 service started. The unit was syntax-checked using `systemd-analyze verify`.
-The non-root CI run skips three root-only cases. Local root simulation covers
-those three cases separately. No production service or system config is changed.
+The non-root CI run skips four root-only cases. Local root simulation covers
+those cases separately. `test_runtime_setup.py` exercises the actual pinned
+controller source handoff, user staging, exact unit, rejection of a legacy
+controller, failure rollback, canonical launcher and blocked update RPC. No production service or system config is changed.
 
 `release_path_review.py --details` lists remaining known source path references;
 `RELEASE-CHECKLIST.md` and the tag CI gate explicitly block release readiness

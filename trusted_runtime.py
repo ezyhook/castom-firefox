@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Candidate CF-011: pinned, read-only project artifacts -> trusted runtime.
+"""Pinned project artifacts -> trusted runtime (layout 2 controller).
 
-This module is NOT selected by the RC3 installer. A root-owned systemd unit
-must embed the reviewed bootstrap bytes and the trust record; neither hashes
-nor bootstrap code may be loaded from a mutable project at service startup.
-Only the runtime directory is written by root. The persistent artifacts are
-prepared by the desktop user. The new controller/admin integration and
-migration must be completed before enabling this unit in the installer.
+A root-owned systemd unit embeds the reviewed bootstrap and authorization;
+no user module or mutable manifest is loaded with privilege at service start.
+The legacy OneShot does not select this unit until storage migration is ready.
 """
 import base64
 import contextlib
@@ -22,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 RUN = Path('/run/castom-firefoxd')
-PIN = Path('/sys/fs/bpf/castom_firefoxd_v55')
+PIN = Path('/sys/fs/bpf/castom_firefoxd')
 UNIT = Path('/etc/systemd/system/castom-firefoxd.service')
 DROP = UNIT.with_name(UNIT.name + '.d')
 SERVICE = UNIT.name
@@ -252,6 +249,65 @@ def publish(stage, target):
     syncdir(target.parent)
 
 
+def verify_materialized(record, artifacts, runtime=RUN):
+    """Check the exact protected copy, including modes; never trust a user path."""
+    target = protected_directory(Path(runtime)/'trusted')
+    for folder in ('controller', 'bin'):
+        protected_directory(target/folder)
+    expected = dict(artifacts, **{'trust.json': (canonical(record), 0o600)})
+    for name, (data, mode) in expected.items():
+        path = target/name
+        info = path.lstat()
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+             stat.S_IMODE(info.st_mode) == mode and info.st_size == len(data),
+             'Unsafe protected artifact: ' + str(path))
+        need(path.read_bytes() == data, 'Protected artifact differs: ' + str(path))
+    object_path = target/'controller/filter.o'
+    obj = object_path.lstat()
+    need(stat.S_ISREG(obj.st_mode) and obj.st_uid == 0 and obj.st_nlink == 1 and
+         stat.S_IMODE(obj.st_mode) == 0o644 and 0 < obj.st_size <= MAX_SOURCE,
+         'Unsafe protected BPF object')
+    checksum = target/'controller/filter.sha256'
+    info = checksum.lstat()
+    need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+         stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == 65,
+         'Unsafe protected BPF checksum')
+    need(checksum.read_bytes() == (sha(object_path.read_bytes())+'\n').encode('ascii'),
+         'Protected BPF object differs')
+    # Reject unexpected copies, including stale update candidates. Only the
+    # bootstrap may create the protected runtime tree.
+    expected_paths = set(expected) | {'controller/filter.o','controller/filter.sha256','controller','bin'}
+    need({str(p.relative_to(target)) for p in target.rglob('*')} == expected_paths,
+         'Unexpected protected runtime content')
+    return target
+
+
+def require_idle_publication(runtime):
+    """Never exchange controller/BPF/binary copies while a session may use them."""
+    runs = runtime/'runs'
+    if os.path.lexists(runs):
+        protected_directory(runs)
+        need(not any(runs.iterdir()), 'Controller session markers remain; refusing runtime exchange')
+    # Unit startup always uses RUN. A separate root-only test runtime must not
+    # inspect or change the real host controller.
+    if runtime != RUN:
+        return
+    def output(args):
+        return subprocess.run(args, cwd='/', env=ENV, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, timeout=30, check=True).stdout
+    active = output(['/usr/bin/systemctl', 'list-units', '--all', '--state=active,activating,deactivating,reloading',
+                     '--no-legend', '--plain', 'castom-firefox*-*.service'])
+    need(not active.strip(), 'Managed services remain; refusing runtime exchange')
+    namespaces = output(['/usr/bin/ip', 'netns', 'list'])
+    need(not any(line.split()[0].startswith('castom-firefox') for line in namespaces.splitlines() if line.strip()),
+         'Managed namespaces remain; refusing runtime exchange')
+    for pin in (PIN, Path('/sys/fs/bpf/castom_firefoxd_v55')):
+        if os.path.lexists(pin):
+            protected_directory(pin)
+            need(not any(pin.iterdir()), 'Managed BPF pins remain; refusing runtime exchange')
+
+
 def materialize(record, runtime=RUN):
     """Prepare verified root runtime only; never execute a user artifact as root."""
     need(os.geteuid() == 0, 'Trusted runtime preparation requires root')
@@ -260,6 +316,12 @@ def materialize(record, runtime=RUN):
     # Keep runtime serialization separate from any user session lock.
     with runtime_lock(runtime):
         artifacts = verify_artifacts(record)
+        # A normal restart may need to reap old sessions. Reuse an exact,
+        # verified copy without exchanging it while those sessions exist.
+        try:
+            return verify_materialized(record, artifacts, runtime)
+        except (OSError, ValueError):
+            require_idle_publication(runtime)
         with tempfile.TemporaryDirectory(prefix='.trusted-', dir=runtime) as temp:
             stage = Path(temp)/'new'
             stage.mkdir(mode=0o755)
@@ -270,6 +332,7 @@ def materialize(record, runtime=RUN):
                 write_new(stage/name, data, mode)
             # Never compile from the mutable project path.
             compile_bpf(stage/'controller')
+            write_new(stage/'controller/filter.sha256', (sha((stage/'controller/filter.o').read_bytes())+'\n').encode('ascii'), 0o600)
             write_new(stage/'trust.json', canonical(record), 0o600)
             for p in (stage/'controller', stage/'bin', stage):
                 syncdir(p)

@@ -7,7 +7,8 @@
 - [ ] Test Arch/Hyprland on a separate system; do not claim support until verified.
 - [x] Audit active source paths and define the project-local target contract (CF-011).
 - [x] Test the independent pinned-runtime materializer with fixture bytes; verify the generated systemd unit syntax. This is not a service integration test.
-- [ ] Integrate the trusted bootstrap, controller and admin with project-local persistent artifacts and root-owned systemd pins; remove active legacy external stores.
+- [x] Implement the layout-2 fresh root handoff, independent source pins, canonical daemon and root-owned systemd authorization (CF-014); exercise mocked service install and rollback.
+- [ ] Integrate the fresh handoff and legacy controller migration with OneShot; retire external legacy stores only after verification.
 - [ ] Verify authorized sing-box stage/trial/activation/rollback across service restart and reboot; fail closed if a pinned artifact is missing or changed.
 - [x] Implement and exercise versioned userspace data paths, layout-2 launchers, private Flatpak path resolution and v1/v2 backup readers (CF-012).
 - [x] Exercise private staged copies and managed preference regeneration without source mutation (CF-012).

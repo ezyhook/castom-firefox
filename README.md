@@ -271,8 +271,11 @@ staged verification command with a failing status when required checks fail.
 layout without creating, changing or moving any files. It reports conflicts,
 unsafe paths and separate filesystems. It does not enable migration or certify
 readiness. See [the data layout audit](DATA-LAYOUT.md) for the remaining work.
-The [trusted runtime candidate](ROOT-RUNTIME.md) models project-local persistent
+The [trusted runtime handoff](ROOT-RUNTIME.md) implements project-local persistent
 controller artifacts with independently pinned root execution copies under `/run`.
+CF-014 adds the actual layout-2 controller and explicit fresh root setup. OneShot
+still selects the legacy deployment pending migration and update integration;
+do not manually activate the new root action on an existing installation.
 It is not enabled by `./install.sh`. Maintainer release review:
 `python3 -B release_path_review.py --details` (currently nonzero by design).
 

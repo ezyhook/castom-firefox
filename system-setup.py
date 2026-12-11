@@ -12,11 +12,17 @@ DROP=UNIT.with_name(UNIT.name+'.d')
 SERVICE=UNIT.name
 RUN=Path('/run/castom-firefoxd')
 PIN=Path('/sys/fs/bpf/castom_firefoxd_v55')
+RUNTIME_PIN=Path('/sys/fs/bpf/castom_firefoxd')
 ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'}
 MAX=150*1024*1024
 EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1'}
 # Pinned against the controller already verified on Ubuntu, not a mutable manifest.
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
+# Independent reviewed pins for the new runtime controller. Legacy pins above
+# stay unchanged for exact verification of RC3 installations and rollback.
+RUNTIME_PINS={'admin.py': 'e1fa40d465cf970d13f77f348d8841ada88ba78078caae68b17dc6b2a9bc7904', 'daemon.py': '03758cea0d4829cc6639a702cc81705afd2ce4e7d35ed9daa6a0655d53cd8151', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
+BOOTSTRAP_PIN='1f4b3677ed2ebc32a7afb34d8f194cd87faa1ca386dedf2b0948a57a7a8afafe'
+RUNTIME_EXPECTED=dict(EXPECTED, updates='disabled', storage_layout=2)
 UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
 After=local-fs.target
@@ -105,18 +111,18 @@ def prerequisites():
 
 def fresh_guard():
     need(run('systemctl','show',SERVICE,'-p','LoadState','--value')=='not-found','Controller already installed; no replacement performed')
-    for p in (LIB,BASE,CONF,UNIT,DROP,RUN,PIN,*[LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
+    for p in (LIB,BASE,CONF,UNIT,DROP,RUN,PIN,RUNTIME_PIN,*[LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
         need(not exists(p),'Existing Castom Firefox path: '+str(p))
     idle()
 
-def api(uid):
+def api(uid,expected=EXPECTED):
     snippet='''import json,socket,struct,sys
 with socket.socket(socket.AF_UNIX) as s:
  s.settimeout(2);s.connect('/run/castom-firefoxd/control.sock');assert struct.unpack('3i',s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]==0
  s.sendall(b'{"op":"ping"}\\n');r=json.loads(s.makefile('rb').readline(65537));assert r['ok'];v=r['result'];assert v['uid']==int(sys.argv[1]);assert all(v.get(k)==x for k,x in json.loads(sys.argv[2]).items())'''
     user=pwd.getpwuid(uid)
     for _ in range(40):
-        try:run('setpriv',f'--reuid={uid}',f'--regid={user.pw_gid}','--init-groups','--','/usr/bin/python3','-I','-c',snippet,str(uid),json.dumps(EXPECTED));return
+        try:run('setpriv',f'--reuid={uid}',f'--regid={user.pw_gid}','--init-groups','--','/usr/bin/python3','-I','-c',snippet,str(uid),json.dumps(expected));return
         except subprocess.CalledProcessError:time.sleep(.25)
     raise ValueError('Controller API verification failed')
 
@@ -179,12 +185,110 @@ def deactivate(project,uid):
 def enable(project,uid):
     installed(project,uid);idle();run('systemctl','enable','--now',SERVICE);api(uid);print('PASS: controller enabled; API verified')
 
+def reviewed_bootstrap(uid):
+    """Load exactly the pinned bytes, never import a project module as root."""
+    import types
+    path=HERE/'trusted_runtime.py'
+    handle=os.open(path,os.O_PATH|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        info=os.fstat(handle)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid in (uid,0) and
+             not info.st_mode&0o022 and info.st_nlink==1 and 0<info.st_size<=64*1024,
+             'Unsafe trusted bootstrap input')
+        fd=os.open('/proc/self/fd/'+str(handle),os.O_RDONLY|os.O_CLOEXEC|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as f:
+            data=f.read(64*1024+1)
+        need(len(data)==info.st_size and sha(data)==BOOTSTRAP_PIN,'Trusted bootstrap pin mismatch')
+    finally:os.close(handle)
+    module=types.ModuleType('cf_reviewed_bootstrap')
+    exec(compile(data,'<reviewed-runtime-bootstrap>','exec'),module.__dict__)
+    return module,data
+
+
+def runtime_plan(project,uid,digest):
+    """Verify persistent data and produce an exact unit; never write as root."""
+    bootstrap,code=reviewed_bootstrap(uid)
+    record=bootstrap.build_record(project,uid,RUNTIME_PINS,digest)
+    artifacts=bootstrap.verify_artifacts(record)
+    unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
+    return bootstrap,record,artifacts,unit
+
+
+def runtime_fresh_marker(bootstrap,record):
+    # This candidate never switches an existing legacy controller. Require
+    # explicit layout and fresh markers staged by the desktop user.
+    project=Path(record['project']);uid=record['uid']
+    marker=b'{"layout":2}\n'
+    fresh=bootstrap.canonical({'origin':'fresh','uid':uid})
+    with bootstrap.data_fd(project,uid) as fd:
+        bootstrap.read_pinned(fd,'state/install/layout.json',uid,bootstrap.sha(marker),128)
+        bootstrap.read_pinned(fd,'state/install/fresh-install.json',uid,bootstrap.sha(fresh),128)
+    for name in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog','deleted-v4','backups','v5.7/stage'):
+        need(not exists(project/name),'Legacy data present; migration transaction required: '+name)
+
+
+def runtime_unit_selected(unit):
+    need(protected(UNIT).read_bytes()==unit,'Unexpected systemd authorization unit')
+    need(run('systemctl','show',SERVICE,'-p','FragmentPath','--value')==str(UNIT),'Unexpected controller unit location')
+    need(not run('systemctl','show',SERVICE,'-p','DropInPaths','--value'),'Unexpected controller unit overrides')
+
+
+def verify_runtime(project,uid,digest):
+    bootstrap,record,artifacts,unit=runtime_plan(project,uid,digest)
+    runtime_unit_selected(unit)
+    bootstrap.verify_materialized(record,artifacts)
+    api(uid,RUNTIME_EXPECTED)
+    print('PASS: layout-2 systemd authorization, protected runtime and controller API')
+
+
+def install_runtime(project,uid,digest):
+    """Fresh root setup for a fully prepared layout 2; no legacy migration.
+
+    This is an explicit root action, not selected by the current OneShot.
+    Root only writes the systemd unit and the systemd-managed runtime.
+    """
+    bootstrap,record,artifacts,unit=runtime_plan(project,uid,digest)
+    runtime_fresh_marker(bootstrap,record)
+    prerequisites();fresh_guard()
+    need(not exists(bootstrap.PIN),'Existing neutral BPF pin root; refusing to replace')
+    started=False
+    put(UNIT,unit,0o644)
+    try:
+        run('systemctl','daemon-reload');runtime_unit_selected(unit)
+        started=True;run('systemctl','enable','--now',SERVICE)
+        verify_runtime(project,uid,digest)
+    except BaseException:
+        # Never remove the trust anchor or runtime while its processes may be
+        # alive. If cleanup cannot be verified, keep state for recovery.
+        try:
+            if started:run('systemctl','disable','--now',SERVICE)
+            idle()
+            if exists(bootstrap.PIN):
+                protected(bootstrap.PIN,True)
+                need(not any(bootstrap.PIN.iterdir()),'Runtime BPF pins remain')
+            if exists(RUN):
+                protected(RUN,True);need(shutil.rmtree.avoids_symlink_attacks,'Safe runtime cleanup unavailable')
+            need(protected(UNIT).read_bytes()==unit,'Controller authorization changed during rollback')
+            if exists(bootstrap.PIN):bootstrap.PIN.rmdir()
+            if exists(RUN):shutil.rmtree(RUN)
+            UNIT.unlink();run('systemctl','daemon-reload')
+        except BaseException:
+            print('REVIEW: runtime cleanup not verified; retained state requires recovery',file=sys.stderr)
+            raise
+        raise
+    print('PASS: fresh protected runtime controller installed; persistent artifacts remain in data/')
+
+
 def main():
     need(os.getuid()==0,'Use sudo explicitly');uid=int(os.environ.get('SUDO_UID','0'));need(uid>0 and pwd.getpwuid(uid).pw_gid>0,'Run sudo from desktop user')
     os.umask(0o077)
-    args=sys.argv[1:];need(len(args) in (2,4),'Usage: system-setup.py install PROJECT BINARY SHA256 | verify PROJECT | disable PROJECT | enable PROJECT')
+    args=sys.argv[1:];need(len(args) in (2,3,4),'Usage: system-setup.py install PROJECT BINARY SHA256 | verify PROJECT | disable PROJECT | enable PROJECT | runtime-plan PROJECT SHA256 | runtime-install PROJECT SHA256 | runtime-verify PROJECT SHA256')
     action,project=args[:2];project=Path(project)
     if action=='install' and len(args)==4:install(project,uid,Path(args[2]),args[3])
+    elif action=='runtime-plan' and len(args)==3:
+        _,_,_,unit=runtime_plan(project,uid,args[2]);print('PASS: prospective layout-2 unit SHA-256:',sha(unit))
+    elif action=='runtime-install' and len(args)==3:install_runtime(project,uid,args[2])
+    elif action=='runtime-verify' and len(args)==3:verify_runtime(project,uid,args[2])
     elif action=='verify' and len(args)==2:installed(project,uid,legacy=True);api(uid);print('PASS: controller belongs to this project and user')
     elif action=='disable' and len(args)==2:deactivate(project,uid)
     elif action=='enable' and len(args)==2:enable(project,uid)
