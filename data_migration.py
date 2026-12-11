@@ -127,12 +127,15 @@ def regenerate_preferences(staged, project, model):
         for path in sorted(root.iterdir()):
             if not archived and path.name == '.v4-create.lock':
                 need(path.is_file() and not path.is_symlink(), 'Unsafe creation lock')
+                # This is a staged copy, not the live lock. Never publish an
+                # old lock name into the new layout. Original remains locked.
+                path.unlink()
                 continue
             match = ARCHIVE_ID.fullmatch(path.name) if archived else None
             need(not archived or match is not None, 'Invalid archive directory: ' + path.name)
             name = model.name_check(match[1] if archived else path.name)
             need(path.is_dir() and not path.is_symlink(), 'Unsafe profile directory: ' + str(path))
-            need(not os.path.lexists(path/'.v51-edit-pending'), 'Interrupted profile edit: ' + name)
+            need(not any(os.path.lexists(path/marker) for marker in ('.v51-edit-pending', '.edit-pending')), 'Interrupted profile edit: ' + name)
             c = model.validate(json.loads((path/'config.json').read_text()), name)
             need(json.loads((path/'sing-box-dns.json').read_text()) == model.gateway(c), 'Managed DNS config differs: ' + name)
             prefs = path/'home/firefox/user.js'

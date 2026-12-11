@@ -75,7 +75,7 @@ assert manager_shell.APP_VERSION=='6.0-rc2'
 assert appearance.ICONS['transfer']=='object-flip-horizontal-symbolic'
 assert desktop_action.route('manager')[1]==str(p/'app/ui/manager.py')
 assert desktop_action.route('start','us')[1]==str(p/'app/core/client.py')
-assert str(p/'v5.6/desktop_action.py') in desktop_entries.command(p,'manager')
+assert str(p/'app/ui/desktop_action.py') in desktop_entries.command(p,'manager')
 assert updates.stage_dir()==p/'v5.7/stage'
 assert updates.PRIVATE_FLATPAK==p/'app/core/private-flatpak.py'
 assert 'app' in backup.SOURCE and 'system' in backup.SOURCE

@@ -58,14 +58,14 @@ def command(project,*args):
     owner(project)
     if not all(re.fullmatch(r'[A-Za-z0-9-]+',a) for a in args):
         raise ValueError('Invalid desktop argument')
-    return ' '.join(['/usr/bin/python3',str(Path(project).resolve()/'v5.6/desktop_action.py'),*args])
+    return ' '.join(['/usr/bin/python3',str(Path(project).resolve()/'app/ui/desktop_action.py'),*args])
 
 
 def icon_path(base, icon, project=PROJECT):
     paths=ActivePaths(project)
     if paths.version==2:
         return paths.directory('icons')/(icon+'.png')
-    return Path(base)/'castom-firefox/desktop-icons/v562'/(icon+'.png')
+    return Path(base)/'castom-firefox/desktop-icons'/(icon+'.png')
 
 def legacy_png_path(base, icon):
     return Path(base)/'icons/hicolor/128x128/apps'/(icon+'.png')
@@ -182,7 +182,7 @@ def uninstall(project=PROJECT,base=None,icon_dir=HERE/'icons'):
         except (OSError,ValueError): pass
     if not remove_icons or ActivePaths(project).version==2: return
     for icon in ICONS:
-        for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon),legacy_png_path(base,icon)):
+        for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon,project),legacy_png_path(base,icon)):
             try:
                 if not path.is_symlink() and path.is_file() and path.stat().st_uid==os.getuid() and path.read_bytes()==(Path(icon_dir)/path.name).read_bytes(): path.unlink()
             except OSError: pass

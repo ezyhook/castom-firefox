@@ -278,19 +278,19 @@ class Universal(unittest.TestCase):
         with patch.dict(os.environ,{'XDG_DATA_HOME':str(base)}):
             i.desktop(self.project,'sync')
             apps=base/'applications';prefix='io.github.castomfirefox.'
-            bridge=str(self.project/'v5.6/desktop_action.py')
+            bridge=str(self.project/'app/ui/desktop_action.py')
             manager=apps/(prefix+'Manager.desktop')
             self.assertIn('Exec=/usr/bin/python3 '+bridge+' manager\n',manager.read_text())
             for name in ('demo','us-copy'):
                 profile=apps/(prefix+'Profile-'+name+'.desktop');text=profile.read_text()
                 for verb in ('start','downloads','edit','status','stop'):
                     self.assertIn('Exec=/usr/bin/python3 '+bridge+' '+verb+' '+name+'\n',text)
-                self.assertIn('Icon='+str(base/'castom-firefox/desktop-icons/v562'/(prefix+'Profile.png'))+'\n',text)
+                self.assertIn('Icon='+str(base/'castom-firefox/desktop-icons'/(prefix+'Profile.png'))+'\n',text)
             self.assertEqual(i.verify_desktop(self.project),2)
             manager.write_text(manager.read_text().replace(bridge,'/wrong/path.py'))
             with self.assertRaisesRegex(ValueError,'Unexpected desktop entry'):i.verify_desktop(self.project)
             i.desktop(self.project,'sync')
-            (base/'castom-firefox/desktop-icons/v562'/(prefix+'Profile.png')).unlink()
+            (base/'castom-firefox/desktop-icons'/(prefix+'Profile.png')).unlink()
             with self.assertRaises(FileNotFoundError):i.verify_desktop(self.project)
 
     def test_finish_requires_verified_project(self):

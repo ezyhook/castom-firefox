@@ -104,3 +104,22 @@ Historical `profiles/`, `v4`, `v5.*` sources, old test directories and unknown f
   preference conversion. `test_data_migration.py` tests verified preparation
   and refusal/cleanup on unsafe or interrupted inputs. No real service or live
   user data is used.
+
+### CF-013: version-neutral active paths
+
+New launchers call `app/ui/desktop_action.py` directly. The new generator
+uses a version-neutral XDG icon directory in layout 1; layout 2 uses
+`data/icons/`. Layout 2 uses
+`data/profiles/.create.lock`, `.edit-pending` within an individual profile,
+`data/backups/profile-configs/`, and `restore-*`, `archive-*`, `catalog-*`
+transaction directories. A retained profile rollback in layout 2 uses a
+`profiles/` directory, not the snapshot member name `profiles-v4/`.
+All cooperating operations share the same creation
+lock. Layout 1 keeps the old lock and recovery names until migration commits;
+old snapshot member names are wire-format identifiers, not active paths.
+The staging copy removes the obsolete creation-lock file, never the live one,
+and refuses pending edits with either marker. Historical recovery data is
+preserved, not silently rewritten. The pinned legacy root controller still
+requires its `v5.5/launch-netns.sh` bridge; the final controller must use
+`app/core/launch-netns.sh` directly and the final installation must not deploy
+versioned compatibility directories. Release remains blocked.

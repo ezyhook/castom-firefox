@@ -32,7 +32,7 @@ def local_proxies():
 def export_profile(path,password,name,downloads=True):
     b.m.model().name_check(name)
     p=b.safe_destination(path)
-    b.need(HERE not in p.parents,'Destination cannot be inside v5.9')
+    b.need(HERE not in p.parents,'Destination cannot be inside the application transfer directory')
     info=b.updates.info()
     return b.create(p,password,selected=[name],archives=False,catalogues=False,settings=False,code=False,cache=True,downloads=downloads,components={'firefox':info})
 
@@ -79,7 +79,7 @@ def import_profile(path,password,original,name,proxy,port=None,expected=None):
     # Private staging under encrypted project home, outside managed profile root.
     base=b.backup_root(PROJECT);base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
     b.need(not base.stat().st_mode&0o077,'backups must be private (0700)')
-    stage=Path(tempfile.mkdtemp(prefix='.cf59-import-',dir=base))
+    stage=Path(tempfile.mkdtemp(prefix='.cf-import-',dir=base))
     final=b.m.ROOT/name
     try:
         result=b.read_snapshot(path,password,stage,'profiles-v4/'+original)

@@ -65,7 +65,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Службы: DNS {1} · Host {3} · NetNS {5}\nСессия: {7}': 'Services: DNS {1} · Host {3} · NetNS {5}\n'
                                                         'Session: {7}',
  'Архивировать профиль ': 'Archive profile ',
- 'Весь профиль и Downloads будут перемещены в archives-v4. Восстановление возможно под тем же именем.': 'The '
+ 'Весь профиль и Downloads будут перемещены в архив. Восстановление возможно под тем же именем.': 'The '
                                                                                                         'entire '
                                                                                                         'profile '
                                                                                                         'and '
@@ -74,7 +74,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
                                                                                                         'be '
                                                                                                         'moved '
                                                                                                         'to '
-                                                                                                        'archives-v4. '
+                                                                                                        'the archive. '
                                                                                                         'You '
                                                                                                         'can '
                                                                                                         'restore '

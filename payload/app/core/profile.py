@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +14,8 @@ from zoneinfo import ZoneInfo
 from dns_settings import settings
 
 HERE = Path(__file__).resolve().parent
-ROOT = ActivePaths(HERE.parent.parent).directory('profiles')
+PATHS = ActivePaths(HERE.parent.parent)
+ROOT = PATHS.directory('profiles')
 LEGACY = HERE.parent.parent / 'profiles'
 TEMPLATE = HERE / 'dns-template.json'
 
@@ -87,7 +89,8 @@ def profile_dir(name):
 
 def load(name):
     p = profile_dir(name)
-    require(not (p / '.v51-edit-pending').exists(), 'Interrupted edit: run v5.5/manage.py recover NAME')
+    require(not any(os.path.lexists(p / name) for name in ('.edit-pending', '.v51-edit-pending')),
+            'Interrupted edit: run app/core/manage.py recover NAME')
     c = validate(read_json(p / 'config.json'), name)
     check_port(c)
     require(read_json(p / 'sing-box-dns.json') == gateway(c), 'DNS configuration differs from managed template')
@@ -152,11 +155,14 @@ def create(args):
     ROOT.mkdir(mode=0o700, exist_ok=True)
     require(ROOT.resolve() == ROOT, 'profiles directory must not be a symlink')
     final = ROOT / args.name
-    with (ROOT / '.v4-create.lock').open('a') as lock:
+    with os.fdopen(os.open(ROOT / PATHS.creation_lock_name, os.O_CREAT | os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'a') as lock:
+        info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
+                info.st_nlink == 1 and not info.st_mode & 0o022, 'Unsafe profile creation lock')
         fcntl.flock(lock, fcntl.LOCK_EX)
         require(not final.exists() and not final.is_symlink(), 'Profile directory already exists; refusing overwrite')
         check_port(c)
-        tmp = Path(tempfile.mkdtemp(prefix='.v4-new-', dir=ROOT))
+        tmp = Path(tempfile.mkdtemp(prefix='.profile-new-', dir=ROOT))
         try:
             for sub in ('firefox', 'Downloads', '.config', '.cache', '.local/share', '.local/state'):
                 (tmp / 'home' / sub).mkdir(mode=0o700, parents=True, exist_ok=True)

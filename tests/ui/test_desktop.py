@@ -74,7 +74,7 @@ class DesktopTests(unittest.TestCase):
     def test_new_path_and_legacy_icons(self):
         self.sync()
         for icon in d.ICONS:
-            self.assertEqual(d.icon_path(self.data,icon).parent,self.data/'castom-firefox/desktop-icons/v562')
+            self.assertEqual(d.icon_path(self.data,icon).parent,self.data/'castom-firefox/desktop-icons')
             self.assertEqual(d.icon_path(self.data,icon).read_bytes(),d.legacy_png_path(self.data,icon).read_bytes())
         d.uninstall(self.project,self.data,self.icon_dir)
         for icon in d.ICONS: self.assertFalse(d.legacy_png_path(self.data,icon).exists())

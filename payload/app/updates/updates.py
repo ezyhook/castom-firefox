@@ -130,7 +130,7 @@ def validate_configs(binary):
             except ValueError: ip='192.0.2.1' # parser-only check, no bootstrap or connection
             ep={'kind':v['kind'],'host':v['host'],'ip':ip,'port':v['port'],'credentials':{'user':'probe','password':'probe'} if v['auth'] else None}
             dns,mode=settings(c); cfg=d.gateway_config(ep,c['gateway_port'],dns,mode)
-            with tempfile.TemporaryDirectory(prefix='cf57-check-') as td:
+            with tempfile.TemporaryDirectory(prefix='cf-update-check-') as td:
                 file=Path(td)/'gateway.json'; atomic(file,json.dumps(cfg).encode());
                 try: offline_sandbox.run(binary,'check',file,timeout=20)
                 except ValueError: raise ValueError('Candidate rejected configuration of '+path.parent.name) from None
@@ -240,7 +240,7 @@ def main():
                 out=prepare() if a.action=='prepare' else trial(a.profile)
         elif a.action=='runtimes': out=command('/usr/bin/flatpak','list','--user','--runtime','--columns=application,arch,branch,version,size')
         elif a.action=='firefox':
-            raise ValueError('Use v5.8/backup.py backup-update ARCHIVE.cfbackup to create a verified backup before updating Firefox')
+            raise ValueError('Use app/storage/backup.py backup-update ARCHIVE.cfbackup to create a verified backup before updating Firefox')
         else:
             from update_guard import guard
             with guard(exclusive=True): out=flatpak_update(a.action)

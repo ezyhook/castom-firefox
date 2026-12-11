@@ -141,6 +141,23 @@ class ActivePaths:
             raise ValueError('Unknown application preference')
         return self.directory('config')/name
 
+    @property
+    def creation_lock_name(self):
+        return '.create.lock' if self.version == 2 else '.v4-create.lock'
+
+    @property
+    def edit_marker_name(self):
+        return '.edit-pending' if self.version == 2 else '.v51-edit-pending'
+
+    @property
+    def profile_config_backups(self):
+        return self.directory('backups') / ('profile-configs' if self.version == 2 else 'v55-configs')
+
+    def restore_prefix(self, operation):
+        if operation not in ('restore', 'archive', 'catalog'):
+            raise ValueError('Unknown restore operation')
+        return ('' if self.version == 2 else 'v58-') + operation + '-'
+
     def require_legacy_admin(self):
         if self.version != 1:
             raise ValueError('Sing-box activation requires the new trusted runtime; unavailable in this candidate')

@@ -17,7 +17,7 @@ class BackupTests(unittest.TestCase):
     def test_wrong_password(self):
         self.make();out=self.root/'bad'
         with self.assertRaises((ValueError,tarfile.TarError,OSError)):b.extract(self.archive,'incorrect-password',out)
-        self.assertFalse(out.exists());self.assertFalse(list(self.root.glob('.cf58-extract-*')))
+        self.assertFalse(out.exists());self.assertFalse(list(self.root.glob('.cf-extract-*')))
     def test_tamper(self):
         self.make();v=bytearray(self.archive.read_bytes());v[len(v)//2]^=1;self.archive.write_bytes(v);out=self.root/'bad'
         with self.assertRaises((ValueError,tarfile.TarError,OSError)):b.extract(self.archive,PW,out)
@@ -33,7 +33,7 @@ class BackupTests(unittest.TestCase):
     def test_symlink_refused(self):
         (self.data/'link').symlink_to('/etc/passwd')
         with self.assertRaises(ValueError):self.make()
-        self.assertFalse(self.archive.exists());self.assertFalse(list(self.root.glob('.cf58-*')))
+        self.assertFalse(self.archive.exists());self.assertFalse(list(self.root.glob('.cf-backup-*')))
     def test_no_downloads(self):
         r=self.make(downloads=False);self.assertFalse(any('/Downloads' in s for s in r['entries']))
     def test_cache_option(self):

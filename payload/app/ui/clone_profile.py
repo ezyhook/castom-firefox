@@ -57,7 +57,7 @@ def clone(original,name,downloads=True):
         t.choose_port(model,c);b.m.validate_target(model,c)
         base=b.backup_root(project);base.mkdir(mode=0o700,exist_ok=True);b.owned(base,stat.S_ISDIR)
         b.need(not base.stat().st_mode&0o077,'backups must be private (0700)')
-        stage=Path(tempfile.mkdtemp(prefix='.cf5103-clone-',dir=base))
+        stage=Path(tempfile.mkdtemp(prefix='.cf-clone-',dir=base))
         try:
             target=stage/'new';target.mkdir(mode=0o700)
             b.owned(source/'home',stat.S_ISDIR);b.owned(source/'home/firefox',stat.S_ISDIR)

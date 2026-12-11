@@ -58,3 +58,14 @@
   installations remain unverified. No stable release is claimed.
 - GPL-3.0-only approved for original userspace code and GPL-2.0-or-later
   approved for original BPF source. Full license texts and scope documented.
+
+### CF-013 — version-neutral application paths (candidate)
+
+- Generate manager, profile and context-action commands using the canonical
+  application dispatcher rather than the versioned desktop bridge; remove
+  the version suffix from newly generated icon paths.
+- Use neutral creation locks, edit markers and backup transaction names in
+  layout 2; retain legacy lock identities until an actual migration.
+- Preserve the exact CF-012 source fingerprint for existing deployments.
+- Extend release review to report versioned paths; legacy controller bridge
+  removal and layout activation remain outstanding.

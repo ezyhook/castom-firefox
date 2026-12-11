@@ -44,7 +44,7 @@ class TransferTests(unittest.TestCase):
     def test_export_is_profile_only(self):
         r=self.export();self.assertEqual(t.profiles(r),['demo']);self.assertEqual({k.split('/')[0] for k in r['entries']},{'profiles-v4'});self.assertEqual(r['components']['firefox']['commit'],'c'*64);self.assertFalse(any('cache2' in k for k in r['entries']));self.assertEqual(self.arc.stat().st_mode&0o777,0o600)
     def test_real_cross_path_roundtrip(self):
-        self.export();self.make_profile(self.dst,'neighbor',1102,B);r=self.migrate();p=Path(r['path']);c=json.loads((p/'config.json').read_text());self.assertEqual(r['port'],1103);self.assertEqual(c['proxy_id'],B);self.assertEqual(c['dns'],PRESETS['Quad9']);self.assertEqual(c['ip_mode'],'ipv4');self.assertEqual(c['timezone'],'America/New_York');self.assertEqual((p/'home/firefox/places.sqlite').read_bytes(),b'fake sqlite fixture');self.assertEqual((p/'home/Downloads/example.txt').read_text(),'download');self.assertEqual((p/'home/firefox/user.js').read_text(),self.model.preferences(c,p/'home'));self.assertNotIn(str(self.src),(p/'home/firefox/user.js').read_text());self.assertTrue((self.src/'profiles-v4/demo/config.json').exists());self.assertEqual(set(self.cat.read()),{B});self.assertFalse(list((self.dst/'backups').glob('.cf59-import-*')))
+        self.export();self.make_profile(self.dst,'neighbor',1102,B);r=self.migrate();p=Path(r['path']);c=json.loads((p/'config.json').read_text());self.assertEqual(r['port'],1103);self.assertEqual(c['proxy_id'],B);self.assertEqual(c['dns'],PRESETS['Quad9']);self.assertEqual(c['ip_mode'],'ipv4');self.assertEqual(c['timezone'],'America/New_York');self.assertEqual((p/'home/firefox/places.sqlite').read_bytes(),b'fake sqlite fixture');self.assertEqual((p/'home/Downloads/example.txt').read_text(),'download');self.assertEqual((p/'home/firefox/user.js').read_text(),self.model.preferences(c,p/'home'));self.assertNotIn(str(self.src),(p/'home/firefox/user.js').read_text());self.assertTrue((self.src/'profiles-v4/demo/config.json').exists());self.assertEqual(set(self.cat.read()),{B});self.assertFalse(list((self.dst/'backups').glob('.cf-import-*')))
     def test_no_downloads(self):
         self.export(downloads=False);r=self.migrate();self.assertEqual(list((Path(r['path'])/'home/Downloads').iterdir()),[])
     def test_existing_name_no_overwrite(self):
@@ -63,7 +63,7 @@ class TransferTests(unittest.TestCase):
     def test_wrong_password(self):
         self.export()
         with self.project(self.dst),self.assertRaises(Exception):t.import_profile(self.arc,'wrong-password-123','demo','demo-copy',B)
-        self.assertFalse((self.dst/'profiles-v4/demo-copy').exists());self.assertFalse(list((self.dst/'backups').glob('.cf59-import-*')))
+        self.assertFalse((self.dst/'profiles-v4/demo-copy').exists());self.assertFalse(list((self.dst/'backups').glob('.cf-import-*')))
     def test_modified_archive(self):
         self.export();fp=t.ui.fingerprint(self.arc);self.arc.write_bytes(self.arc.read_bytes()+b'x')
         with self.assertRaisesRegex(ValueError,'Archive changed'):self.migrate(expected=fp)

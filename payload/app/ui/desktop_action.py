@@ -78,7 +78,7 @@ def main(argv):
     env=wayland_environment()
     if action=='downloads':
         downloads(name,env); return 0
-    if not (BACKEND/'client.py').is_file(): raise ValueError('v5.5 backend missing; run prepare-standalone.sh on a fresh machine')
+    if not (BACKEND/'client.py').is_file(): raise ValueError('Application backend missing; run the installer')
     if action!='start':
         result=subprocess.run(cmd,cwd=PROJECT,env=env,capture_output=True,text=True)
         if result.returncode: raise ValueError((result.stderr.strip() or result.stdout.strip() or 'Manager launch failed')[:4000])

@@ -149,13 +149,13 @@ def inspect(project):
     # activate it before the privileged runtime and data migration are ready.
     from project_paths import layout_version
     need(layout_version(project)==1,'Layout 2 migration is not enabled in this installer candidate')
-    current=rc2.M['payload']; legacy=rc2.M['legacy_payload']
-    files={rel:h.read_local(project/rel) for rel in set(current)|set(legacy) if rel!='VERSION'}
+    revisions=[rc2.M['payload'],rc2.M['legacy_payload'],*rc2.M.get('previous_payloads',[])]
+    files={rel:h.read_local(project/rel) for rel in set().union(*revisions) if rel!='VERSION'}
     def matches(expected):
         return all(files[rel] is not None and h.digest(files[rel][0])==digest
                    for rel,digest in expected.items() if rel!='VERSION') and all(
                    files[rel] is None for rel in set(files)-set(expected))
-    need(matches(current) or matches(legacy),'Unexpected installed source revision (modified or mixed payload)')
+    need(any(matches(revision) for revision in revisions),'Unexpected installed source revision (modified or mixed payload)')
     for rel,value in files.items():
         if value is None:continue
         want_exec=(HERE/'payload'/rel).stat().st_mode&0o100
@@ -246,8 +246,12 @@ def verify_desktop(project):
     spec=importlib.util.spec_from_file_location('cf_desktop_verify',source)
     mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
     base=mod.data_home();apps=base/'applications';marker=mod.owner(project)
-    bridge=project/'v5.6/desktop_action.py'
-    for path in (bridge,project/'app/ui/desktop_action.py',project/'app/ui/manager.py',project/'app/core/client.py'):
+    canonical=project/'app/ui/desktop_action.py'
+    command=shlex.split(mod.command(project,'manager'))
+    need(len(command)==3 and command[0]=='/usr/bin/python3' and command[2]=='manager','Unexpected manager command')
+    target=Path(command[1])
+    need(target in (canonical,project/'v5.6/desktop_action.py'),'Unexpected launcher target')
+    for path in (target,canonical,project/'app/ui/manager.py',project/'app/core/client.py'):
         baseline.safe_regular(path,os.getuid())
     wanted={mod.APP+'.desktop':mod.entry(project,base=base)}
     wanted.update({mod.PREFIX+n+'.desktop':mod.entry(project,n,base) for n in mod.profile_names(project)})
@@ -261,7 +265,7 @@ def verify_desktop(project):
         need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid(),'Unsafe desktop icon: '+str(path))
         need(path.read_bytes()==(source.parent/'icons'/(icon+'.png')).read_bytes(),'Unexpected desktop icon contents: '+str(path))
         print('PASS: desktop icon:',path)
-    print('PASS: launcher target:',bridge)
+    print('PASS: launcher target:',target)
     print('PASS: manager and',len(wanted)-1,'profile launcher paths verified')
     return len(wanted)-1
 

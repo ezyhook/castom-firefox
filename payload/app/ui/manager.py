@@ -236,7 +236,7 @@ class Manager(Gtk.Application):
             self.profile_dialog(p)
         elif action == 'archive':
             self.confirm(tr('Архивировать профиль ')+name+'?',
-                         tr('Весь профиль и Downloads будут перемещены в archives-v4. Восстановление возможно под тем же именем.'),
+                         tr('Весь профиль и Downloads будут перемещены в архив. Восстановление возможно под тем же именем.'),
                          lambda: self.maintenance('archive', name))
         elif action == 'delete':
             self.confirm_delete(name)

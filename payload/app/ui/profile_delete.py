@@ -54,7 +54,7 @@ def delete(m, action, token, confirmation):
         root = m.ROOT
     # Same lock order as maintenance and the normal session launcher.
     # idle() uses the privileged controller, never trusts the GUI snapshot.
-    with m.exclusive(name), m.Catalogue().locked(), m.lock(owned_directory(m.ROOT) / '.v4-create.lock'):
+    with m.exclusive(name), m.Catalogue().locked(), m.lock(owned_directory(m.ROOT) / ActivePaths(m.PROJECT).creation_lock_name):
         path = owned_directory(owned_directory(root) / token)
         m.verified_files(model, path, name)
         reject_mounts(path)

@@ -29,7 +29,7 @@ def read_profile(name):
         raise ValueError('Недопустимое имя профиля')
     result = run(['/usr/bin/python3', HERE / 'profile.py', 'inspect', name])
     if result.returncode:
-        raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Ошибка v4/profile.py')
+        raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Profile operation failed')
     value=json.loads(result.stdout); c=value['config']; dns,mode=settings(c)
     return dict(name=name,home=value['home'],gateway=c['gateway_port'],timezone=c['timezone'],
                 locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode)

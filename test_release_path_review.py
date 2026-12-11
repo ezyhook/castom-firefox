@@ -46,6 +46,7 @@ class Review(unittest.TestCase):
         self.assertTrue(any(kind == 'legacy-flatpak' and path.endswith('/project_paths.py') for kind, path, *_ in results))
         self.assertFalse(any(kind == 'fixed-home' and path.endswith('/check-platform.sh') for kind, path, *_ in results))
         self.assertFalse(any(path.startswith(('fixtures/', 'tests/')) for _, path, *_ in results))
+        self.assertTrue(any(kind=='versioned-path-review' and path.endswith('/daemon.py') for kind,path,*_ in results))
 
     def test_release_stays_blocked(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:

@@ -74,6 +74,22 @@ class Migration(unittest.TestCase):
             self.assertEqual(staged.stat().st_mode&0o777,0o700)
         self.unchanged()
 
+    def test_old_creation_lock_is_not_published(self):
+        old=self.file(self.project/'profiles-v4/.v4-create.lock',b'')
+        with self.prepare() as (staged,profiles,pending):
+            self.assertFalse((staged/'profiles/.v4-create.lock').exists())
+            self.assertTrue(old.is_file())
+        self.assertTrue(old.is_file())
+        self.unchanged()
+
+    def test_pending_edit_in_either_layout_is_refused(self):
+        for name in ('.v51-edit-pending','.edit-pending'):
+            marker=self.file(self.active/name,b'interrupted')
+            with self.assertRaisesRegex(ValueError,'Interrupted profile edit'):
+                with self.prepare():self.fail('unsafe source accepted')
+            self.assertTrue(marker.exists());marker.unlink()
+        self.unchanged()
+
     def test_cancel_does_not_change_source(self):
         with self.assertRaisesRegex(RuntimeError,'cancelled'):
             with self.prepare():raise RuntimeError('cancelled')

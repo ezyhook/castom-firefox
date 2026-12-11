@@ -41,7 +41,7 @@ def names(project):
         if not root.exists() and not root.is_symlink(): continue
         owned(root,stat.S_ISDIR)
         for p in sorted(root.iterdir()):
-            if p.name=='.v4-create.lock': continue
+            if folder == 'profiles-v4' and p.name == ActivePaths(project).creation_lock_name: continue
             need(not p.name.startswith('.'),'Unfinished profile operation: '+str(p))
             if folder=='archives-v4':
                 match=m.ID.fullmatch(p.name); need(match,'Invalid archive directory: '+str(p)); name=match[1]
@@ -63,7 +63,7 @@ def offline(extra=(),guard_held=False,ensure_dns=False):
         if ensure_dns or had_dns:
             stack.enter_context(DNSCatalogue().locked());had_dns=True
         m.directory(m.ROOT)
-        stack.enter_context(m.lock(m.ROOT/'.v4-create.lock'))
+        stack.enter_context(m.lock(m.ROOT/ActivePaths(PROJECT).creation_lock_name))
         need(before==names(PROJECT),'Profile list changed; retry')
         updates.all_idle()
         yield before
@@ -150,7 +150,7 @@ def password_bytes(password):
 def gpg_process(password, decrypt, source, target):
     # Passphrase via an anonymous pipe, not argv, environment, disk or shell.
     data=password_bytes(password)
-    with tempfile.TemporaryDirectory(prefix='cf58-gpg-') as home:
+    with tempfile.TemporaryDirectory(prefix='cf-gpg-') as home:
         r,w=os.pipe()
         try:
             os.write(w,data);os.close(w);w=-1
@@ -204,7 +204,7 @@ def safe_destination(path):
 
 def create(path,password,guard_held=False,locked_entries=None,**options):
     password_bytes(password);p=safe_destination(path);need(p.name.endswith('.cfbackup'),'Use .cfbackup extension')
-    fd,tmp=tempfile.mkstemp(prefix='.cf58-',dir=p.parent);tmp=Path(tmp)
+    fd,tmp=tempfile.mkstemp(prefix='.cf-backup-',dir=p.parent);tmp=Path(tmp)
     try:
         with (offline(guard_held=guard_held) if locked_entries is None else contextlib.nullcontext(locked_entries)) as entries,os.fdopen(fd,'wb') as f:
             fd=-1
@@ -286,7 +286,7 @@ def sync_tree(root):
 
 def extract(path,password,destination):
     p=safe_destination(destination)
-    stage=Path(tempfile.mkdtemp(prefix='.cf58-extract-',dir=p.parent))
+    stage=Path(tempfile.mkdtemp(prefix='.cf-extract-',dir=p.parent))
     try:
         result=read_snapshot(path,password,stage)
         # Directory rename is non-overwriting for nonempty dirs, but explicitly
@@ -323,11 +323,14 @@ def restore_profile(path,password,name,confirmation):
     model=m.model();model.name_check(name);need(confirmation==name,'Exact profile name confirmation required')
     backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
-    stage=Path(tempfile.mkdtemp(prefix='v58-restore-',dir=backups));keep=False
+    stage=Path(tempfile.mkdtemp(prefix=ActivePaths(PROJECT).restore_prefix('restore'),dir=backups));keep=False
     try:
         result=read_snapshot(path,password,stage,'profiles-v4/'+name)
         need(result.get('project')==str(PROJECT) and result.get('uid')==os.getuid(),'Different installation: use Extract, migration is not supported yet')
         source=stage/'profiles-v4'/name;need(source.is_dir(),'Profile absent from snapshot')
+        if ActivePaths(PROJECT).version == 2:
+            rename2(stage/'profiles-v4',stage/'profiles',1)
+            source=stage/'profiles'/name
         with offline(extra=(name,)):
             c=restore_managed(model,source,name,result);m.validate_target(model,c)
             need('proxy_id' in c,'Legacy profile needs migration first')
@@ -346,9 +349,9 @@ def restore_profile(path,password,name,confirmation):
 
 def rollback_profile(token,name,confirmation):
     model=m.model();model.name_check(name);need(confirmation==name,'Exact profile name confirmation required')
-    need(re.fullmatch(r'v58-restore-[a-z0-9_]{8}',token),'Invalid rollback directory ID')
+    need(re.fullmatch(re.escape(ActivePaths(PROJECT).restore_prefix('restore'))+r'[a-z0-9_]{8}',token),'Invalid rollback directory ID')
     stage=owned(backup_root()/token,stat.S_ISDIR)
-    source=backup_root()/token/'profiles-v4'/name
+    source=backup_root()/token/('profiles' if ActivePaths(PROJECT).version == 2 else 'profiles-v4')/name
     with offline(extra=(name,)):
         final=m.ROOT/name
         for p in (source,final):owned(p,stat.S_ISDIR);reject_mounts(p);m.verified_files(model,p,name)
@@ -362,7 +365,7 @@ def restore_archive(path,password,token,confirmation):
     name=match[1];model=m.model();model.name_check(name)
     backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
-    stage=Path(tempfile.mkdtemp(prefix='v58-archive-',dir=backups))
+    stage=Path(tempfile.mkdtemp(prefix=ActivePaths(PROJECT).restore_prefix('archive'),dir=backups))
     try:
         result=read_snapshot(path,password,stage,'archives-v4/'+token)
         need(result.get('project')==str(PROJECT) and result.get('uid')==os.getuid(),'Different installation: use Extract')
@@ -380,11 +383,16 @@ def restore_catalogues(path,password,confirmation):
     need(confirmation=='MERGE','Type MERGE to confirm non-destructive catalogue merge')
     backups=backup_root();backups.mkdir(mode=0o700,exist_ok=True);owned(backups,stat.S_ISDIR)
     need(backups.stat().st_mode&0o077==0,'backups must be private (0700)')
-    stage=Path(tempfile.mkdtemp(prefix='v58-catalog-',dir=backups));keep=False
+    stage=Path(tempfile.mkdtemp(prefix=ActivePaths(PROJECT).restore_prefix('catalog'),dir=backups));keep=False
     try:
         result=read_snapshot(path,password,stage,('proxy-catalog','dns-catalog'))
         need(result.get('project')==str(PROJECT) and result.get('uid')==os.getuid(),'Different installation: use Extract')
-        pairs=[(Catalogue(),Catalogue(stage/'proxy-catalog')), (DNSCatalogue(),DNSCatalogue(stage/'dns-catalog'))]
+        if ActivePaths(PROJECT).version == 2:
+            for old,new in (('proxy-catalog','proxies'),('dns-catalog','dns')):
+                if (stage/old).exists():rename2(stage/old,stage/new,1)
+            pairs=[(Catalogue(),Catalogue(stage/'proxies')), (DNSCatalogue(),DNSCatalogue(stage/'dns'))]
+        else:
+            pairs=[(Catalogue(),Catalogue(stage/'proxy-catalog')), (DNSCatalogue(),DNSCatalogue(stage/'dns-catalog'))]
         found=[(live,incoming) for live,incoming in pairs if (incoming.root/'catalog.json').is_file()]
         need(found,'No catalogues in backup')
         with offline(ensure_dns=any(isinstance(a,DNSCatalogue) for a,b in found)):

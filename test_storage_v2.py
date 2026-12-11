@@ -43,6 +43,9 @@ class Storage(unittest.TestCase):
         for name,relative in p.DIRECTORIES.items():
             self.assertEqual(paths.directory(name),self.project/'data'/relative)
         self.assertEqual(paths.setting('manager-state.json'),self.project/'data/config/manager-state.json')
+        self.assertEqual(paths.creation_lock_name,'.create.lock')
+        self.assertEqual(paths.edit_marker_name,'.edit-pending')
+        self.assertEqual(paths.profile_config_backups,self.project/'data/backups/profile-configs')
         with self.assertRaisesRegex(ValueError,'trusted runtime'):paths.require_legacy_admin()
 
     def test_bad_marker_never_falls_back(self):
@@ -86,6 +89,9 @@ class Storage(unittest.TestCase):
 
     def test_real_userspace_and_encrypted_snapshot(self):
         shutil.copytree(HERE/'payload',self.project,dirs_exist_ok=True)
+        # The new userspace must work without any legacy executable bridges.
+        for name in ('v5.5','v5.6'):
+            shutil.rmtree(self.project/name)
         marker(self.project)
         for key in ('profiles','archives','proxies','dns','config','backups','flatpak','deletion-stage','update-stage','icons'):
             path=p.ProjectPaths(self.project).directory(key)
@@ -98,7 +104,10 @@ project=Path(sys.argv[1]);data=project/'data';xdg=project.parent/'desktop-integr
 sys.path[:0]=[str(project/'app'/g) for g in ('ui','core','updates','storage','transfer')]
 import backend,manage,profile,proxies,dns_catalog,desktop_entries as d,ui_state,cf_i18n,updates as u,update_ui_backend as ub,backup as b,transfer as t
 assert backend.ROOT==manage.ROOT==profile.ROOT==data/'profiles'
-assert manage.ARCHIVE==data/'archives' and manage.BACKUPS==data/'backups/v55-configs'
+assert manage.ARCHIVE==data/'archives' and manage.BACKUPS==data/'backups/profile-configs'
+assert manage.CREATE_LOCK==profile.PATHS.creation_lock_name=='.create.lock'
+assert manage.MARKER==profile.PATHS.edit_marker_name=='.edit-pending'
+assert profile.PATHS.restore_prefix('restore')=='restore-'
 assert proxies.ROOT==data/'proxies' and dns_catalog.ROOT==data/'dns'
 assert ui_state.state_path()==data/'config/manager-state.json' and cf_i18n.state_path()==data/'config/language.json'
 assert u.preferences_path()==data/'config/update-preferences.json' and u.stage_dir()==data/'state/updates'
@@ -109,6 +118,8 @@ ident='a'*32;catalogue=proxies.Catalogue();catalogue.write({ident:dict(name='Dem
 args=argparse.Namespace(name='demo',timezone='Europe/Warsaw',locale='en_US.UTF-8',language='en-US',port=1105,proxy=ident)
 with patch.object(profile.subprocess,'check_output',return_value='en_US.utf8\n'):profile.create(args)
 c,home=profile.load('demo');assert home==data/'profiles/demo/home'
+assert (data/'profiles/.create.lock').is_file()
+assert not (data/'profiles/.v4-create.lock').exists()
 assert str(home/'Downloads') in (home/'firefox/user.js').read_text()
 assert catalogue.assigned(ident)==[('profiles-v4','demo')]
 assert backend.archives()==[] and d.profile_names(project)==['demo'] and ub.profiles()==['demo']
@@ -118,8 +129,12 @@ assert not (xdg/'castom-firefox').exists()
 manager=(xdg/'applications'/(d.APP+'.desktop')).read_text();entry=(xdg/'applications'/(d.PREFIX+'demo.desktop')).read_text()
 assert 'Icon='+str(data/'icons'/(d.APP+'.png')) in manager
 assert 'Icon='+str(data/'icons'/(d.ICONS[1]+'.png')) in entry
-assert 'Exec=/usr/bin/python3 '+str(project/'v5.6/desktop_action.py')+' start demo' in entry
-assert all(str(project/'v5.6/desktop_action.py')+' '+verb+' demo' in entry for verb in ('downloads','edit','status','stop'))
+assert 'Exec=/usr/bin/python3 '+str(project/'app/ui/desktop_action.py')+' start demo' in entry
+assert all(str(project/'app/ui/desktop_action.py')+' '+verb+' demo' in entry for verb in ('downloads','edit','status','stop'))
+assert 'v5.6/' not in manager+entry and 'v562' not in manager+entry
+import installer as staged_installer
+with patch.dict(os.environ,{'XDG_DATA_HOME':str(xdg)}):
+    assert staged_installer.verify_desktop(project)==1
 # Test private-store environment without running Flatpak or touching the host store.
 spec=importlib.util.spec_from_file_location('cf_fp',project/'app/core/private-flatpak.py');fp=importlib.util.module_from_spec(spec);spec.loader.exec_module(fp)
 store,env=fp.store_env();assert store==data/'flatpak' and env['FLATPAK_USER_DIR']==str(store)
@@ -152,6 +167,42 @@ assert backend.archives()==[token] and d.profile_names(project)==[]
 assert catalogue.assigned(ident)==[('archives-v4','demo')]
 with patch.object(manage,'validate_target'):manage.restore(profile,token)
 assert (home/'firefox/cookies.sqlite').read_bytes()==b'preserved browser data'
+# Actual edit and simulated failed edit use a neutral journal and recover the same files.
+profile_dir=home.parent;changed={**c,'browser_language':'en-GB'}
+with patch.object(manage,'validate_target'):
+    manage.replace_config(profile,profile_dir,c,changed)
+assert profile.load('demo')[0]==changed
+assert list((data/'backups/profile-configs').iterdir())
+real_atomic=manage.atomic; failed=[False]
+def fail_once(path,content,*args,**kwargs):
+    if path==profile_dir/'sing-box-dns.json' and not failed[0]:
+        failed[0]=True
+        assert (profile_dir/'.edit-pending').is_file()
+        raise OSError('simulated edit failure')
+    return real_atomic(path,content,*args,**kwargs)
+with patch.object(manage,'validate_target'),patch.object(manage,'atomic',side_effect=fail_once):
+    try:manage.replace_config(profile,profile_dir,changed,c)
+    except OSError as exc:assert 'simulated edit failure' in str(exc)
+    else:raise AssertionError('failure swallowed')
+assert failed[0] and profile.load('demo')[0]==changed
+assert not (profile_dir/'.edit-pending').exists()
+assert not (profile_dir/'.v51-edit-pending').exists()
+# Restore and rollback an actual encrypted snapshot; preserve current browser bytes.
+(home/'firefox/cookies.sqlite').write_bytes(b'current browser data')
+with patch.object(b,'offline',side_effect=lambda **kw:contextlib.nullcontext(b.names(project))),patch.object(manage,'validate_target'):
+    restored=b.restore_profile(backup,password,'demo','demo')
+    previous=Path(restored.split('PREVIOUS PROFILE: ')[1])
+    assert previous.parent.name=='profiles' and previous.parent.parent.name.startswith('restore-')
+    assert (previous/'home/firefox/cookies.sqlite').read_bytes()==b'current browser data'
+    assert (home/'firefox/cookies.sqlite').read_bytes()==b'preserved browser data'
+    b.rollback_profile(previous.parent.parent.name,'demo','demo')
+assert (home/'firefox/cookies.sqlite').read_bytes()==b'current browser data'
+assert profile.load('demo')[0]==changed
+# Catalogue restoration uses semantic directory names, not old snapshot roots.
+with patch.object(b,'offline',side_effect=lambda **kw:contextlib.nullcontext(b.names(project))):
+    b.restore_catalogues(backup,password,'MERGE')
+merged=next((data/'backups').glob('catalog-*'))
+assert (merged/'proxies/catalog.json').is_file() and not (merged/'proxy-catalog').exists()
 # No old root is recreated, including the legacy update stage.
 for old in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog','backups','deleted-v4','v5.7/stage'):
     assert not (project/old).exists(),old

@@ -22,9 +22,11 @@ PROJECT = HERE.parent.parent
 V4 = PROJECT / 'v4'
 ROOT = ActivePaths(PROJECT).directory('profiles')
 ARCHIVE = ActivePaths(PROJECT).directory('archives')
-BACKUPS = ActivePaths(PROJECT).directory('backups') / 'v55-configs'
+PATHS = ActivePaths(PROJECT)
+BACKUPS = PATHS.profile_config_backups
 FILES = ('config.json', 'sing-box-dns.json', 'home/firefox/user.js')
-MARKER = '.v51-edit-pending'
+MARKER = PATHS.edit_marker_name
+CREATE_LOCK = PATHS.creation_lock_name
 ID = re.compile(r'([a-z][a-z0-9-]{0,19})--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}')
 
 
@@ -108,7 +110,7 @@ def syncdir(path):
 
 def atomic(path, content, mode=0o600):
     require(path.parent.resolve() == path.parent and not path.is_symlink(), 'Unsafe destination: ' + str(path))
-    fd, temp = tempfile.mkstemp(prefix='.v51-', dir=path.parent)
+    fd, temp = tempfile.mkstemp(prefix='.profile-edit-', dir=path.parent)
     try:
         with os.fdopen(fd, 'wb') as f:
             os.fchmod(f.fileno(), mode)
@@ -128,7 +130,7 @@ def encoded(data):
 
 def verified_files(m, path, name, expected_home=None):
     require(path.is_dir() and path.resolve() == path, 'Unsafe profile directory')
-    require(not (path / MARKER).exists(), 'Interrupted edit: recover first')
+    require(not any(os.path.lexists(path / name) for name in ('.edit-pending', '.v51-edit-pending')), 'Interrupted edit: recover first')
     c = m.validate(json.loads(regular(path / FILES[0]).read_text()), name)
     require(json.loads(regular(path / FILES[1]).read_text()) == m.gateway(c), 'Managed DNS config differs')
     require(regular(path / FILES[2]).read_text() == m.preferences(c, ROOT / name / 'home' if expected_home is None else expected_home), 'Managed user.js differs')
@@ -152,10 +154,11 @@ def recover(path, name):
     token = marker.read_text().strip()
     require(ID.fullmatch(token) and ID.fullmatch(token)[1] == name, 'Invalid recovery marker')
     backup = BACKUPS / token
-    if not backup.is_dir():
-        backup = ActivePaths(PROJECT).directory('backups') / 'v54-configs' / token
-    if not backup.is_dir():
-        backup = ActivePaths(PROJECT).directory('backups') / 'v51-configs' / token
+    if PATHS.version == 1:
+        if not backup.is_dir():
+            backup = PATHS.directory('backups') / 'v54-configs' / token
+        if not backup.is_dir():
+            backup = PATHS.directory('backups') / 'v51-configs' / token
     for rel in FILES:
         atomic(path / rel, regular(backup / rel).read_bytes())
     marker.unlink()
@@ -252,7 +255,7 @@ def main():
             validate_target(m,c)
             m.create(args)
             return
-        with lock(ROOT / '.v4-create.lock'):
+        with lock(ROOT / CREATE_LOCK):
             maintenance(m,args,name)
 
 def maintenance(m,args,name):

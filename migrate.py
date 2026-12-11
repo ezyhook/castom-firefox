@@ -41,8 +41,9 @@ def verify_tree(project,name):
     p=project/name
     if not p.exists() and not p.is_symlink(): return False
     actual=entries(p)
-    legacy={k[len(name)+1:]:v for k,v in M['legacy_payload'].items() if k.startswith(name+'/')}
-    need(actual in (expected_tree(name),legacy),'Existing tree is not a known source revision: '+name)
+    previous=[{k[len(name)+1:]:v for k,v in revision.items() if k.startswith(name+'/')}
+              for revision in (M['legacy_payload'],*M.get('previous_payloads',[]))]
+    need(actual in (expected_tree(name),*previous),'Existing tree is not a known source revision: '+name)
     return True
 
 def inspect(project,allow_damaged_trees=False):
