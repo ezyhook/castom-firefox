@@ -86,7 +86,7 @@
     "app/core/launch-netns.sh": "e80e59909a193ab244cf59f516025583ef6ac1b46b9d943cc50e4844264297dc",
     "app/core/manage.py": "a1a40eaf8f6ccda323a91ea5c3f1b662fc61e78e74c642cfbe74f1e38b2b21b9",
     "app/core/private-flatpak.py": "509081dead06e496bc8fadc7f4e7b43ea9040c468632ae184ad3dae838ad3247",
-    "app/core/profile.py": "df188a0235cc63b8e69ee4c570617b3b0cfafeaffbcc93e9c362d657ea90a673",
+    "app/core/profile.py": "98a7fcae4a38dc16768ee6d579e402ce51dee079e5ee959ea0240773f56e4f76",
     "app/core/project_paths.py": "be3d7d7703fe758c86b63863a1b0e432541c6e8ffe2472c56f34345f95316194",
     "app/core/proxies.py": "4816d59b3cf0b22072e3c80cf553cdb5d54b0f4dbcce25fcfed38e812e478c26",
     "app/core/proxy_manager.py": "daeb6a3e8bf268e46293c9d70fa6bc785d6b6e090ef2bcc10f567789d2b1792e",
