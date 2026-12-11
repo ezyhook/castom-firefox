@@ -23,7 +23,7 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': '84e422bc25051eb415faf3f276bd03484f164f17bb10a0535af1c2815e01c5fd', 'daemon.py': '0d4bed1c33064f645e68f94a4e9bfb95c1b4cbed119fa08bdef20ed40f0919a0', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': 'ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'}
+RUNTIME_PINS={'admin.py': '84e422bc25051eb415faf3f276bd03484f164f17bb10a0535af1c2815e01c5fd', 'daemon.py': 'af46e109910dd26d61e5f6f9c5854ddd134b357093535a8289af04c273f0099c', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': 'ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'}
 BOOTSTRAP_PIN='ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
@@ -246,7 +246,7 @@ def verify_runtime(project,uid,digest):
     unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
     runtime_unit_selected(unit)
     bootstrap.verify_materialized(record,artifacts)
-    api(uid,dict(RUNTIME_EXPECTED,active_sha256=digest,previous_sha256=record['previous']))
+    api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=digest,previous_sha256=record['previous']))
     print('PASS: layout-2 systemd authorization, protected runtime and controller API')
 
 

@@ -741,11 +741,18 @@ class Broker:
             raise
 
     def dispatch(self, req):
+        require(type(req) is dict, 'Invalid request')
+        if req.get('op') != 'ping':
+            require(req.get('project') == str(self.project)
+                    and type(req.get('storage_layout')) is int
+                    and req['storage_layout'] == 2, 'Controller project or layout mismatch')
+            req = {key: value for key, value in req.items()
+                   if key not in ('project', 'storage_layout')}
         op, name = validate(req)
         if op == 'ping':
             trust=json.loads(TRUST.read_text())
             require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
-            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
+            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
         if op == 'idle':
             idle(name)
             return 'PASS: idle'

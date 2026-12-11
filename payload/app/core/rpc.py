@@ -3,11 +3,13 @@ import json
 import os
 import socket
 import struct
+from pathlib import Path
+from project_paths import layout_version
 
 SOCKET = '/run/castom-firefoxd/control.sock'
 
 
-def call(op, **kwargs):
+def exchange(op, **kwargs):
     if os.getuid() == 0:
         raise ValueError('Run client as normal user')
     request = (json.dumps(dict(op=op, **kwargs))+'\n').encode()
@@ -31,3 +33,25 @@ def call(op, **kwargs):
     if not reply.get('ok'):
         raise ValueError(reply.get('error','Controller refused request'))
     return reply['result']
+
+
+def identity(status, project, layout, uid):
+    """Check compatibility; legacy responses have no explicit layout field."""
+    if (not isinstance(status, dict) or status.get('version') != '5.5'
+            or status.get('uid') != uid or status.get('storage_layout', 1) != layout):
+        raise ValueError('Controller API, UID or storage layout mismatch')
+    if layout == 2 and (status.get('project') != str(project)
+                        or status.get('updates') != 'runtime'):
+        raise ValueError('Controller project or runtime mismatch')
+
+
+def call(op, **kwargs):
+    project = Path(__file__).resolve().parents[2]
+    layout = layout_version(project)
+    status = exchange('ping')
+    identity(status, project, layout, os.getuid())
+    if op == 'ping':
+        return status
+    if layout == 2:
+        return exchange(op, **kwargs, project=str(project), storage_layout=2)
+    return exchange(op, **kwargs)

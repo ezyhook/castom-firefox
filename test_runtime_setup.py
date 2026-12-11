@@ -140,10 +140,13 @@ class RuntimeSetup(unittest.TestCase):
         trust=folder/'trust.json';record=runtime.build_record(self.project,self.uid,SETUP.RUNTIME_PINS,self.digest)
         trust.write_bytes(runtime.canonical(record))
         with patch.object(daemon,'TRUST',trust):status=broker.dispatch({'op':'ping'})
+        self.assertEqual(status['project'],str(self.project))
+        for req in ({'op':'idle','name':'demo'}, {'op':'idle','name':'demo','project':'/foreign','storage_layout':2}, {'op':'idle','name':'demo','project':str(self.project),'storage_layout':1}):
+            with self.assertRaisesRegex(ValueError,'project or layout mismatch'):broker.dispatch(req)
         for key,value in SETUP.RUNTIME_EXPECTED.items():self.assertEqual(status[key],value)
         self.assertEqual(status['active_sha256'],self.digest);self.assertIsNone(status['previous_sha256'])
         with patch.object(daemon,'validate',return_value=('probe-update','demo')),patch.object(daemon,'update_lock') as lock,patch.object(broker,'start',return_value='ok') as start:
-            self.assertEqual(broker.dispatch({}),'ok');lock.assert_called_once();start.assert_called_once_with('demo',{},trial=True)
+            self.assertEqual(broker.dispatch({'op':'probe-update','project':str(self.project),'storage_layout':2}),'ok');lock.assert_called_once();start.assert_called_once_with('demo',{'op':'probe-update'},trial=True)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
