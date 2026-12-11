@@ -288,7 +288,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 candidate (application 6.0-rc3)')
     g=p.add_mutually_exclusive_group(required=False)
-    for opt in ('plan','data-plan','install','prepare-fresh','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
+    for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
     p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
@@ -305,6 +305,14 @@ def main():
         for command in commands:print(shlex.join(command),flush=True)
         need(input('Install listed packages (Arch: full system upgrade)? Type INSTALL: ')=='INSTALL','Cancelled')
         for command in commands:subprocess.run(command,check=True)
+        return
+    if a.action=='activate-fresh':
+        import fresh_activate
+        need(a.project is not None and a.sha256 is not None and a.binary is None,
+             '--activate-fresh requires --project and --sha256, not --binary')
+        project=project_path(a.project)
+        need(input('Activate prepared layout-2 deployment? Type ACTIVATE: ')=='ACTIVATE','Cancelled')
+        fresh_activate.activate(project,a.sha256)
         return
     if a.action=='prepare-fresh':
         import fresh_install
