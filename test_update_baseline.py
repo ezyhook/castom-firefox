@@ -182,5 +182,64 @@ assert other.read_bytes()==data
 ''')
 
 
+    def test_automatic_trial_without_profiles(self):
+        self.run_case(r'''
+from proxies import Catalogue
+import rpc
+import endpoint
+ident='a'*32
+item=dict(name='Local',kind='SOCKS5',host='127.0.0.1',
+          port=1096,auth=False,secret_id=None)
+Catalogue().write({ident:item})
+ep=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',
+        port=1096,credentials=None)
+with patch.object(endpoint,'prepare',return_value=ep) as prepare, \
+     patch.object(u,'command',return_value='LISTEN'), \
+     patch.object(rpc,'call',return_value='PASS') as call:
+    assert u.automatic_trial()=='PASS'
+    prepare.assert_called_once_with(item,None)
+    call.assert_called_once_with('probe-auto',endpoint=ep)
+assert not any((project/'data/profiles').iterdir())
+''')
+
+    def test_automatic_trial_without_proxy_refused(self):
+        self.run_case(r'''
+import rpc
+with patch.object(rpc,'call') as call:
+    try:u.automatic_trial()
+    except ValueError as exc:assert 'Configure a proxy' in str(exc)
+    else:raise AssertionError('Missing proxy accepted')
+    call.assert_not_called()
+''')
+
+    def test_automatic_trial_closed_local_port_refused(self):
+        self.run_case(r'''
+from proxies import Catalogue
+import rpc
+Catalogue().write({'a'*32:dict(name='Local',kind='SOCKS5',
+    host='127.0.0.1',port=1096,auth=False,secret_id=None)})
+with patch.object(u,'command',return_value=''),patch.object(rpc,'call') as call:
+    try:u.automatic_trial()
+    except ValueError as exc:assert 'No usable configured proxy' in str(exc)
+    else:raise AssertionError('Closed port accepted')
+    call.assert_not_called()
+''')
+
+    def test_automatic_trial_rpc_failure_not_retried(self):
+        self.run_case(r'''
+from proxies import Catalogue
+import rpc
+Catalogue().write({ident:dict(name=ident,kind='SOCKS5',
+    host='127.0.0.1',port=port,auth=False,secret_id=None)
+    for ident,port in [('a'*32,1096),('b'*32,1099)]})
+with patch.object(u,'command',return_value='LISTEN'), \
+     patch.object(rpc,'call',side_effect=ValueError('fixture RPC failure')) as call:
+    try:u.automatic_trial()
+    except ValueError as exc:assert 'fixture RPC failure' in str(exc)
+    else:raise AssertionError('Failed RPC accepted')
+    call.assert_called_once()
+''')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
