@@ -141,6 +141,13 @@ class RuntimeSetup(unittest.TestCase):
         trust.write_bytes(runtime.canonical(record))
         with patch.object(daemon,'TRUST',trust):status=broker.dispatch({'op':'ping'})
         self.assertEqual(status['project'],str(self.project))
+        ep=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None)
+        req=dict(op='probe-auto',endpoint=ep)
+        self.assertEqual(daemon.validate(req),('probe-auto',None))
+        with self.assertRaises(ValueError):daemon.validate(dict(req,name='demo'))
+        with patch.object(daemon,'update_lock') as lock,patch.object(broker,'automatic_probe',return_value='ok') as probe:
+            self.assertEqual(broker.dispatch(dict(req,project=str(self.project),storage_layout=2)),'ok')
+            lock.assert_called_once();probe.assert_called_once_with(req)
         for req in ({'op':'idle','name':'demo'}, {'op':'idle','name':'demo','project':'/foreign','storage_layout':2}, {'op':'idle','name':'demo','project':str(self.project),'storage_layout':1}):
             with self.assertRaisesRegex(ValueError,'project or layout mismatch'):broker.dispatch(req)
         for key,value in SETUP.RUNTIME_EXPECTED.items():self.assertEqual(status[key],value)

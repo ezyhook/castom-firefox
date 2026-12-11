@@ -127,9 +127,13 @@ def gateway_config(ep, gateway, dns=None, ip_mode="dual"):
 def validate(req):
     require(type(req) is dict, 'Invalid request')
     op = req.get('op')
-    require(op in ('ping', 'start', 'stop', 'status', 'idle', 'journal', 'session', 'probe-update'), 'Unknown operation')
+    require(op in ('ping', 'start', 'stop', 'status', 'idle', 'journal', 'session', 'probe-update', 'probe-auto'), 'Unknown operation')
     if op == 'ping':
         require(set(req) == {'op'}, 'Unexpected fields')
+        return op, None
+    if op == 'probe-auto':
+        require(set(req) == {'op', 'endpoint'}, 'Unexpected automatic probe fields')
+        endpoint(req['endpoint'])
         return op, None
     name = safe_name(req.get('name'))
     keys = {'op', 'name'}
@@ -740,6 +744,35 @@ class Broker:
                     self.remove_run(name)
             raise
 
+    def automatic_probe(self, req):
+        """Use a disposable controller session, never a browser profile."""
+        import secrets
+        all_idle()
+        PROOF.unlink(missing_ok=True)
+        name = 'probe-' + secrets.token_hex(6)
+        require(not ns_exists(name) and not (RUNS/name).exists()
+                and not pin_for(name).exists(), 'Probe identity already exists')
+        require(not os.path.lexists(self.project/'data/profiles'/name),
+                'Probe identity collides with profile')
+        ep = endpoint(req['endpoint'])
+        gateway = next((p for p in range(1101,1200)
+                        if p != ep['port'] and not listener(p)), None)
+        require(gateway is not None, 'No free test gateway port')
+        try:
+            result = self.start(name, dict(endpoint=ep, gateway=gateway,
+                                dns=_dns.PRESETS['Cloudflare'], ip_mode='ipv4'), trial=True)
+            require(not (RUNS/name).exists() and not pids(name)
+                    and not pin_for(name).exists(), 'Incomplete probe cleanup')
+            if ns_exists(name):
+                cmd('ip','netns','delete',ns(name))
+            require(not ns_exists(name), 'Probe namespace still exists')
+            return result
+        except BaseException:
+            PROOF.unlink(missing_ok=True)
+            if not (RUNS/name).exists() and not pin_for(name).exists() and ns_exists(name) and not pids(name):
+                cmd('ip','netns','delete',ns(name))
+            raise
+
     def dispatch(self, req):
         require(type(req) is dict, 'Invalid request')
         if req.get('op') != 'ping':
@@ -753,6 +786,9 @@ class Broker:
             trust=json.loads(TRUST.read_text())
             require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
             return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
+        if op == 'probe-auto':
+            with update_lock():
+                return self.automatic_probe(req)
         if op == 'idle':
             idle(name)
             return 'PASS: idle'
