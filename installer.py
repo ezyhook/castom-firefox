@@ -288,7 +288,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 candidate (application 6.0-rc3)')
     g=p.add_mutually_exclusive_group(required=False)
-    for opt in ('plan','data-plan','install','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
+    for opt in ('plan','data-plan','install','prepare-fresh','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
     p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
@@ -305,6 +305,13 @@ def main():
         for command in commands:print(shlex.join(command),flush=True)
         need(input('Install listed packages (Arch: full system upgrade)? Type INSTALL: ')=='INSTALL','Cancelled')
         for command in commands:subprocess.run(command,check=True)
+        return
+    if a.action=='prepare-fresh':
+        import fresh_install
+        need(a.project is not None, '--prepare-fresh requires an explicit --project')
+        project=project_path(a.project)
+        need(input('Prepare separate layout-2 deployment? Type PREPARE: ')=='PREPARE','Cancelled')
+        fresh_install.prepare(project,a.binary,a.sha256)
         return
     if a.action in ('plan','install'):
         import universal
