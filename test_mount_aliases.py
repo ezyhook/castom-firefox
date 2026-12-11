@@ -85,6 +85,31 @@ class MountAliases(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsupported private mount path'):
             plan(['/home/alice'], mounts)
 
+    def test_namespace_handles_preserve_mount_ids_and_do_not_break_private_masks(self):
+        mounts = table('2 1 8:2 / /mnt/home rw - ext4 /dev/crypt rw',
+                       '3 1 0:4 net:[4026533578] /run/netns/castom-firefox4-demo rw - nsfs nsfs rw',
+                       '4 1 0:4 net:[4026533578] /run/netns/castom-firefox4-demo rw - nsfs nsfs rw',
+                       '5 1 0:4 mnt:[4026533579] /run/snapd/ns/example.mnt rw - nsfs nsfs rw')
+        self.assertEqual({m.id for m in mounts}, {1,2,3,4,5})
+        self.assertEqual(mounts[2].root, Path('net:[4026533578]'))
+        self.assertEqual(plan(['/mnt/home/alice'], mounts), {'/mnt/home'})
+        self.assertTrue(D.same_filesystem(mounts[2], mounts[3]))
+        self.assertFalse(D.same_filesystem(mounts[2], mounts[4]))
+
+    def test_private_namespace_handle_alias_is_not_ignored(self):
+        mounts = table('2 1 0:4 net:[4026533578] /home/alice/private-net rw - nsfs nsfs rw',
+                       '3 1 0:4 net:[4026533578] /srv/alias rw - nsfs nsfs rw',
+                       '4 1 0:4 net:[4026533579] /srv/unrelated rw - nsfs nsfs rw')
+        self.assertEqual(plan(['/home/alice'], mounts), {'/home/alice', '/srv/alias'})
+
+    def test_only_recognized_nsfs_handles_may_have_non_path_roots(self):
+        for row in ('2 1 8:1 net:[123] /srv/alias rw - ext4 /dev/root rw',
+                    '2 1 0:4 net:[bad] /srv/alias rw - nsfs nsfs rw',
+                    '2 1 0:4 net:[123] relative rw - nsfs nsfs rw',
+                    '2 1 0:4 ../net:[123] /srv/alias rw - nsfs nsfs rw'):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, 'Invalid mount coordinate'):
+                table(row)
+
     def test_invalid_mount_table_refused(self):
         for text in ('', '1 0 8:1 /relative / rw ext4 /dev/root rw',
                      '1 0 bad / / rw - ext4 /dev/root rw', ROOT+ROOT):

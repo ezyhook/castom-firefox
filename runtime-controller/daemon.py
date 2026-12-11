@@ -331,8 +331,17 @@ def mount_table(text=None):
         return re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), value)
     def absolute(value):
         p = Path(decode(value))
-        require(p.is_absolute() and '..' not in p.parts, 'Invalid mount coordinate')
+        require(p.is_absolute() and '..' not in p.parts, 'Invalid mount coordinate: ' + repr(value))
         return p
+    def mount_root(value, fs):
+        # Linux nsfs show_path emits opaque namespace inode identities, not
+        # directory coordinates. Preserve the identity and mount ID; accept
+        # non-path roots only for recognized nsfs handles.
+        if fs == 'nsfs' and re.fullmatch(
+                r'(?:cgroup|ipc|mnt|net|pid|pid_for_children|time|time_for_children|user|uts):\[[0-9]+\]',
+                value):
+            return Path(value)
+        return absolute(value)
     result = []
     for line in text.splitlines():
         fields = line.split()
@@ -341,7 +350,7 @@ def mount_table(text=None):
         require(sep >= 6 and len(fields) == sep + 4 and
                 re.fullmatch(r'[0-9]+:[0-9]+', fields[2]), 'Invalid mountinfo record')
         result.append(Mount(int(fields[0]), int(fields[1]), fields[2],
-                            absolute(fields[3]), absolute(fields[4]),
+                            mount_root(fields[3], fields[sep+1]), absolute(fields[4]),
                             fields[sep+1], decode(fields[sep+2])))
     require(any(m.point == Path('/') for m in result) and
             len({m.id for m in result}) == len(result), 'Incomplete mount table')
@@ -355,6 +364,10 @@ def below(path, parent):
 def same_filesystem(a, b):
     if a.fs != b.fs:
         return False
+    # Namespace handles have no directory tree. Only the same opaque
+    # inode identity can alias another handle on that filesystem.
+    if a.fs == 'nsfs' and (not a.root.is_absolute() or not b.root.is_absolute()):
+        return a.device == b.device and a.root == b.root
     if a.device == b.device:
         return True
     # Btrfs subvolumes can have distinct anonymous device numbers on a
