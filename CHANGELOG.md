@@ -17,6 +17,9 @@
   without overwriting existing files, and recognize a verified live parent.
   Recover exact interrupted initial staging. Reserve `/data/` in Git ignore rules;
   RC3 data paths are unchanged pending a separate migration.
+- CF-009: resync manager and profile desktop entries on a verified existing
+  RC3 installation; verify every generated launcher and its absolute icon and
+  command paths after synchronization.
 - Keep the entire RC3 application payload and manifest unchanged.
 
 ## 6.0-rc3 (pre-release)

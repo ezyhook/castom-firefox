@@ -251,6 +251,48 @@ class Universal(unittest.TestCase):
             self.assertEqual(args[-1],u.ASSET_URL)
             extract.assert_called_once_with(self.project/u.ASSET_NAME,self.project)
 
+    def test_installed_syncs_desktop_after_controller_verification(self):
+        i.fresh(self.project);(self.project/i.MARK).unlink()
+        events=[]
+        with patch.object(u,'environment',return_value=ENV),patch.object(u,'preflight'),patch.object(u,'controller_state',return_value='existing'),patch.object(i,'live_check'),patch.object(i.h,'lock',return_value=contextlib.nullcontext()),patch.object(i.rc2,'idle'),patch.object(u.subprocess,'run',side_effect=lambda *a,**kw:events.append('verify')),patch.object(i,'desktop',side_effect=lambda *a:events.append(a)):
+            u.install(self.project)
+        self.assertEqual(events,['verify','verify',(self.project,'sync')])
+
+    def test_installed_plan_does_not_sync_desktop(self):
+        i.fresh(self.project);(self.project/i.MARK).unlink()
+        with patch.object(u,'environment',return_value=ENV),patch.object(u,'preflight'),patch.object(u,'controller_state',return_value='existing'),patch.object(u.subprocess,'run') as command,patch.object(i,'desktop') as desktop:
+            u.install(self.project,plan=True)
+            command.assert_not_called();desktop.assert_not_called()
+
+    def test_installed_rejects_foreign_controller_before_sync(self):
+        i.fresh(self.project);(self.project/i.MARK).unlink()
+        with patch.object(u,'environment',return_value=ENV),patch.object(u,'preflight'),patch.object(u,'controller_state',return_value='existing'),patch.object(i,'live_check'),patch.object(u.subprocess,'run',side_effect=ValueError('wrong project')),patch.object(i,'desktop') as desktop:
+            with self.assertRaisesRegex(ValueError,'wrong project'):u.install(self.project)
+            desktop.assert_not_called()
+
+    def test_desktop_manager_and_all_profile_paths(self):
+        i.fresh(self.project)
+        for name in ('demo','us-copy'):
+            profile=self.project/'profiles-v4'/name;profile.mkdir();(profile/'config.json').write_text('{}')
+        base=self.project.parent/'xdg-data'
+        with patch.dict(os.environ,{'XDG_DATA_HOME':str(base)}):
+            i.desktop(self.project,'sync')
+            apps=base/'applications';prefix='io.github.castomfirefox.'
+            bridge=str(self.project/'v5.6/desktop_action.py')
+            manager=apps/(prefix+'Manager.desktop')
+            self.assertIn('Exec=/usr/bin/python3 '+bridge+' manager\n',manager.read_text())
+            for name in ('demo','us-copy'):
+                profile=apps/(prefix+'Profile-'+name+'.desktop');text=profile.read_text()
+                for verb in ('start','downloads','edit','status','stop'):
+                    self.assertIn('Exec=/usr/bin/python3 '+bridge+' '+verb+' '+name+'\n',text)
+                self.assertIn('Icon='+str(base/'castom-firefox/desktop-icons/v562'/(prefix+'Profile.png'))+'\n',text)
+            self.assertEqual(i.verify_desktop(self.project),2)
+            manager.write_text(manager.read_text().replace(bridge,'/wrong/path.py'))
+            with self.assertRaisesRegex(ValueError,'Unexpected desktop entry'):i.verify_desktop(self.project)
+            i.desktop(self.project,'sync')
+            (base/'castom-firefox/desktop-icons/v562'/(prefix+'Profile.png')).unlink()
+            with self.assertRaises(FileNotFoundError):i.verify_desktop(self.project)
+
     def test_finish_requires_verified_project(self):
         i.fresh(self.project)
         with patch.object(u,'environment',return_value=ENV),patch.object(u,'preflight'),patch.object(u,'controller_state',return_value='existing'),patch.object(i,'live_check'),patch.object(u.subprocess,'run',side_effect=ValueError('wrong project')),patch.object(i,'desktop') as desktop:

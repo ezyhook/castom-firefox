@@ -138,7 +138,7 @@ def report(env, project, action):
     if 'hyprland' in env['desktop'].lower():
         print('NOTE: Hyprland may require a separately configured Secret Service and directory handler.')
     if action in ('installed','legacy','finish'):print('Controller ownership will be verified before any desktop writes.')
-    if action=='finish':print('Existing fresh controller: verify ownership and finish or resync desktop integration.')
+    if action in ('installed','finish'):print('Verify ownership and resync manager/profile desktop integration.')
     if action in ('fresh','resume'):
         print('Package manager:', 'APT' if env['distro']=='ubuntu' else 'Pacman')
         if env['distro']=='arch':print('Arch package installation includes a full system upgrade.')
@@ -256,8 +256,9 @@ def install(project, binary=None, digest=None, plan=False):
         stages.live_check(project)
         subprocess.run(root_command('verify',project),check=True)
         print('PASS: existing deployment verified; no automatic upgrade performed')
-        if action=='finish':
-            need(input('Finish/sync desktop integration? Type INSTALL: ')=='INSTALL','Cancelled')
+        if action in ('installed','finish'):
+            if action=='finish':
+                need(input('Finish/sync desktop integration? Type INSTALL: ')=='INSTALL','Cancelled')
             with stages.h.lock():
                 stages.rc2.idle(project)
                 stages.inspect(project)

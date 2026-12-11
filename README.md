@@ -274,9 +274,14 @@ XDG launchers and verifies the controller's actual project and user. The same
 `--install` action can be rerun after an interrupted Flatpak or desktop step;
 state is revalidated from actual files and controller state, not a trusted flag
 in a progress log. An unknown or partial privileged deployment requires manual
-review. On an existing migrated RC2/RC3 project, the default action verifies it
-without automatically changing its version or code. Use explicit `--upgrade`
-for the existing RC2-to-RC3 migration.
+review. On an existing migrated RC3 project, the default action verifies the
+controller and resynchronizes the manager and all profile launchers without
+changing the installed version or code. Close the manager and isolated browsers
+before running it. Launchers are written to the current user's XDG applications
+directory and checked against the live project's physical path, including every
+profile action and the installed PNG icons. No dock favorites or compositor
+settings are modified. Use explicit `--upgrade` for the existing RC2-to-RC3
+migration.
 
 On Arch, any required package installation is a full `pacman -Syu --needed`
 transaction. The orchestrator exits with status 75 after the transaction; reboot
