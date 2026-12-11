@@ -6,19 +6,18 @@ from pathlib import Path
 import pwd
 import re
 import stat
+from project_paths import ProjectPaths, SETTINGS
 
 # On-disk destinations only. Archive member names are a separate wire format.
 DIRECTORIES = (
-    ('profiles', 'profiles-v4', 'profiles'),
-    ('archives', 'archives-v4', 'archives'),
-    ('deletion-stage', 'deleted-v4', 'state/deleted'),
-    ('proxies', 'proxy-catalog', 'proxies'),
-    ('dns', 'dns-catalog', 'dns'),
-    ('backups', 'backups', 'backups'),
-    ('update-stage', 'v5.7/stage', 'state/updates'),
+    ('profiles', 'profiles-v4'),
+    ('archives', 'archives-v4'),
+    ('deletion-stage', 'deleted-v4'),
+    ('proxies', 'proxy-catalog'),
+    ('dns', 'dns-catalog'),
+    ('backups', 'backups'),
+    ('update-stage', 'v5.7/stage'),
 )
-SETTINGS = ('manager-state.json', 'layout-state.json', 'language.json',
-            'update-preferences.json')
 
 @dataclass(frozen=True)
 class Entry:
@@ -36,13 +35,12 @@ def entries(project, home=None, config=None):
         if not config.is_absolute():
             config = Path.home()/'.config'
     config = Path(config)
-    data = project/'data'
-    result = [Entry(name, project/old, data/new) for name, old, new in DIRECTORIES]
-    result += [Entry('flatpak', home/'.local/share/castom-firefox/flatpak', data/'flatpak')]
-    result += [Entry(name, config/'castom-firefox'/name, data/'config'/name, False)
+    layout = ProjectPaths(project)
+    result = [Entry(name, project/old, layout.directory(name)) for name, old in DIRECTORIES]
+    result += [Entry('flatpak', home/'.local/share/castom-firefox/flatpak', layout.directory('flatpak'))]
+    result += [Entry(name, config/'castom-firefox'/name, layout.setting(name), False)
                for name in SETTINGS]
-    result += [Entry('install-marker', project/'fresh-install.json',
-                     data/'state/install/fresh-install.json', False)]
+    result += [Entry('install-marker', project/'fresh-install.json', layout.fresh_marker, False)]
     return result
 
 

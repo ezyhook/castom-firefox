@@ -22,6 +22,13 @@
   command paths after synchronization.
 - CF-010: document the full data layout audit, add a read-only `--data-plan`
   inventory and exclude legacy/deletion data from Git. No migration yet.
+- CF-011: adopt the project-relative target path contract, audit remaining
+  production path references and add a release gate. Test a pinned runtime
+  materializer for controller source, config and approved sing-box binaries:
+  persistent artifacts in `data/`, root-protected copies in `/run/`, trust
+  anchored in the root-owned systemd unit. This prototype is not yet selected
+  by the installer; controller integration, update rollback and data migration
+  are still required.
 - Keep the entire RC3 application payload and manifest unchanged.
 
 ## 6.0-rc3 (pre-release)

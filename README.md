@@ -4,6 +4,8 @@ A Linux GTK4 manager for isolated Firefox profiles with independent proxies, DNS
 network namespaces, eBPF fail-closed protection and encrypted backups.
 
 **Status: 6.0 RC4 installer candidate — unchanged 6.0 RC3 application payload.**
+
+**Release blocked:** the project-local `data/` layout and privileged runtime integration are not complete. Do not treat this development branch as a final release.
 Ubuntu/GNOME is the primary target; clean installation and Arch Linux/Hyprland
 compatibility remain unverified. This is not an independently audited security
 product or an anonymity guarantee.
@@ -269,6 +271,10 @@ staged verification command with a failing status when required checks fail.
 layout without creating, changing or moving any files. It reports conflicts,
 unsafe paths and separate filesystems. It does not enable migration or certify
 readiness. See [the data layout audit](DATA-LAYOUT.md) for the remaining work.
+The [trusted runtime candidate](ROOT-RUNTIME.md) models project-local persistent
+controller artifacts with independently pinned root execution copies under `/run`.
+It is not enabled by `./install.sh`. Maintainer release review:
+`python3 -B release_path_review.py --details` (currently nonzero by design).
 
 The default action checks actual installed state, asks for consent, installs
 missing distro packages, checks GTK4/Libsecret and host capabilities, compiles a

@@ -5,6 +5,12 @@
 - [x] Confirm RC3 migration on existing Ubuntu/GNOME installation (maintainer test on Ubuntu 26.04.1).
 - [ ] Test fresh Ubuntu/GNOME installation, authenticated proxy, update and rollback, fail-closed and deactivation/reactivation.
 - [ ] Test Arch/Hyprland on a separate system; do not claim support until verified.
+- [x] Audit active source paths and define the project-local target contract (CF-011).
+- [x] Test the independent pinned-runtime materializer with fixture bytes; verify the generated systemd unit syntax. This is not a service integration test.
+- [ ] Integrate the trusted bootstrap, controller and admin with project-local persistent artifacts and root-owned systemd pins; remove active legacy external stores.
+- [ ] Verify authorized sing-box stage/trial/activation/rollback across service restart and reboot; fail closed if a pinned artifact is missing or changed.
+- [ ] Migrate every persistent user-data consumer to `data/`, preserve legacy backups and verify recoverable migration without mixed layouts.
+- [ ] Review all remaining path references and actual application writes; `python3 -B release_path_review.py --details` must pass before tag CI can pass.
 - [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.
 - [x] Review the prepared source package and Git staged file list.
 - [x] RC3 independent secret scan reviewed before public source push (three verified SHA-256 false positives).
