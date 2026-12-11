@@ -21,11 +21,11 @@ APP_TITLE = 'Castom Firefox Manager'
 SECTIONS = (
     ('profiles', tr('Профили')), ('proxies', tr('Прокси')), ('dns', 'DNS'),
     ('updates', tr('Обновления')), ('backups', tr('Резервные копии')),
-    ('transfer', tr('Перенос')), ('archives', tr('Архивы')),
+    ('archives', tr('Архивы')),
     ('diagnostics', tr('Диагностика системы')), ('settings', tr('Настройки')), ('about', tr('О программе')),
 )
 TOOLS = {'proxies':'app/core/proxy_manager.py', 'updates':'app/updates/update_window.py',
-         'backups':'app/storage/backup_window.py', 'transfer':'app/transfer/transfer_window.py'}
+         'backups':'app/storage/backup_window.py'}
 HOOKS = {'cgroup_inet_ingress':'sd_fw_ingress', 'cgroup_inet_egress':'sd_fw_egress',
          'cgroup_inet4_connect':'cf_connect4', 'cgroup_inet6_connect':'cf_connect6',
          'cgroup_udp4_sendmsg':'cf_sendmsg4', 'cgroup_udp6_sendmsg':'cf_sendmsg6'}
@@ -158,7 +158,7 @@ def configured_probe(backend,name):
 
 # These are ordinary Python controllers; only the main manager owns a Gtk.Application.
 PANEL_MODULES={'proxies':('app/core','proxy_manager'), 'updates':('app/updates','update_window'),
-               'backups':('app/storage','backup_window'), 'transfer':('app/transfer','transfer_window')}
+               'backups':('app/storage','backup_window')}
 EMBEDDED=(*PANEL_MODULES,'dns','archives')
 
 def panel_locked(panel):
@@ -244,7 +244,7 @@ def installed_components(backend):
         path=Path(__file__).resolve().parent.parent/'updates/offline_sandbox.py'
         spec=importlib.util.spec_from_file_location('cf_about_offline_sandbox',path)
         sandbox=importlib.util.module_from_spec(spec);spec.loader.exec_module(sandbox)
-        result['singbox']=sandbox.version(Path('/usr/local/lib/castom-firefox/bin/sing-box'))
+        result['singbox']=sandbox.version(Path('/run/castom-firefoxd/trusted/bin/sing-box'))
     except (OSError,ValueError,RuntimeError,ImportError):pass
     try:
         data=read_json(backend,'ping')
@@ -312,10 +312,10 @@ def build(app,profile_page,backend,Gtk,GLib):
         btn=Gtk.Button(label=label,halign=Gtk.Align.START);btn.connect('clicked',callback);box.append(btn);app.section_buttons[key]=btn;return btn
     page('profiles',profile_page)
     # Register actual content hosts in sidebar order; lazily mount each tool on entry.
-    for key in ('proxies','dns','updates','backups','transfer','archives'):
+    for key in ('proxies','dns','updates','backups','archives'):
         host=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,hexpand=True,vexpand=True)
         app.panel_hosts[key]=host
-        if key in ('backups','transfer','updates'):
+        if key in ('backups','updates'):
             app.stack.add_titled(host,key,dict(SECTIONS)[key])
         else:page(key,host)
     box=section('diagnostics',tr('Локальное состояние всех профилей, контроллера и BPF. Для сетевого теста открой конкретный профиль.'))
@@ -452,16 +452,6 @@ def build(app,profile_page,backend,Gtk,GLib):
         if locked():return
         backup_update=True
         app.stack.set_visible_child_name('backups')
-    def export_selected():
-        name=app.selected_name()
-        if not name or locked():return
-        app.stack.set_visible_child_name('transfer')
-        panel=app.active_panel
-        if app.active_page=='transfer' and panel and name in panel.local_names:
-            panel.mode_select.set_selected(0)
-            panel.local.set_selected(panel.local_names.index(name))
-        else:app.message.set_text(tr('Не удалось выбрать профиль для экспорта.'))
-    app.export_selected=export_selected
     def show(*_):
         nonlocal changing,backup_update
         if changing:return

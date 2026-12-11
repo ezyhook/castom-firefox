@@ -74,7 +74,7 @@ def gateway(c):
 
 
 def check_port(c):
-    for p in [*ROOT.glob('*/config.json'), *LEGACY.glob('*/config.json')]:
+    for p in [*ROOT.glob('*/config.json')]:
         if p.parent == ROOT / c['name']:
             continue
         other = read_json(p)

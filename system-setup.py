@@ -201,6 +201,46 @@ def deactivate(project,uid):
     with system_lock():idle();run('systemctl','disable','--now',SERVICE);idle()
     print('PASS: controller disabled; code, profiles, credentials and Flatpak retained')
 
+def remove_legacy(project,uid):
+    """Remove only a verified RC3 system installation, retaining user data."""
+    installed(project,uid)
+    need(protected(UNIT).read_bytes()==LEGACY_UNIT_DATA,'Unexpected legacy unit')
+    need(run('systemctl','show',SERVICE,'-p','FragmentPath','--value')==str(UNIT),'Unexpected unit location')
+    need(not run('systemctl','show',SERVICE,'-p','DropInPaths','--value'),'Unexpected unit overrides')
+    need(not exists(DROP),'Unexpected legacy drop-in directory')
+    for folder,allowed in ((LEGACY_LIB,set(PINS)|{'filter.o'}),
+                           (LEGACY_BASE,{'bin'}),
+                           (LEGACY_BIN.parent,{'sing-box','sing-box.previous','sing-box.candidate'})):
+        protected(folder,True)
+        need({p.name for p in folder.iterdir()} <= allowed,'Unexpected legacy directory contents: '+str(folder))
+        for p in folder.iterdir():
+            protected(p,p==LEGACY_BIN.parent)
+    with system_lock():
+        # Empty retained namespaces can be removed, but never kill processes.
+        need(not run('systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service'),'Close all isolated browsers first')
+        names=[line.split()[0] for line in run('ip','netns','list').splitlines() if line.strip() and line.split()[0].startswith('castom-firefox')]
+        for name in names:
+            need(re.fullmatch(r'castom-firefox4-[a-z][a-z0-9-]{0,19}',name),'Unexpected namespace')
+            need(not run('ip','netns','pids',name),'Namespace still contains processes')
+        for name in names:run('ip','netns','delete',name)
+        idle()
+        run('systemctl','disable','--now',SERVICE)
+        idle()
+        for folder in (LEGACY_LIB,LEGACY_BIN.parent):
+            for p in folder.iterdir():protected(p).unlink()
+            folder.rmdir()
+        LEGACY_BASE.rmdir()
+        protected(LEGACY_CONF).unlink()
+        protected(UNIT).unlink()
+        if exists(LEGACY_PIN):protected(LEGACY_PIN,True).rmdir()
+        if exists(RUN):
+            protected(RUN,True)
+            need(shutil.rmtree.avoids_symlink_attacks,'Safe runtime cleanup unavailable')
+            shutil.rmtree(RUN)
+        run('systemctl','daemon-reload')
+    print('PASS: legacy controller removed; user data and Flatpak retained')
+
+
 def enable(project,uid):
     installed(project,uid);idle();run('systemctl','enable','--now',SERVICE);api(uid);print('PASS: controller enabled; API verified')
 
@@ -321,6 +361,7 @@ def main():
     elif action=='runtime-install' and len(args)==3:install_runtime(project,uid,args[2])
     elif action=='runtime-verify' and len(args)==3:verify_runtime(project,uid,args[2])
     elif action=='verify' and len(args)==2:installed(project,uid,legacy=True);api(uid);print('PASS: controller belongs to this project and user')
+    elif action=='remove-legacy' and len(args)==2:remove_legacy(project,uid)
     elif action=='disable' and len(args)==2:deactivate(project,uid)
     elif action=='enable' and len(args)==2:enable(project,uid)
     else:raise ValueError('Unexpected operation')

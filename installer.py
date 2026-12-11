@@ -13,10 +13,10 @@ CHECKOUT_MARK='.cf6-checkout-staging.json'
 from project_paths import LEGACY_DIRECTORIES, LEGACY_FLATPAK, LEGACY_BRIDGE
 # Legacy staging only; new layout creation is handled separately.
 DATA=tuple(LEGACY_DIRECTORIES[key] for key in ('profiles','archives','proxies','backups')) + (str(Path(LEGACY_DIRECTORIES['update-stage']).parent),)
-TOOLS='bash python3 flatpak ostree rsync ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate'.split()
+TOOLS='bash python3 flatpak ostree rsync ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate pkexec'.split()
 PKGS={
- 'ubuntu':'python3 python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils locales ca-certificates libglib2.0-bin util-linux linux-libc-dev libc6-dev clang bpftool gpg zstd'.split(),
- 'arch':'python python-gobject gtk4 libsecret flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils glib2 glibc ca-certificates util-linux linux-api-headers clang llvm bpf gnupg zstd'.split()}
+ 'ubuntu':'python3 python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils locales ca-certificates libglib2.0-bin util-linux linux-libc-dev libc6-dev clang bpftool gpg zstd pkexec'.split(),
+ 'arch':'python python-gobject gtk4 libsecret flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils glib2 glibc ca-certificates util-linux linux-api-headers clang llvm bpf gnupg zstd polkit'.split()}
 PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 
 def need(ok,msg):h.need(ok,msg)
@@ -286,11 +286,11 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 candidate (application 6.0-rc3)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 (application 6.0-rc4)')
     g=p.add_mutually_exclusive_group(required=False)
     for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
-    p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
+    p.add_argument('--replace-legacy', metavar='OLD_PROJECT');p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
     need(os.getuid()!=0,'Run as normal desktop user; use system-setup.py for explicit root operations');os.umask(0o077)
     rc2.verify_package()
@@ -322,9 +322,11 @@ def main():
         fresh_install.prepare(project,a.binary,a.sha256)
         return
     if a.action in ('plan','install'):
-        import universal
-        project=project_path(a.project) if a.project is not None else default_project()
-        universal.install(project,a.binary,a.sha256,plan=a.action=='plan');return
+        import release_install
+        project=project_path(a.project) if a.project is not None else HERE.parent/'rc4'
+        release_install.install(project,a.binary,a.sha256,
+                                old=project_path(a.replace_legacy) if a.replace_legacy else None,
+                                plan=a.action=='plan');return
     project=project_path(a.project) if a.project is not None else default_project()
     if a.action=='data-plan':
         import data_layout

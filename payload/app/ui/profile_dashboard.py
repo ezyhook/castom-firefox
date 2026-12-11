@@ -154,7 +154,6 @@ class Dashboard:
             def selected(*_,act=act):menu.popdown();app.action(act)
             btn=button(act,label,mb,selected)
             if act=='delete':btn.add_css_class('destructive-action')
-        self.export=Gtk.Button(label=tr('Экспортировать профиль'));mb.prepend(self.export);self.export.connect('clicked',lambda *_:(menu.popdown(),app.export_selected()))
         # Existing error/status labels retain their update paths, but do not compete with the dashboard.
         app.detail=Gtk.Label();app.state=Gtk.Label()
         app.message=Gtk.Label(xalign=0,wrap=True,selectable=True)
@@ -211,7 +210,6 @@ class Dashboard:
                 a.buttons['status'].set_sensitive(False);a.buttons['status'].set_tooltip_text(tr('Запусти профиль с проверенным шлюзом.'))
             else:a.buttons['status'].set_tooltip_text(tr('Проверка IP и DoH через защищённый шлюз.'))
             idle=bool(p) and not a.cloning and not a.creating and not any(t>time.monotonic() for t in a.pending.values()) and all(x.get('session')=='free' and x.get('network')=='inactive' for x in a.profiles.values())
-            self.export.set_sensitive(idle);self.export.set_tooltip_text(None if idle else tr('Закрой все изолированные браузеры и дождись остановки сети.'))
             self.errors_exp.set_visible(bool(a.errors.get_text()))
         finally:self.syncing=False
 
