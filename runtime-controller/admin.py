@@ -172,15 +172,16 @@ with socket.socket(socket.AF_UNIX) as s:
  assert struct.unpack('3i',s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]==0
  s.sendall(b'{"op":"ping"}\\n');reply=json.loads(s.makefile('rb').readline(65537));assert reply['ok']
  r=reply['result'];assert r['uid']==int(sys.argv[1]) and r['storage_layout']==2 and r['updates']=='runtime'
+ assert r['version']=='5.5' and r['project']==sys.argv[4]
  assert r['active_sha256']==sys.argv[2] and r['previous_sha256']==json.loads(sys.argv[3])'''
     for _ in range(40):
         try:
             subprocess.run(['/usr/bin/setpriv',f'--reuid={record["uid"]}',f'--regid={user.pw_gid}',
                             '--init-groups','--','/usr/bin/python3','-I','-c',snippet,str(record['uid']),
-                            record['active'],json.dumps(record['previous'])], cwd='/', env=ENV,
+                            record['active'],json.dumps(record['previous']),record['project']], cwd='/', env=ENV,
                            stdin=subprocess.DEVNULL,capture_output=True,check=True,timeout=5)
             return
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             time.sleep(.25)
     raise ValueError('New controller API authorization not verified')
 

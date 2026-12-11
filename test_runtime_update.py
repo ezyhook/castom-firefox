@@ -179,6 +179,20 @@ class RuntimeUpdate(unittest.TestCase):
             output.pids='123\n'
             with self.assertRaisesRegex(ValueError,'still has processes'):runtime.require_idle_publication(self.root)
 
+    def test_restart_verification_checks_project_and_retries_timeout(self):
+        new=self.activation()
+        timeout=subprocess.TimeoutExpired(['fixture'],5)
+        with patch.object(admin,'selected_unit'),patch.object(runtime,'verify_materialized'),patch.object(admin.time,'sleep') as sleep,patch.object(admin.subprocess,'run',side_effect=[timeout,subprocess.CompletedProcess([],0)]) as run:
+            admin.verify_started(runtime,new,self.code)
+        self.assertEqual(run.call_count,2)
+        sleep.assert_called_once_with(.25)
+        args=run.call_args.args[0]
+        self.assertEqual(args[-4:],[str(self.uid),self.b,json.dumps(self.a),str(self.project)])
+        snippet=args[args.index('-c')+1]
+        compile(snippet,'<restart-verification>','exec')
+        self.assertIn("r['project']==sys.argv[4]",snippet)
+        self.assertIn("r['version']=='5.5'",snippet)
+
     def test_current_rejects_wrong_authorized_uid(self):
         with patch.object(admin,'read_root',return_value=runtime.canonical(self.record)),patch.object(admin,'selected_unit') as unit:
             with self.assertRaisesRegex(ValueError,'Unauthorized'):admin.current(runtime,self.uid+1)
