@@ -25,9 +25,10 @@ _dns=importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_dns)
 RUNTIME = Path('/run/castom-firefoxd')
 RUNS = RUNTIME / 'runs'
 SOCK = RUNTIME / 'control.sock'
-BIN = RUNTIME / 'trusted/bin/sing-box'
-CANDIDATE = RUNTIME/'sing-box.candidate'
-TRUST = RUNTIME/'trusted/trust.json'
+CACHE = Path('/var/cache/castom-firefoxd')
+BIN = CACHE / 'trusted/bin/sing-box'
+CANDIDATE = CACHE/'sing-box.candidate'
+TRUST = CACHE/'trusted/trust.json'
 PROOF = RUNTIME / 'update-probe.json'
 REAP_INTERVAL = 2.0
 AUDIT_INTERVAL = 4.0
@@ -61,7 +62,7 @@ def all_idle():
     for line in cmd('ip','netns','list').stdout.splitlines():
         if line.strip() and line.split()[0].startswith('castom-firefox'):
             require(not cmd('ip','netns','pids',line.split()[0]).stdout.strip(), 'Profile namespace still has processes')
-CONF = RUNTIME / 'trusted/controller.json'
+CONF = CACHE / 'trusted/controller.json'
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 PARTS = ('dns', 'relay-host', 'relay-netns', 'browser')
 HOOKS = {'cf_connect4': 'cgroup_inet4_connect', 'cf_connect6': 'cgroup_inet6_connect',
@@ -845,7 +846,7 @@ def handle(conn, broker):
 
 def main():
     require(os.getuid() == 0, 'Root service only')
-    require(LIB == RUNTIME / 'trusted/controller', 'Controller must run from protected runtime')
+    require(LIB == CACHE / 'trusted/controller', 'Controller must run from protected runtime')
     os.umask(0o077)
     broker = Broker(json.loads(CONF.read_text()))
     require(RUNTIME.is_dir() and RUNTIME.stat().st_uid == 0 and not (RUNTIME.stat().st_mode & 0o022), 'Unsafe runtime')

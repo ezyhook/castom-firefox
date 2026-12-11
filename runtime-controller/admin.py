@@ -19,12 +19,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUN = Path('/run/castom-firefoxd')
-LIB = RUN/'trusted/controller'
+CACHE = Path('/var/cache/castom-firefoxd')
+LIB = CACHE/'trusted/controller'
 UNIT = Path('/etc/systemd/system/castom-firefoxd.service')
 SERVICE = UNIT.name
-CAND = RUN/'sing-box.candidate'
+CAND = CACHE/'sing-box.candidate'
 PROOF = RUN/'update-probe.json'
-TRUST = RUN/'trusted/trust.json'
+TRUST = CACHE/'trusted/trust.json'
 ENV = {'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'}
 
 
@@ -244,12 +245,14 @@ def main():
     need(os.geteuid()==0 and HERE==LIB,'Use the protected administrator via pkexec or sudo')
     uid=caller_uid(os.environ)
     args=sys.argv[1:];need(args and ((args[0] in ('stage','activate') and len(args)==2) or
-                                    (args[0]=='rollback' and len(args)==1)),
-                           'Usage: admin.py stage SHA256 | activate SHA256 | rollback')
+                                    (args[0] in ('rollback','status') and len(args)==1)),
+                           'Usage: admin.py stage SHA256 | activate SHA256 | rollback | status')
     os.umask(0o077)
     runtime=bootstrap()
     with administration_lock():
         record,code,unit=current(runtime,uid)
+        if args[0]=='status':
+            print('PASS: protected administrator; active SHA256:',record['active']);return
         with runtime.runtime_lock(RUN):
             runtime.require_idle_publication(RUN)
             if args[0]=='stage':

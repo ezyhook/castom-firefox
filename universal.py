@@ -19,6 +19,7 @@ SYSTEM_PATHS = (stages.baseline.ROOT_LIB,
     Path('/usr/local/lib/castom-firefox'), LEGACY_CONTROLLER_CONFIG,
     Path('/etc/systemd/system/castom-firefoxd.service'),
     Path('/etc/systemd/system/castom-firefoxd.service.d'), Path('/run/castom-firefoxd'),
+    Path('/var/cache/castom-firefoxd'),
     LEGACY_CONTROLLER_PIN, Path('/sys/fs/bpf/castom_firefoxd'),
     *(Path('/usr/local/lib/castom-firefoxd-v'+v) for v in ('52','54','55')))
 SING_BOX_VERSION = '1.14.8'

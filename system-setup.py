@@ -22,13 +22,14 @@ POLICY_DATA=b'''<?xml version="1.0" encoding="UTF-8"?>
       <allow_inactive>no</allow_inactive>
       <allow_active>auth_admin</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/run/castom-firefoxd/trusted/controller/admin.py</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/var/cache/castom-firefoxd/trusted/controller/admin.py</annotate>
   </action>
 </policyconfig>
 '''
 DROP=UNIT.with_name(UNIT.name+'.d')
 SERVICE=UNIT.name
 RUN=Path('/run/castom-firefoxd')
+CACHE=Path('/var/cache/castom-firefoxd')
 LEGACY_PIN=Path('/sys/fs/bpf/castom_firefoxd_v55')
 LEGACY_DATA_ROOTS=('profiles-v4','archives-v4','proxy-catalog','dns-catalog','deleted-v4','backups','v5.7/stage')
 RUNTIME_PIN=Path('/sys/fs/bpf/castom_firefoxd')
@@ -39,8 +40,8 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': 'b59e921e36c5365ea42a8f5c6f368e9c475f92ef394131f43355bb12b585aaf1', 'daemon.py': 'd47e6f8af1d72965142e5d53adb9c1978e01057750b81db1556d93858fdc70a3', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '0900178523580e33dba33782af634b77a40de51c7595d1f9deaa9892ef106ffc'}
-BOOTSTRAP_PIN='0900178523580e33dba33782af634b77a40de51c7595d1f9deaa9892ef106ffc'
+RUNTIME_PINS={'admin.py': 'b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f387c155', 'daemon.py': 'fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
+BOOTSTRAP_PIN='3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
@@ -130,7 +131,7 @@ def prerequisites():
 
 def fresh_guard():
     need(run('systemctl','show',SERVICE,'-p','LoadState','--value')=='not-found','Controller already installed; no replacement performed')
-    for p in (LEGACY_LIB,LEGACY_BASE,LEGACY_CONF,UNIT,DROP,RUN,LEGACY_PIN,RUNTIME_PIN,*[LEGACY_LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
+    for p in (LEGACY_LIB,LEGACY_BASE,LEGACY_CONF,UNIT,DROP,RUN,CACHE,LEGACY_PIN,RUNTIME_PIN,*[LEGACY_LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
         need(not exists(p),'Existing Castom Firefox path: '+str(p))
     idle()
 
@@ -295,15 +296,115 @@ def runtime_unit_selected(unit):
 
 def verify_runtime(project,uid,digest):
     bootstrap,code=reviewed_bootstrap(uid)
-    current=json.loads(protected(RUN/'trusted/trust.json').read_text())
+    current=json.loads(protected(CACHE/'trusted/trust.json').read_text())
     record=bootstrap.build_record(project,uid,RUNTIME_PINS,digest,current['previous'])
     need(current==record,'Unexpected active runtime authorization')
     artifacts=bootstrap.verify_artifacts(record)
     unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
     runtime_unit_selected(unit)
     bootstrap.verify_materialized(record,artifacts)
+    need(protected(POLICY).read_bytes()==POLICY_DATA,'Unexpected Polkit policy')
     api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=digest,previous_sha256=record['previous']))
     print('PASS: layout-2 systemd authorization, protected runtime and controller API')
+
+
+def require_exec_cache():
+    parent=protected(CACHE.parent,True)
+    need(not os.statvfs(parent).f_flag & os.ST_NOEXEC,'Executable cache parent is mounted noexec: '+str(parent))
+
+
+# Exact authorization of the RC4 deployment before the noexec correction.
+# This is a one-time compatibility check, not an accepted fresh runtime.
+OLD_RUNTIME_PINS={'admin.py': 'b59e921e36c5365ea42a8f5c6f368e9c475f92ef394131f43355bb12b585aaf1', 'daemon.py': 'd47e6f8af1d72965142e5d53adb9c1978e01057750b81db1556d93858fdc70a3', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '0900178523580e33dba33782af634b77a40de51c7595d1f9deaa9892ef106ffc'}
+OLD_POLICY_DATA=POLICY_DATA.replace(b'/var/cache/castom-firefoxd/',b'/run/castom-firefoxd/')
+
+
+def old_runtime(project,uid):
+    import types
+    code=protected(RUN/'trusted/controller/bootstrap.py').read_bytes()
+    need(sha(code)==OLD_RUNTIME_PINS['bootstrap.py'],'Unrecognized pre-fix bootstrap')
+    old=types.ModuleType('cf_reviewed_previous_bootstrap')
+    exec(compile(code,'<reviewed-previous-bootstrap>','exec'),old.__dict__)
+    record=old.validate_record(json.loads(protected(RUN/'trusted/trust.json').read_text()))
+    need(record['uid']==uid and record['project']==str(project) and record['sources']==OLD_RUNTIME_PINS,
+         'Unrecognized pre-fix authorization')
+    unit=old.render_unit(record,code,OLD_RUNTIME_PINS['bootstrap.py'])
+    runtime_unit_selected(unit)
+    need(protected(POLICY).read_bytes()==OLD_POLICY_DATA,'Unrecognized pre-fix Polkit policy')
+    return old,record,unit
+
+
+def replace_system_file(path,data):
+    protected(path)
+    fd,tmp=tempfile.mkstemp(prefix='.castom-repair-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            os.fchmod(stream.fileno(),0o644);stream.write(data);stream.flush();os.fsync(stream.fileno())
+        os.replace(tmp,path)
+        handle=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(handle)
+        finally:os.close(handle)
+    finally:Path(tmp).unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def repair_admin_lock():
+    protected(RUN,True)
+    fd=os.open(RUN/'admin.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        st=os.fstat(fd)
+        need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and not st.st_mode&0o077,
+             'Unsafe administrator lock')
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);yield
+    finally:os.close(fd)
+
+
+def repair_runtime(project,uid):
+    """Replace the exact pre-fix authorization, retaining all user artifacts."""
+    require_exec_cache()
+    with repair_admin_lock():
+        old,previous,old_unit=old_runtime(project,uid)
+        bootstrap,code=reviewed_bootstrap(uid)
+        record=bootstrap.build_record(project,uid,RUNTIME_PINS,previous['active'],previous['previous'])
+        bootstrap.verify_artifacts(record)
+        new_unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
+        need(not exists(CACHE),'Existing executable cache; review before repair')
+        attempted=False
+        try:
+            with old.runtime_lock(RUN):
+                old.require_idle_publication(RUN)
+                attempted=True
+                run('systemctl','stop',SERVICE)
+                old.require_idle_publication(RUN)
+                replace_system_file(UNIT,new_unit)
+                replace_system_file(POLICY,POLICY_DATA)
+                run('systemctl','daemon-reload')
+            run('systemctl','start',SERVICE)
+            verify_runtime(project,uid,record['active'])
+        except BaseException:
+            if attempted:
+                with old.runtime_lock(RUN):
+                    run('systemctl','stop',SERVICE)
+                    old.require_idle_publication(RUN)
+                    replace_system_file(UNIT,old_unit)
+                    replace_system_file(POLICY,OLD_POLICY_DATA)
+                    if exists(CACHE):
+                        protected(CACHE,True)
+                        need(shutil.rmtree.avoids_symlink_attacks,'Safe cache cleanup unavailable')
+                        shutil.rmtree(CACHE)
+                    run('systemctl','daemon-reload')
+                print('REVIEW: old authorization restored; restore old user sources before restarting',file=sys.stderr)
+            raise
+    print('PASS: noexec-compatible controller activated')
+
+
+def recover_runtime(project,uid):
+    """Restart only the recognized pre-fix unit after user-side restoration."""
+    with repair_admin_lock():
+        old,record,_=old_runtime(project,uid)
+        old.verify_artifacts(record)
+        run('systemctl','start',SERVICE)
+        api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
 
 
 def install_runtime(project,uid,digest):
@@ -314,7 +415,7 @@ def install_runtime(project,uid,digest):
     """
     bootstrap,record,artifacts,unit=runtime_plan(project,uid,digest)
     runtime_fresh_marker(bootstrap,record)
-    prerequisites();fresh_guard()
+    prerequisites();fresh_guard();require_exec_cache()
     need(not exists(bootstrap.PIN),'Existing neutral BPF pin root; refusing to replace')
     need(shutil.which('pkexec',path=ENV['PATH']),'Missing pkexec (Polkit)')
     need(not exists(POLICY),'Existing Castom Firefox Polkit policy')
@@ -339,6 +440,8 @@ def install_runtime(project,uid,digest):
             need(protected(UNIT).read_bytes()==unit,'Controller authorization changed during rollback')
             if exists(bootstrap.PIN):bootstrap.PIN.rmdir()
             if exists(RUN):shutil.rmtree(RUN)
+            if exists(CACHE):
+                protected(CACHE,True);need(shutil.rmtree.avoids_symlink_attacks,'Safe cache cleanup unavailable');shutil.rmtree(CACHE)
             if policy_created:
                 need(protected(POLICY).read_bytes()==POLICY_DATA,'Polkit policy changed during rollback')
                 POLICY.unlink()
@@ -358,6 +461,8 @@ def main():
     if action=='install' and len(args)==4:install(project,uid,Path(args[2]),args[3])
     elif action=='runtime-plan' and len(args)==3:
         _,_,_,unit=runtime_plan(project,uid,args[2]);print('PASS: prospective layout-2 unit SHA-256:',sha(unit))
+    elif action=='runtime-repair' and len(args)==2:repair_runtime(project,uid)
+    elif action=='runtime-recover' and len(args)==2:recover_runtime(project,uid)
     elif action=='runtime-install' and len(args)==3:install_runtime(project,uid,args[2])
     elif action=='runtime-verify' and len(args)==3:verify_runtime(project,uid,args[2])
     elif action=='verify' and len(args)==2:installed(project,uid,legacy=True);api(uid);print('PASS: controller belongs to this project and user')

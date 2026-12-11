@@ -10,7 +10,7 @@ from project_paths import ActivePaths, LEGACY_BINARY, LEGACY_CONTROLLER_LIB
 import offline_sandbox
 BIN=LEGACY_BINARY
 ADMIN=str(LEGACY_CONTROLLER_LIB/'admin.py')
-RUNTIME=Path('/run/castom-firefoxd')
+RUNTIME=Path('/var/cache/castom-firefoxd')  # Verified executable cache, not session state
 APP='org.mozilla.firefox'
 APP_REF='app/org.mozilla.firefox/x86_64/stable'
 PRIVATE_FLATPAK=BACKEND/'private-flatpak.py'

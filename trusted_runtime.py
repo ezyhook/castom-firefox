@@ -24,7 +24,8 @@ LEGACY_PIN = Path('/sys/fs/bpf/castom_firefoxd_v55')
 UNIT = Path('/etc/systemd/system/castom-firefoxd.service')
 DROP = UNIT.with_name(UNIT.name + '.d')
 SERVICE = UNIT.name
-BASE = RUN / 'trusted'
+CACHE = Path('/var/cache/castom-firefoxd')
+BASE = CACHE / 'trusted'
 LIB = BASE / 'controller'
 BIN = BASE / 'bin/sing-box'
 CONF = BASE / 'controller.json'
@@ -250,9 +251,18 @@ def publish(stage, target):
     syncdir(target.parent)
 
 
+def executable_cache(runtime):
+    # A separate root-only test runtime remains self-contained.
+    cache = CACHE if Path(runtime) == RUN else Path(runtime)
+    protected_directory(cache)
+    need(not os.statvfs(cache).f_flag & os.ST_NOEXEC,
+         'Protected executable cache is on a noexec filesystem: ' + str(cache))
+    return cache
+
+
 def verify_materialized(record, artifacts, runtime=RUN):
     """Check the exact protected copy, including modes; never trust a user path."""
-    target = protected_directory(Path(runtime)/'trusted')
+    target = protected_directory(executable_cache(runtime)/'trusted')
     for folder in ('controller', 'bin'):
         protected_directory(target/folder)
     expected = dict(artifacts, **{'trust.json': (canonical(record), 0o600)})
@@ -319,6 +329,7 @@ def materialize(record, runtime=RUN):
     need(os.geteuid() == 0, 'Trusted runtime preparation requires root')
     validate_record(record)
     runtime = protected_directory(Path(runtime))
+    cache = executable_cache(runtime)
     # Keep runtime serialization separate from any user session lock.
     with runtime_lock(runtime):
         artifacts = verify_artifacts(record)
@@ -328,7 +339,7 @@ def materialize(record, runtime=RUN):
             return verify_materialized(record, artifacts, runtime)
         except (OSError, ValueError):
             require_idle_publication(runtime)
-        with tempfile.TemporaryDirectory(prefix='.trusted-', dir=runtime) as temp:
+        with tempfile.TemporaryDirectory(prefix='.trusted-', dir=cache) as temp:
             stage = Path(temp)/'new'
             stage.mkdir(mode=0o755)
             for name in ('controller', 'bin'):
@@ -346,9 +357,9 @@ def materialize(record, runtime=RUN):
             # Invalidate any previous trial before replacing trusted runtime.
             # The root lock prevents a concurrent broker start/trial operation.
             (runtime/'update-probe.json').unlink(missing_ok=True)
-            (runtime/'sing-box.candidate').unlink(missing_ok=True)
-            publish(stage, runtime/'trusted')
-    return runtime/'trusted'
+            (cache/'sing-box.candidate').unlink(missing_ok=True)
+            publish(stage, cache/'trusted')
+    return cache/'trusted'
 
 
 def render_unit(record, reviewed_bootstrap, expected_sha256):
@@ -372,7 +383,8 @@ def render_unit(record, reviewed_bootstrap, expected_sha256):
         'After=local-fs.target', f'RequiresMountsFor=/sys/fs/bpf {project}/data',
         '', '[Service]', 'Type=simple', 'User=root', 'Group=root', 'UMask=0077',
         'RuntimeDirectory=castom-firefoxd', 'RuntimeDirectoryMode=0755',
-        'RuntimeDirectoryPreserve=yes', 'Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin',
+        'RuntimeDirectoryPreserve=yes', 'CacheDirectory=castom-firefoxd',
+        'CacheDirectoryMode=0755', 'Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin',
         'Environment=CF_TRUST=' + encoded_record,
         'ExecStartPre=:/usr/bin/python3 -I -B -c "import base64;exec(compile(base64.b64decode(\'' + encoded_code + '\'),\'<systemd-trusted-bootstrap>\',\'exec\'))"',
         'ExecStart=/usr/bin/python3 -I -B ' + str(LIB/'daemon.py'),

@@ -103,7 +103,7 @@ def admin(action,*args):
     if action=='stage' or action=='activate' and ActivePaths(u.PROJECT).version==2:u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
     else:u.need(not args,tr('Лишние аргументы'))
     if ActivePaths(u.PROJECT).version==2:
-        u.need(helper=='/run/castom-firefoxd/trusted/controller/admin.py','Unexpected protected helper')
+        u.need(helper=='/var/cache/castom-firefoxd/trusted/controller/admin.py','Unexpected protected helper')
         u.need(os.access('/usr/bin/pkexec',os.X_OK),'Polkit (pkexec) is required')
         result=subprocess.run(['/usr/bin/pkexec','--disable-internal-agent',helper,action,*args],
                               cwd='/',stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=300)

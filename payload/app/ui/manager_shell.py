@@ -244,7 +244,7 @@ def installed_components(backend):
         path=Path(__file__).resolve().parent.parent/'updates/offline_sandbox.py'
         spec=importlib.util.spec_from_file_location('cf_about_offline_sandbox',path)
         sandbox=importlib.util.module_from_spec(spec);spec.loader.exec_module(sandbox)
-        result['singbox']=sandbox.version(Path('/run/castom-firefoxd/trusted/bin/sing-box'))
+        result['singbox']=sandbox.version(Path('/var/cache/castom-firefoxd/trusted/bin/sing-box'))
     except (OSError,ValueError,RuntimeError,ImportError):pass
     try:
         data=read_json(backend,'ping')
