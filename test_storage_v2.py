@@ -214,7 +214,7 @@ with patch.object(u,'controller',return_value={'version':'5.5','updates':'5.7'})
 import hashlib
 blob=bytearray(100);blob[:6]=b'\x7fELF\x02\x01';blob[18:20]=b'\x3e\x00';blob=bytes(blob);digest=hashlib.sha256(blob).hexdigest()
 controller={'version':'5.5','uid':os.getuid(),'updates':'runtime','storage_layout':2,'active_sha256':'a'*64,'previous_sha256':None}
-with patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'latest',return_value={'version':'1.14.9','url':'https://example.invalid','size':1,'sha256':'b'*64}),patch.object(u,'fetch',return_value=b'fixture'),patch.object(u,'extract_binary',return_value=blob),patch.object(u,'sb_version',side_effect=['1.14.8','1.14.9']),patch.object(u,'validate_baseline',return_value=12) as baseline,patch.object(u,'validate_configs',return_value=(1,[])):
+with patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'latest',return_value={'version':'1.14.9','url':'https://example.invalid','size':1,'sha256':'b'*64}),patch.object(u,'release_archive',return_value=b'fixture'),patch.object(u,'extract_binary',return_value=blob),patch.object(u,'sb_version',side_effect=['1.14.8','1.14.9']),patch.object(u,'validate_baseline',return_value=12) as baseline,patch.object(u,'validate_configs',return_value=(1,[])):
     log=u.prepare()
     baseline.assert_called_once()
     assert json.loads((u.stage_dir()/'manifest.json').read_text())['checked_baseline']==12

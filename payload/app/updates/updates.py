@@ -81,6 +81,40 @@ def fetch(url,limit):
 
 def latest(): return release_asset(json.loads(fetch(API,4*1024*1024)))
 
+def release_archive(asset):
+    """Reuse only an archive matching the current official release metadata."""
+    paths = ActivePaths(PROJECT)
+    if paths.version == 1:
+        return fetch(asset['url'], asset['size'])
+    from project_paths import private_directory
+    digest, size = asset['sha256'], asset['size']
+    need(isinstance(digest,str) and HEX.fullmatch(digest)
+         and type(size) is int and 0 < size <= MAX, 'Invalid archive metadata')
+    root = paths.directory('downloads')/'sing-box'
+    root.mkdir(mode=0o700, exist_ok=True)
+    private_directory(root)
+    file = root/(digest+'.tar.gz')
+    if os.path.lexists(file):
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as stream:
+            st = os.fstat(stream.fileno())
+            need(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                 and not st.st_mode & 0o077 and st.st_nlink == 1
+                 and st.st_size == size, 'Unsafe cached release archive')
+            data = stream.read(size+1)
+        need(len(data)==size and hashlib.sha256(data).hexdigest()==digest,
+             'Cached release archive SHA256 mismatch; remove the invalid cache entry explicitly')
+        return data
+    data = fetch(asset['url'], size)
+    need(len(data)==size and hashlib.sha256(data).hexdigest()==digest,
+         'Downloaded release archive SHA256 or length mismatch')
+    atomic(file,data)
+    fd = os.open(root,os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+    return data
+
+
 def extract_binary(archive,asset):
     need(len(archive)==asset['size'] and hashlib.sha256(archive).hexdigest()==asset['sha256'],'Archive SHA256 or length mismatch')
     import io
@@ -262,7 +296,7 @@ def prepare():
     require_update_controller();active,_,_,admin=singbox_paths()
     all_idle(); asset=latest(); current=sb_version(active)
     if VERSION.fullmatch(current): need(tuple(map(int,asset['version'].split('.'))) >= tuple(map(int,current.split('.'))),'Refusing automatic downgrade')
-    p=stage_dir(); data=extract_binary(fetch(asset['url'],asset['size']),asset)
+    p=stage_dir(); data=extract_binary(release_archive(asset),asset)
     with tempfile.TemporaryDirectory(prefix='.candidate-',dir=p) as td:
         candidate=Path(td)/'sing-box'; atomic(candidate,data,0o700)
         need(sb_version(candidate)==asset['version'],'Candidate version mismatch')
