@@ -4,6 +4,7 @@ import json
 import fcntl
 import hashlib
 import contextlib
+from collections import namedtuple
 import importlib.util
 import ipaddress
 import os
@@ -28,7 +29,6 @@ BIN = RUNTIME / 'trusted/bin/sing-box'
 CANDIDATE = RUNTIME/'sing-box.candidate'
 TRUST = RUNTIME/'trusted/trust.json'
 PROOF = RUNTIME / 'update-probe.json'
-PRIVATE_MOUNT = Path('/mnt/home')
 REAP_INTERVAL = 2.0
 AUDIT_INTERVAL = 4.0
 
@@ -314,50 +314,194 @@ def verify(name, ids):
     return output
 
 
-def deny_paths(home,project):
-    paths=[]
-    # /home can be a bind mount of a subdirectory on /mnt/home.
-    # realpath does not resolve alternate mount points. Deny the whole known
-    # private volume when present; keep home/project rules on other systems.
-    mounted_private = os.path.lexists(PRIVATE_MOUNT)
-    if mounted_private:
-        require(PRIVATE_MOUNT.resolve(strict=True)==PRIVATE_MOUNT,
-                'Unexpected symlink for private volume')
-    for v in ((PRIVATE_MOUNT, home, project) if mounted_private else (home, project)):
-        p=Path(v).resolve(strict=True)
-        require(p.is_dir() and p!=Path('/') and re.fullmatch(r'/[A-Za-z0-9_./-]+',str(p)), 'Unsupported private path')
-        require(not any(x==p or p in x.parents for x in (LIB,RUNTIME,Path('/usr'),Path('/etc'),Path('/proc'),Path('/sys'),Path('/dev'),Path('/run'))), 'Private path overlaps required system paths')
-        if not any(x==p or x in p.parents for x in paths): paths.append(p)
-    return ' '.join(map(str,paths))+('' if mounted_private else ' -'+str(PRIVATE_MOUNT))+' -/run/user'
+# Mount coordinates identify bind aliases even when realpath cannot. Keep
+# this logic inside the independently pinned privileged controller.
+Mount = namedtuple('Mount', 'id parent device root point fs source')
 
-def gateway_properties(name, home, project):
+
+def mount_table(text=None):
+    if text is None:
+        text = Path('/proc/self/mountinfo').read_text()
+    def decode(value):
+        return re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), value)
+    def absolute(value):
+        p = Path(decode(value))
+        require(p.is_absolute() and '..' not in p.parts, 'Invalid mount coordinate')
+        return p
+    result = []
+    for line in text.splitlines():
+        fields = line.split()
+        require('-' in fields, 'Invalid mountinfo separator')
+        sep = fields.index('-')
+        require(sep >= 6 and len(fields) == sep + 4 and
+                re.fullmatch(r'[0-9]+:[0-9]+', fields[2]), 'Invalid mountinfo record')
+        result.append(Mount(int(fields[0]), int(fields[1]), fields[2],
+                            absolute(fields[3]), absolute(fields[4]),
+                            fields[sep+1], decode(fields[sep+2])))
+    require(any(m.point == Path('/') for m in result) and
+            len({m.id for m in result}) == len(result), 'Incomplete mount table')
+    return tuple(result)
+
+
+def below(path, parent):
+    return path == parent or parent in path.parents
+
+
+def same_filesystem(a, b):
+    if a.fs != b.fs:
+        return False
+    if a.device == b.device:
+        return True
+    # Btrfs subvolumes can have distinct anonymous device numbers on a
+    # single block device. Compare the reported block source as well.
+    return (a.fs == 'btrfs' and a.source.startswith('/dev/') and
+            a.source == b.source)
+
+
+def private_regions(roots, mounts):
+    regions = set()
+    for root in roots:
+        require(any(below(root, m.point) for m in mounts), 'Unmapped private path')
+        for m in mounts:
+            if below(root, m.point):
+                # Include underlying ancestors too: another bind mount can
+                # expose data hidden by a more specific mount in this view.
+                regions.add((m, m.root / root.relative_to(m.point)))
+            elif below(m.point, root):
+                regions.add((m, m.root))
+    return regions
+
+
+def alias_candidates(regions, mounts):
+    result = {}
+    for origin, coordinate in regions:
+        for m in mounts:
+            if not same_filesystem(origin, m):
+                continue
+            if below(coordinate, m.root):
+                alias = m.point / coordinate.relative_to(m.root)
+            elif below(m.root, coordinate):
+                alias = m.point
+            else:
+                continue
+            result.setdefault(alias, set()).add(m.id)
+    return result
+
+
+def required_paths():
+    return (LIB, RUNTIME, *(Path(p) for p in
+            ('/usr', '/etc', '/proc', '/sys', '/dev', '/run', '/bin', '/sbin', '/lib', '/lib64')))
+
+
+def protected_roots(home, project):
+    roots = {Path(p).resolve(strict=True) for p in (home, project)}
+    require(all(p.is_dir() for p in roots), 'Private path is not a directory')
+    # Protect aliases of the standard ProtectHome locations too.
+    for p in map(Path, ('/home', '/root', '/run/user')):
+        if os.path.lexists(p):
+            roots.add(p.resolve(strict=True))
+    return roots
+
+
+def mask_plan(roots, mounts):
+    regions = private_regions(roots, mounts)
+    candidates = set(alias_candidates(regions, mounts)) | set(roots)
+    # If a dedicated filesystem has a full-volume mount, mask that volume
+    # rather than only the selected account's subtree, as the old rule did.
+    system = [m for m in mounts if m.point == Path('/')]
+    for m in mounts:
+        if (m.point != Path('/') and m.root == Path('/') and
+                not any(same_filesystem(m, x) for x in system) and
+                any(same_filesystem(m, origin) for origin, _ in regions) and
+                not any(below(x, m.point) for x in required_paths())):
+            candidates.add(m.point)
+    # Validate all candidates, even a descendant of a selected mask.
+    # Fail rather than emitting ambiguous systemd property syntax or masking
+    # required executables/runtime. Absent aliases can be overmounted; live
+    # verification checks the mount namespace again before opening the gate.
+    paths = []
+    for p in sorted(candidates, key=lambda x: (len(x.parts), str(x))):
+        require(p != Path('/') and re.fullmatch(r'/[A-Za-z0-9_./@-]+', str(p)),
+                'Unsupported private mount path: ' + str(p))
+        require(not any(below(x, p) for x in required_paths()),
+                'Private mount overlaps required system paths: ' + str(p))
+        if not any(below(p, x) for x in paths):
+            paths.append(p)
+    return tuple(paths)
+
+
+def deny_paths(home, project, snapshot=None):
+    roots, mounts = snapshot if snapshot is not None else (protected_roots(home, project), mount_table())
+    paths = mask_plan(roots, mounts)
+    # A missing alias is optional, never a reason to drop an existing mask.
+    result = []
+    for p in paths:
+        if os.path.lexists(p):
+            require(p.resolve(strict=True) == p, 'Unexpected symlink in private mount path')
+            result.append(str(p))
+        else:
+            result.append('-' + str(p))
+    return ' '.join(result)
+
+
+def gateway_properties(name, home, project, snapshot=None):
     safe_name(name)
     return ['Type=exec','DynamicUser=yes','User=cf-gw-'+name,
         'UMask=0077','KillMode=control-group','NoNewPrivileges=yes','CapabilityBoundingSet=',
         'ProtectControlGroups=yes','BindsTo=castom-firefoxd.service','After=castom-firefoxd.service',
         'PrivatePIDs=yes','ProtectProc=invisible','ProtectSystem=strict','ProtectHome=yes',
-        'InaccessiblePaths='+deny_paths(home,project), 'PrivateTmp=disconnected','PrivateDevices=yes',
+        'InaccessiblePaths='+deny_paths(home,project,snapshot), 'PrivateTmp=disconnected','PrivateDevices=yes',
         'ProtectKernelTunables=yes','ProtectKernelModules=yes','ProtectKernelLogs=yes','ProtectClock=yes',
         'RestrictNamespaces=yes','RestrictSUIDSGID=yes','MemoryMax=512M','TasksMax=64',
         'TimeoutStopSec=15s']
 
-def verify_private_volume(pid):
-    # Check that the known host mount root is not the same object inside the
-    # gateway mount namespace, before authorizing the executable gate.
-    if not os.path.lexists(PRIVATE_MOUNT):
-        return
-    host = PRIVATE_MOUNT.stat()
-    target = Path('/proc')/str(pid)/'root'/str(PRIVATE_MOUNT).lstrip('/')
+def visible_mount_id(path):
+    # O_PATH inspects a mount without reading user data or opening special
+    # files. fdinfo reports the mount ID even across a /proc/PID/root walk.
     try:
-        visible = target.stat()
-    except FileNotFoundError:
-        require((Path('/proc')/str(pid)/'root').exists(), 'Gateway disappeared during filesystem check')
-        return
-    require((host.st_dev,host.st_ino)!=(visible.st_dev,visible.st_ino),
-            'Private volume is still visible inside gateway namespace')
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    try:
+        info = Path('/proc/self/fdinfo') / str(fd)
+        match = re.search(r'^mnt_id:\s+([0-9]+)$', info.read_text(), re.M)
+        require(match, 'Cannot identify visible gateway mount')
+        return int(match.group(1))
+    finally:
+        os.close(fd)
 
 
-def verify_process(name,owner,host_net):
+def verify_private_paths(pid, home, project, original_regions):
+    proc = Path('/proc') / str(pid)
+    namespace = os.readlink(proc/'ns/mnt')
+    require(namespace != os.readlink('/proc/self/ns/mnt'), 'Private mount namespace not confirmed')
+    host = mount_table()
+    roots = protected_roots(home, project)
+    regions = private_regions(roots, host) | original_regions
+    guest = mount_table((proc/'mountinfo').read_text())
+    guest_ids = {m.id for m in guest}
+    # Recompute in the gateway's own namespace, not merely the host view:
+    # a bind alias can survive there after disappearing from the host table.
+    for p, aliases in alias_candidates(regions, guest).items():
+        visible = visible_mount_id(proc/'root'/str(p).lstrip('/'))
+        require(visible is None or visible in guest_ids, 'Gateway path escaped mount view')
+        require(visible not in aliases, 'Private mount still visible in gateway: ' + str(p))
+    # Independently confirm each planned host mask no longer exposes the same
+    # inode, including whole-volume masks and standard private roots.
+    for p in mask_plan(roots, host):
+        try:
+            source = p.stat()
+            visible = (proc/'root'/str(p).lstrip('/')).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        require((source.st_dev, source.st_ino) != (visible.st_dev, visible.st_ino),
+                'Private path still visible in gateway: ' + str(p))
+    require(os.readlink(proc/'ns/mnt') == namespace and mount_table() == host and
+            mount_table((proc/'mountinfo').read_text()) == guest,
+            'Mount topology changed during gateway verification')
+
+
+def verify_process(name,owner,host_net,home,project,original_regions):
     st=state(name,'dns'); pid=int(st['MainPID']); require(pid>0,'Missing gateway PID')
     proc=Path('/proc')/str(pid)
     info=dict(l.split(':',1) for l in (proc/'status').read_text().splitlines() if ':' in l)
@@ -366,7 +510,7 @@ def verify_process(name,owner,host_net):
     require(info['NSpid'].split()[-1]=='1' and len(info['NSpid'].split())>=2,'Private PID namespace not confirmed')
     require(int(info['CapEff'].strip(),16)==0 and int(info['CapBnd'].strip(),16)==0 and info['NoNewPrivs'].strip()=='1','Unexpected privilege state')
     require(os.readlink(proc/'ns/net')==host_net,'Gateway needs host network with BPF (not PrivateNetwork)')
-    verify_private_volume(pid)
+    verify_private_paths(pid, home, project, original_regions)
     return uids[0]
 
 
@@ -375,6 +519,7 @@ class Broker:
         require(type(config['uid']) is int and config['uid'] > 0, 'Invalid allowed UID')
         self.uid = config['uid']
         self.last_verified = {}
+        self.launch_regions = {}
         self.audit_counts = {}
         self.last_reap = float('-inf')
         user = pwd.getpwuid(self.uid)
@@ -398,11 +543,13 @@ class Broker:
                     pass
                 else:
                     raise ValueError('Gateway account already exists: ' + account)
-            common = gateway_properties(name, self.home, self.project)
+            snapshot = (protected_roots(self.home, self.project), mount_table())
+            self.launch_regions[name] = private_regions(*snapshot)
+            common = gateway_properties(name, self.home, self.project, snapshot)
             opts = ['--unit=' + unit(name,part), '--collect', '--expand-environment=no']
             opts += ['--property=' + x for x in common + properties]
             cmd('systemd-run', *opts, '--', *args)
-            verify_process(name, self.uid, os.readlink('/proc/self/ns/net'))
+            verify_process(name, self.uid, os.readlink('/proc/self/ns/net'), self.home, self.project, self.launch_regions[name])
             return
         common = ['Type=exec', f'User={self.uid}', f'Group={self.gid}', 'UMask=0077', 'KillMode=control-group']
         if restricted:
@@ -439,6 +586,7 @@ class Broker:
         shutil.rmtree(RUNS / safe_name(name))
         self.last_verified.pop(name, None)
         self.audit_counts.pop(name, None)
+        self.launch_regions.pop(name, None)
 
     def reap(self):
         for path in RUNS.iterdir():
@@ -457,7 +605,8 @@ class Broker:
         try:
             _, ids = pin_programs(name, session['upstream_ip'], session['upstream'], load=False)
             output = verify(name, ids)
-            uid = verify_process(name, self.uid, os.readlink('/proc/self/ns/net'))
+            require(name in self.launch_regions, 'Missing verified gateway mount baseline')
+            uid = verify_process(name, self.uid, os.readlink('/proc/self/ns/net'), self.home, self.project, self.launch_regions[name])
         except Exception as exc:
             self.last_verified.pop(name, None)
             self.stop_network(name)
@@ -555,10 +704,11 @@ class Broker:
             props += ['BPFProgram=' + hook + ':' + str(pin / prog) for hook, prog in [('connect4','cf_connect4'),('connect6','cf_connect6'),('sendmsg4','cf_sendmsg4'),('sendmsg6','cf_sendmsg6')]]
             self.run_unit(name, 'dns', props, ['/usr/bin/python3', '-I', '-u', LIB/'start-gateway.py', gate, binary, ip_addr, port])
             output = verify(name, ids)
+            verify_process(name, self.uid, host_ns, self.home, self.project, self.launch_regions[name])
             gate.touch(mode=0o644)
             gate.chmod(0o644)
             self.wait(name, 'dns', lambda: gateway_ready(name,gateway),seconds=30)
-            verify_process(name, self.uid, host_ns)
+            verify_process(name, self.uid, host_ns, self.home, self.project, self.launch_regions[name])
             config_path.unlink()  # systemd holds its read-only credential copy
             self.run_unit(name, 'relay-host', ['IPAddressDeny=any','IPAddressAllow=127.0.0.1/32','RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'], ['/usr/bin/socat',f'UNIX-LISTEN:{sock},fork,mode=0600',f'TCP4:127.0.0.1:{gateway}'])
             self.wait(name, 'relay-host', sock.is_socket)

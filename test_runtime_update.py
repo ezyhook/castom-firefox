@@ -204,7 +204,10 @@ class RuntimeUpdate(unittest.TestCase):
                 return subprocess.CompletedProcess([],0,out,'')
             def unit(name,part,props,args,**kw):
                 events.append(part)
-                if part=='dns':self.assertIn(candidate,args)
+                if part=='dns':
+                    self.assertIn(candidate,args)
+                    # Mock the mount baseline captured by the real run_unit.
+                    broker.launch_regions[name]=set()
             def remove(name):
                 self.assertFalse(proof.exists());events.append('remove')
                 import shutil

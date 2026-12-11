@@ -17,6 +17,8 @@
 - [ ] Remove versioned compatibility directories from final deployed layout; switch the trusted controller to the canonical network launcher and review legacy recovery paths.
 - [x] Implement verified Flatpak/OSTree staging with source retention, link/metadata checks and real rsync fixture tests (CF-016).
 - [x] Centralize historical path/wire names and check canonical modules for accidental legacy identifiers (CF-016).
+- [x] Replace the layout-2 fixed workstation mount mask with mount-coordinate aliases, launch baseline and namespace mount-ID audits (CF-017); exercise synthetic topology and live fdinfo tests.
+- [ ] Verify actual gateway mount namespace isolation, mount propagation and fail-closed behavior on the target systems; the container cannot create a mount namespace.
 - [ ] Validate the real Flatpak/OSTree fixture and actual Firefox relocation; integrate locked migration publication, legacy recovery records and recoverable rollback without mixed layouts.
 - [ ] Review all remaining path references and actual application writes; `python3 -B release_path_review.py --details` must pass before tag CI can pass.
 - [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.

@@ -1,5 +1,18 @@
 # Changelog
 
+## CF-017 - mount-coordinate isolation (development)
+
+- Derive private mount masks from kernel mount coordinates instead of a fixed
+  workstation path. Preserve the launch-time private regions, inspect the
+  gateway mount namespace and verify mount IDs before opening the BPF gate and
+  during periodic checks. Fail closed on overlapping system paths, unexpected
+  namespace identity or a changing topology during verification.
+- Cover bind aliases, nested mounts, Btrfs subvolume coordinates and retained
+  namespace mounts in fixture tests; check fdinfo against the live kernel table.
+  Actual systemd namespace acceptance remains a release blocker.
+- Fix CF-016 migration test fixtures that inherited non-private directory modes
+  under the CI runner umask; do not relax production privacy checks.
+
 ## CF-016 — private store relocation and compatibility names (development)
 
 - Stage the independent Flatpak store with link, ACL, xattr, metadata and SHA-256

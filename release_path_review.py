@@ -43,7 +43,7 @@ BLOCKERS = (
     'Layout-2 root handoff and canonical daemon are implemented; live controller migration and OneShot selection remain blocked.',
     'Protected sing-box activation and rollback are implemented and tested with simulated services; real trial, restart and interruption recovery remain unverified.',
     'User-data and Flatpak/OSTree staging are implemented; locked publication, recovery records and real Flatpak deployment validation remain incomplete.',
-    'Private mount aliases need a verified portable rule; do not remove the protection.',
+    'Mount-coordinate masking and gateway mount-ID audits are implemented; actual systemd mount namespace acceptance remains unverified.',
     'Actual filesystem writes, launchers and isolation are not verified on both target desktops.',
 )
 

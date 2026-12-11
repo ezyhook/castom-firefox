@@ -138,9 +138,22 @@ recovery and rollback on both target desktops remain release acceptance items.
 - Exercise the implemented content-addressed update transaction with a real
   service, real protected trial, restart/power interruption and rollback. Verify
   administrator lock behavior and recovery on the actual host, not just fixtures.
-- Preserve the existing dynamic UID gateway sandbox, BPF hooks, fail-closed
-  checks and mount-alias protection. The explicit `/mnt/home` safeguard is a
-  portability review item, not something to remove without an equivalent.
+- Preserve the existing dynamic UID gateway sandbox, BPF hooks and fail-closed
+  checks. CF-017 replaces the layout-2 gateway's fixed workstation mount path
+  with kernel mount-coordinate masks. The controller resolves the user home and
+  project, includes standard private roots and nested mounts, and maps private
+  filesystem coordinates onto bind aliases. A full non-system private volume
+  is masked where its mount root is known. Unsupported mask syntax and overlap
+  with required system directories cause refusal rather than partial masking.
+  The launch-time private regions are retained for the session; before opening
+  the BPF gate and in the periodic audit, the broker reads the gateway mountinfo
+  and checks O_PATH fdinfo mount IDs and host-mask inode identities. A missing
+  baseline, visible alias or topology change during inspection fails closed.
+  This covers mount-coordinate aliases, not arbitrary independently copied data,
+  snapshots, unrelated network mounts or unrecognized overlay arrangements.
+  Same-source Btrfs subvolume coordinates are included; other backing-store
+  relationships are not inferred. Real systemd mount namespace and mount
+  propagation acceptance must still be verified on the supported systems.
 - Migrate profile/archives/catalogs/Flatpak/UI/backup/update/install data as
   described in `DATA-LAYOUT.md`. Preserve backup wire names, profile IDs and
   regenerate managed absolute Downloads preferences only after validation.

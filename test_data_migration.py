@@ -75,6 +75,7 @@ class Migration(unittest.TestCase):
         self.unchanged()
 
     def test_flatpak_stage_invoked_for_present_store(self):
+        self.store.mkdir(mode=0o700,parents=True)
         self.file(self.store/'repo/config',b'fixture')
         def stage(source,target,mounts):
             self.assertEqual(source,self.store)
@@ -89,6 +90,7 @@ class Migration(unittest.TestCase):
         self.unchanged()
 
     def test_flatpak_failure_cleans_stage_only(self):
+        self.store.mkdir(mode=0o700,parents=True)
         self.file(self.store/'repo/config',b'fixture')
         with patch.object(m,'stage_store',side_effect=ValueError('bad Flatpak store')):
             with self.assertRaisesRegex(ValueError,'bad Flatpak store'):

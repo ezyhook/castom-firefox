@@ -1,0 +1,173 @@
+"""Portable mount-coordinate and gateway visibility checks; no host mounts."""
+import importlib.util
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import runtime_stage as stage
+
+HERE = Path(__file__).resolve().parent
+
+
+def load_daemon():
+    with tempfile.TemporaryDirectory(prefix='cf-mount-model-') as name:
+        folder = Path(name)
+        for file in ('daemon.py', 'dns_settings.py'):
+            shutil.copyfile(stage.source(file), folder/file)
+        spec = importlib.util.spec_from_file_location('cf_mount_daemon', folder/'daemon.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+D = load_daemon()
+ROOT = '1 0 8:1 / / rw - ext4 /dev/root rw\n'
+
+
+def table(*rows):
+    return D.mount_table(ROOT + '\n'.join(rows) + '\n' if rows else ROOT)
+
+
+def plan(roots, mounts):
+    return set(map(str, D.mask_plan(set(map(Path, roots)), mounts)))
+
+
+class MountAliases(unittest.TestCase):
+    def test_normal_root_filesystem(self):
+        self.assertEqual(plan(['/home/alice', '/srv/project'], table()),
+                         {'/home/alice', '/srv/project'})
+
+    def test_bind_alias_on_root_filesystem(self):
+        mounts = table('2 1 8:1 /home/alice /srv/alias rw - ext4 /dev/root rw',
+                       '3 1 8:1 / /media/root-alias rw - ext4 /dev/root rw')
+        self.assertEqual(plan(['/home/alice'], mounts),
+                         {'/home/alice', '/srv/alias', '/media/root-alias/home/alice'})
+
+    def test_separate_disk_and_subtree_bind(self):
+        mounts = table('2 1 8:2 / /storage/private rw - ext4 /dev/data rw',
+                       '3 1 8:2 /alice /home/alice rw - ext4 /dev/data rw',
+                       '4 1 8:2 /alice/browser /srv/project rw - ext4 /dev/data rw')
+        self.assertEqual(plan(['/home/alice', '/srv/project'], mounts),
+                         {'/home/alice', '/srv/project', '/storage/private'})
+
+    def test_nested_mount_with_another_alias(self):
+        mounts = table('2 1 8:2 /private /home/alice/profile rw - ext4 /dev/data rw',
+                       '3 1 8:2 /private/cookies /srv/cookies rw - ext4 /dev/data rw')
+        self.assertEqual(plan(['/home/alice'], mounts), {'/home/alice', '/srv/cookies'})
+
+    def test_underlying_mount_is_not_forgotten(self):
+        mounts = table('2 1 8:2 / /home rw - ext4 /dev/data rw',
+                       '3 1 8:1 /home/alice /srv/old-home rw - ext4 /dev/root rw')
+        self.assertIn('/srv/old-home', plan(['/home/alice'], mounts))
+
+    def test_btrfs_subvolume_device_numbers(self):
+        mounts = D.mount_table('1 0 0:40 /@ / rw - btrfs /dev/crypt rw\n'
+                               '2 1 0:41 /@home /home rw - btrfs /dev/crypt rw\n'
+                               '3 1 0:42 / /storage/all rw - btrfs /dev/crypt rw\n')
+        self.assertIn('/storage/all/@home/alice', plan(['/home/alice'], mounts))
+        self.assertNotIn('/', plan(['/home/alice'], mounts))
+
+    def test_unrelated_filesystem_same_root_coordinate(self):
+        mounts = table('2 1 8:2 /home/alice /srv/unrelated rw - ext4 /dev/other rw')
+        self.assertEqual(plan(['/home/alice'], mounts), {'/home/alice'})
+
+    def test_required_system_path_overlap_refused(self):
+        mounts = table('2 1 8:1 /home/alice /usr rw - ext4 /dev/root rw')
+        with self.assertRaisesRegex(ValueError, 'overlaps required system paths'):
+            plan(['/home/alice'], mounts)
+
+    def test_escaped_mount_path_is_parsed_but_refused_as_mask(self):
+        mounts = table(r'2 1 8:1 /home/alice /srv/my\040alias rw - ext4 /dev/root rw')
+        self.assertEqual(mounts[1].point, Path('/srv/my alias'))
+        with self.assertRaisesRegex(ValueError, 'Unsupported private mount path'):
+            plan(['/home/alice'], mounts)
+
+    def test_invalid_mount_table_refused(self):
+        for text in ('', '1 0 8:1 /relative / rw ext4 /dev/root rw',
+                     '1 0 bad / / rw - ext4 /dev/root rw', ROOT+ROOT):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                D.mount_table(text)
+
+    def test_private_alias_remaining_only_inside_gateway(self):
+        host = table('2 1 8:2 /private /home/alice rw - ext4 /dev/data rw')
+        guest = table('8 1 8:2 /private/cookies /srv/retained rw - ext4 /dev/data rw')
+        regions = D.private_regions({Path('/home/alice')}, host)
+        self.assertEqual(D.alias_candidates(regions, guest)[Path('/srv/retained')], {8})
+
+    def test_live_mount_id_is_in_kernel_table(self):
+        identifier = D.visible_mount_id(Path('/proc/self/root/tmp'))
+        self.assertIn(identifier, {mount.id for mount in D.mount_table()})
+        self.assertIsNone(D.visible_mount_id(Path('/proc/self/root/definitely-no-cf-test-path')))
+
+    def test_gateway_visibility_check_refuses_unmasked_alias(self):
+        host = table('2 1 8:2 /private /home/alice rw - ext4 /dev/data rw')
+        guest = table('8 1 8:2 /private /srv/retained rw - ext4 /dev/data rw')
+        roots = {Path('/home/alice')}
+        regions = D.private_regions(roots, host)
+        def visible(p):
+            return 8 if str(p).endswith('/srv/retained') else None
+        with patch.object(D.os, 'readlink', side_effect=['mnt:[2]', 'mnt:[1]']), \
+             patch.object(D, 'protected_roots', return_value=roots), \
+             patch.object(D, 'mount_table', side_effect=[host, guest]), \
+             patch.object(Path, 'read_text', return_value='fixture'), \
+             patch.object(D, 'visible_mount_id', side_effect=visible):
+            with self.assertRaisesRegex(ValueError, 'Private mount still visible'):
+                D.verify_private_paths(12345, '/home/alice', '/home/alice/project', regions)
+
+    def test_original_region_remains_protected_after_host_unmount(self):
+        original = table('2 1 8:2 /private /home/alice rw - ext4 /dev/data rw')
+        host = table()
+        guest = table('8 1 8:2 /private /srv/retained rw - ext4 /dev/data rw')
+        roots = {Path('/home/alice')}
+        regions = D.private_regions(roots, original)
+        def visible(p):
+            return 8 if str(p).endswith('/srv/retained') else None
+        with patch.object(D.os, 'readlink', side_effect=['mnt:[2]', 'mnt:[1]']), \
+             patch.object(D, 'protected_roots', return_value=roots), \
+             patch.object(D, 'mount_table', side_effect=[host, guest]), \
+             patch.object(Path, 'read_text', return_value='fixture'), \
+             patch.object(D, 'visible_mount_id', side_effect=visible):
+            with self.assertRaisesRegex(ValueError, 'Private mount still visible'):
+                D.verify_private_paths(12345, '/home/alice', '/home/alice/project', regions)
+
+    def test_masked_alias_accepted(self):
+        host = table('2 1 8:2 /private /home/alice rw - ext4 /dev/data rw')
+        guest = table('8 1 8:2 /private /srv/retained rw - ext4 /dev/data rw',
+                      '9 8 0:80 /inaccessible /srv/retained ro - tmpfs tmpfs ro')
+        roots = {Path('/home/alice')}
+        regions = D.private_regions(roots, host)
+        def visible(p):
+            return 9 if str(p).endswith('/srv/retained') else None
+        with patch.object(D.os, 'readlink', side_effect=['mnt:[2]', 'mnt:[1]', 'mnt:[2]']), \
+             patch.object(D, 'protected_roots', return_value=roots), \
+             patch.object(D, 'mount_table', side_effect=[host, guest, host, guest]), \
+             patch.object(Path, 'read_text', return_value='fixture'), \
+             patch.object(D, 'visible_mount_id', side_effect=visible), \
+             patch.object(D, 'mask_plan', return_value=()):
+            D.verify_private_paths(12345, '/home/alice', '/home/alice/project', regions)
+
+    def test_changed_topology_refused(self):
+        host = table()
+        guest = table()
+        changed = table('2 1 8:2 / /other rw - ext4 /dev/data rw')
+        roots = {Path('/home/alice')}
+        with patch.object(D.os, 'readlink', side_effect=['mnt:[2]', 'mnt:[1]', 'mnt:[2]']), \
+             patch.object(D, 'protected_roots', return_value=roots), \
+             patch.object(D, 'mount_table', side_effect=[host, guest, changed]), \
+             patch.object(Path, 'read_text', return_value='fixture'), \
+             patch.object(D, 'visible_mount_id', return_value=None), \
+             patch.object(D, 'mask_plan', return_value=()):
+            with self.assertRaisesRegex(ValueError, 'Mount topology changed'):
+                D.verify_private_paths(12345, '/home/alice', '/home/alice/project', set())
+
+    def test_shared_mount_namespace_refused(self):
+        with patch.object(D.os, 'readlink', return_value='mnt:[1]'):
+            with self.assertRaisesRegex(ValueError, 'Private mount namespace not confirmed'):
+                D.verify_private_paths(12345, '/home/alice', '/home/alice/project', set())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
