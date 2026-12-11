@@ -3,10 +3,6 @@ set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 umask 077
 
-APP="org.mozilla.firefox"
-# shellcheck source=/dev/null
-source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh" "${1:?Missing profile name}"
-FIREFOX_PROFILE="$PROFILE_HOME/firefox"
 HOST_NETNS="${CASTOM_HOST_NETNS:?Missing host namespace}"
 EXPECTED_NETNS="${CASTOM_EXPECTED_NETNS:?Missing target namespace}"
 
@@ -25,6 +21,11 @@ fi
 
 echo "PASS: launcher entered the expected NetNS"
 echo "EXPECTED_NETNS=$EXPECTED_NETNS"
+
+APP="org.mozilla.firefox"
+# shellcheck source=/dev/null
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh" "${1:?Missing profile name}"
+FIREFOX_PROFILE="$PROFILE_HOME/firefox"
 
 
 mkdir -p \
@@ -59,9 +60,9 @@ python3 "$CORE_DIR/profile.py" prefs "$PROFILE_NAME"
 
 echo "========== START FIREFOX =========="
 
+PRIVATE_STORE="$(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" store-path)"
 # Variables in the inner shell expand inside Flatpak.
 # shellcheck disable=SC2016
-PRIVATE_STORE="$(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" store-path)"
 exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --sandbox \
     --share=network \
