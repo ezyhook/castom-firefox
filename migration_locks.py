@@ -121,3 +121,7 @@ def offline(project, model, idle_profile):
         recheck()
         yield before
         recheck()
+
+def require_cutover_barrier():
+    """Fail closed until all installed entry points and root handoff are guarded."""
+    raise ValueError('Live cutover unavailable: legacy entry points and root handoff are not fenced')
