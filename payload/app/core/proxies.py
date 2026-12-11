@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from project_paths import ActivePaths
+from project_paths import ActivePaths, WIRE_PROFILES, WIRE_ARCHIVES
 
 HERE = Path(__file__).resolve().parent
 ROOT = ActivePaths(HERE.parent.parent).directory('proxies')
@@ -148,8 +148,8 @@ class Catalogue:
         project = root.parent if root.name == 'data' and self.root.name == 'proxies' else root
         paths = ActivePaths(project)
         matches = []
-        for folder in ('profiles-v4','archives-v4'):
-            for path in paths.wire_root(folder).glob('*/config.json'):
+        for key, folder in (('profiles', WIRE_PROFILES), ('archives', WIRE_ARCHIVES)):
+            for path in paths.directory(key).glob('*/config.json'):
                 try:
                     c = json.loads(path.read_text())
                 except (OSError,ValueError) as e:
@@ -167,7 +167,7 @@ class Catalogue:
             if old:
                 from rpc import call
                 for folder,name in self.assigned(ident):
-                    if folder == 'profiles-v4':
+                    if folder == WIRE_PROFILES:
                         call('idle',name=name)
             require(not any(k != ident and v['name'].casefold() == entry['name'].casefold() for k,v in data.items()), 'Название уже используется')
             require(old or len(data)<200, 'Достигнут лимит записей')

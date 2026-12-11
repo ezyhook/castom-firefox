@@ -14,9 +14,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y socat zstd gpg desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y socat zstd gpg desktop-file-utils rsync flatpak ostree
       - name: Installer unit tests
         run: /usr/bin/python3 -B test_installer.py
+      - name: Legacy migration compatibility tests
+        run: /usr/bin/python3 -B test_migration.py
       - name: Universal installer orchestration tests
         run: /usr/bin/python3 -B test_universal.py
       - name: Data layout inventory tests
@@ -25,6 +27,12 @@ jobs:
         run: /usr/bin/python3 -B test_storage_v2.py
       - name: Staged user data conversion tests
         run: /usr/bin/python3 -B test_data_migration.py
+      - name: Private Flatpak relocation tests
+        run: /usr/bin/python3 -B test_flatpak_migration.py
+      - name: Real local Flatpak and OSTree relocation fixture
+        run: /usr/bin/python3 -B test_flatpak_real.py
+      - name: Gateway configuration parity
+        run: /usr/bin/python3 -B test_gateway_model.py
       - name: Trusted runtime candidate tests
         run: /usr/bin/python3 -B test_trusted_runtime.py
       - name: Layout-2 root setup handoff tests

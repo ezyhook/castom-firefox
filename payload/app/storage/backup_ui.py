@@ -5,6 +5,9 @@ from pathlib import Path as _CfPath
 _cf_i18n_path = str(_CfPath(__file__).resolve().parent.parent / "ui")
 if _cf_i18n_path not in _cf_sys.path: _cf_sys.path.insert(0, _cf_i18n_path)
 from cf_i18n import tr
+_cf_core_path = str(_CfPath(__file__).resolve().parent.parent / "core")
+if _cf_core_path not in _cf_sys.path: _cf_sys.path.insert(0, _cf_core_path)
+from project_paths import WIRE_PROFILES, WIRE_ARCHIVES, WIRE_PROXIES, WIRE_DNS
 from pathlib import Path, PurePosixPath
 from datetime import datetime
 import os
@@ -45,10 +48,10 @@ def contents(manifest):
     for key in entries:
         parts = PurePosixPath(key).parts
         if len(parts) >= 2:
-            if parts[0] == 'profiles-v4': profiles.add(parts[1])
-            elif parts[0] == 'archives-v4': archives.add(parts[1])
+            if parts[0] == WIRE_PROFILES: profiles.add(parts[1])
+            elif parts[0] == WIRE_ARCHIVES: archives.add(parts[1])
     return {'profiles': sorted(profiles), 'archives': sorted(archives),
-            'catalogues': any(k in entries for k in ('proxy-catalog/catalog.json', 'dns-catalog/catalog.json'))}
+            'catalogues': any(k in entries for k in (WIRE_PROXIES+'/catalog.json', WIRE_DNS+'/catalog.json'))}
 
 
 def report(manifest):

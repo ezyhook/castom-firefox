@@ -4,7 +4,7 @@
 The future installer must hold the existing update/session/profile/catalogue
 locks and prove controller idle before calling this internal staging primitive.
 It has no live CLI. The yielded tree is temporary, not a completed migration;
-Flatpak/OSTree, privileged artifacts and legacy recovery records require their
+Flatpak/OSTree is staged separately; privileged artifacts and legacy recovery records require their
 own integration before the installer may publish a layout marker.
 """
 import contextlib
@@ -17,10 +17,12 @@ import tempfile
 from pathlib import Path
 
 import data_layout as inventory
-from project_paths import ProjectPaths, private_directory
+from project_paths import (ProjectPaths, private_directory, LEGACY_DIRECTORIES,
+                           LEGACY_CREATION_LOCK, LEGACY_EDIT_MARKER)
+from flatpak_migration import stage_store
 
 ARCHIVE_ID = re.compile(r'([a-z][a-z0-9-]{0,19})--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}')
-PENDING = ('flatpak/OSTree verification and relocation',
+PENDING = ('final publication of verified Flatpak/OSTree store',
            'privileged controller, binaries and authorization',
            'legacy recovery-record review and final atomic switch')
 
@@ -125,7 +127,7 @@ def regenerate_preferences(staged, project, model):
     result = []
     for root, archived in ((staged/'profiles', False), (staged/'archives', True)):
         for path in sorted(root.iterdir()):
-            if not archived and path.name == '.v4-create.lock':
+            if not archived and path.name == LEGACY_CREATION_LOCK:
                 need(path.is_file() and not path.is_symlink(), 'Unsafe creation lock')
                 # This is a staged copy, not the live lock. Never publish an
                 # old lock name into the new layout. Original remains locked.
@@ -135,11 +137,11 @@ def regenerate_preferences(staged, project, model):
             need(not archived or match is not None, 'Invalid archive directory: ' + path.name)
             name = model.name_check(match[1] if archived else path.name)
             need(path.is_dir() and not path.is_symlink(), 'Unsafe profile directory: ' + str(path))
-            need(not any(os.path.lexists(path/marker) for marker in ('.v51-edit-pending', '.edit-pending')), 'Interrupted profile edit: ' + name)
+            need(not any(os.path.lexists(path/marker) for marker in (LEGACY_EDIT_MARKER, '.edit-pending')), 'Interrupted profile edit: ' + name)
             c = model.validate(json.loads((path/'config.json').read_text()), name)
             need(json.loads((path/'sing-box-dns.json').read_text()) == model.gateway(c), 'Managed DNS config differs: ' + name)
             prefs = path/'home/firefox/user.js'
-            old = model.preferences(c, project/'profiles-v4'/name/'home')
+            old = model.preferences(c, project/LEGACY_DIRECTORIES['profiles']/name/'home')
             need(prefs.is_file() and prefs.read_text() == old, 'Managed user.js differs: ' + name)
             new = model.preferences(c, target/name/'home').encode()
             with prefs.open('wb') as stream:
@@ -153,8 +155,8 @@ def regenerate_preferences(staged, project, model):
 def stage_user_data(project, model, home=None, config=None):
     """Internal preparation only; requires caller's exclusive offline locks.
 
-    The source is not deleted or renamed. No layout marker is emitted, no
-    Flatpak store is copied, no controller action is performed. A cancelled or
+    The source is not deleted or renamed. No layout marker is emitted and no controller action is performed.
+    A present private Flatpak store is copied and verified independently. A cancelled or
     failed preparation removes only the newly allocated private staging tree.
     """
     need(os.getuid() != 0, 'Run migration preparation as desktop user')
@@ -166,11 +168,14 @@ def stage_user_data(project, model, home=None, config=None):
     with tempfile.TemporaryDirectory(prefix='.cf6-data-stage-', dir=project) as temp:
         staged = Path(temp)/'data'; staged.mkdir(mode=0o700)
         for item, old, _, _ in rows:
-            if old != 'present' or item.name == 'flatpak':
+            if old != 'present':
                 continue
             target = staged/item.new.relative_to(project/'data')
             mkdir_private(target.parent, staged)
-            copy_verified(item.old, target, mounts)
+            if item.name == 'flatpak':
+                stage_store(item.old, target, mounts)
+            else:
+                copy_verified(item.old, target, mounts)
         for name in ('profiles', 'archives', 'proxies', 'dns', 'backups', 'config', 'state/install', 'state/updates', 'state/deleted', 'icons'):
             mkdir_private(staged/name, staged)
         profiles = regenerate_preferences(staged, project, model)
@@ -179,7 +184,7 @@ def stage_user_data(project, model, home=None, config=None):
         need(inventory.mountpoints() == mounts, 'Mount topology changed during preparation')
         after, issues = inventory.inventory(project, home, config, mounts)
         need(after == rows and not issues, 'Migration inventory changed during preparation')
-        for folder in sorted((p for p in staged.rglob('*') if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+        for folder in sorted((p for p in staged.rglob('*') if not p.is_symlink() and p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             syncdir(folder)
         syncdir(staged)
         yield staged, profiles, PENDING

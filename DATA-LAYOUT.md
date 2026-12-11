@@ -144,3 +144,28 @@ protected candidate, proof and execution copies live under `/run/`; the persiste
 source/config artifacts and both approved binaries stay in `data/`. The legacy
 admin is not used for layout 2. See `ROOT-RUNTIME.md` for the transaction and
 remaining live acceptance requirements. OneShot does not enable layout 2 yet.
+
+### CF-016: verified private Flatpak staging
+
+The data staging coordinator now calls `flatpak_migration.stage_store()` for a
+present legacy store. This copies the entire repository and deployments with
+rsync archive, hardlink, ACL and xattr preservation. A separate inventory hashes
+regular file contents once per inode and compares the relative hardlink groups,
+symlink targets, ownership, mode, nanosecond mtime and xattrs. Source and target
+refs, active commits, origins, deployment locations and remotes are compared;
+`ostree fsck` checks the copied repository without repair options. The source
+store is never removed or renamed. The method is deliberately conservative:
+foreign ownership, special files, privileged mode bits, external parent repos,
+absolute links to the old store, nested mounts or failed metadata comparison
+block migration. The offline lock contract still applies.
+
+The release gate still requires publication and rollback coordination, and real
+Firefox/runtime validation after final relocation. Filesystem copies are tested
+locally with real rsync; Flatpak/OSTree command behavior is separately exercised
+by a synthetic deployment fixture in CI. Actual host writes and full Firefox
+launch on Ubuntu and Arch remain acceptance tasks.
+
+Legacy wire identifiers are centralized in the path contract. The exact
+historical controller and recovery roots remain available for compatibility,
+not as new-layout paths. A canonical-module regression check rejects the old
+identifiers specified in the maintenance review.

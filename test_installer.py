@@ -98,10 +98,10 @@ assert all((p/v/(module+'.py')).is_file() for v,module in manager_shell.PANEL_MO
         def fake_run(tool,*args):
             if tool=='clang':Path(args[-1]).write_bytes(b'fake object')
             return ''
-        with patch.multiple(s,LIB=lib,BASE=base,BIN=binpath,CONF=conf,UNIT=unit,RUN=runpath,PIN=pin),patch.object(s,'prerequisites'),patch.object(s,'fresh_guard'),patch.object(s,'protected',side_effect=lambda p,*a:p),patch.object(s,'binary',return_value=b'approved'),patch.object(s,'run',side_effect=fake_run),patch.object(s,'idle'),patch.object(s,'api',side_effect=ValueError('bad ping')):
+        with patch.multiple(s,LEGACY_LIB=lib,LEGACY_BASE=base,LEGACY_BIN=binpath,LEGACY_CONF=conf,UNIT=unit,RUN=runpath,LEGACY_PIN=pin),patch.object(s,'prerequisites'),patch.object(s,'fresh_guard'),patch.object(s,'protected',side_effect=lambda p,*a:p),patch.object(s,'binary',return_value=b'approved'),patch.object(s,'run',side_effect=fake_run),patch.object(s,'idle'),patch.object(s,'api',side_effect=ValueError('bad ping')):
             with self.assertRaises(ValueError):s.install(self.project,uid,self.root/'unused','0'*64)
             self.assertFalse(lib.exists());self.assertFalse(base.exists());self.assertFalse(conf.exists());self.assertFalse(unit.exists())
-        with patch.multiple(s,LIB=lib,BASE=base,BIN=binpath,CONF=conf,UNIT=unit,RUN=runpath,PIN=pin),patch.object(s,'prerequisites'),patch.object(s,'fresh_guard'),patch.object(s,'protected',side_effect=lambda p,*a:p),patch.object(s,'binary',return_value=b'approved'),patch.object(s,'run',side_effect=fake_run),patch.object(s,'api'):
+        with patch.multiple(s,LEGACY_LIB=lib,LEGACY_BASE=base,LEGACY_BIN=binpath,LEGACY_CONF=conf,UNIT=unit,RUN=runpath,LEGACY_PIN=pin),patch.object(s,'prerequisites'),patch.object(s,'fresh_guard'),patch.object(s,'protected',side_effect=lambda p,*a:p),patch.object(s,'binary',return_value=b'approved'),patch.object(s,'run',side_effect=fake_run),patch.object(s,'api'):
             s.install(self.project,uid,self.root/'unused','0'*64)
             self.assertEqual(binpath.read_bytes(),b'approved');self.assertEqual(json.loads(conf.read_text())['uid'],uid);self.assertEqual((lib/'daemon.py').read_bytes(),(i.HERE/'payload/system/controller/daemon.py').read_bytes())
     def test_no_default_flatpak_mutations(self):

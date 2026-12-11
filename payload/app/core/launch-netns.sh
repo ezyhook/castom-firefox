@@ -55,14 +55,14 @@ fi
 
 echo "========== FIREFOX CONFIGURATION =========="
 
-python3 "$V4_DIR/profile.py" prefs "$PROFILE_NAME"
+python3 "$CORE_DIR/profile.py" prefs "$PROFILE_NAME"
 
 echo "========== START FIREFOX =========="
 
 # Variables in the inner shell expand inside Flatpak.
 # shellcheck disable=SC2016
-PRIVATE_STORE="$(/usr/bin/python3 -I "$V4_DIR/private-flatpak.py" store-path)"
-exec /usr/bin/python3 -I "$V4_DIR/private-flatpak.py" run --user \
+PRIVATE_STORE="$(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" store-path)"
+exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --sandbox \
     --share=network \
     --unshare=ipc \

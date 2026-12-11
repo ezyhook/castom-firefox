@@ -202,7 +202,7 @@ they are not a guarantee of package availability on every release:
 | Ubuntu | Arch Linux |
 | --- | --- |
 | `python3`, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-secret-1` | `python`, `python-gobject`, `gtk4`, `libsecret` |
-| `flatpak`, `bubblewrap`, `socat`, `iproute2`, `curl` | `flatpak`, `bubblewrap`, `socat`, `iproute2`, `curl` |
+| `flatpak`, `ostree`, `rsync`, `bubblewrap`, `socat`, `iproute2`, `curl` | `flatpak`, `ostree`, `rsync`, `bubblewrap`, `socat`, `iproute2`, `curl` |
 | `xdg-utils`, `desktop-file-utils`, `libglib2.0-bin`, `locales` | `xdg-utils`, `desktop-file-utils`, `glib2`, `glibc` |
 | `ca-certificates`, `util-linux`, `linux-libc-dev`, `libc6-dev` | `ca-certificates`, `util-linux`, `linux-api-headers` |
 | `clang`, `bpftool`, `gpg`, `zstd` | `clang`, `llvm`, `bpf`, `gnupg`, `zstd` |
@@ -546,3 +546,24 @@ The layout-2 candidate uses neutral lock and recovery names under `data/`.
 Compatibility bridges remain only for the existing pinned controller and
 legacy rollback; layout-2 userspace tests run without them. The installer does
 not yet activate layout 2 (see DATA-LAYOUT.md and ROOT-RUNTIME.md).
+
+### CF-016: private Flatpak relocation and explicit compatibility names
+
+`flatpak_migration.py` stages the entire independent store into `data/flatpak/`
+without following symlinks, preserves hardlink groups, permissions, ownership,
+mtime and extended attributes, verifies SHA-256 contents and runs `ostree fsck`
+against the staged repository. All deployed app/runtime refs, commits, origins
+and remotes must match. A conflicting target, external parent repository,
+source change or failed verification aborts; original data is retained. The
+caller must hold all offline locks, and final publication is not enabled.
+The installer requires `rsync` and `ostree` on both supported distributions.
+The new local fixture in CI uses a tiny synthetic Flatpak runtime and app, not
+a real Firefox download or sandbox launch.
+
+Current application modules use semantic path names. Historical path constants
+and authenticated backup wire names are explicit in `project_paths.py`; the
+root helper keeps a separate legacy guard, and exact old controller sources
+remain frozen for compatibility. `gateway_model.py` replaces the old daemon
+import in production offline configuration checks. The canonical source audit
+rejects accidental reintroduction of the specified old version identifiers.
+Final migration and OneShot selection remain blocked.

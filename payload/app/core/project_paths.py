@@ -19,8 +19,28 @@ DIRECTORIES = {
     'icons': 'icons',
 }
 SETTINGS = ('manager-state.json', 'layout-state.json', 'language.json', 'update-preferences.json')
-WIRE_ROOTS = {'profiles-v4': 'profiles', 'archives-v4': 'archives',
-              'proxy-catalog': 'proxies', 'dns-catalog': 'dns'}
+# These names are part of the authenticated snapshot wire format, not live paths.
+WIRE_PROFILES = 'profiles-v4'
+WIRE_ARCHIVES = 'archives-v4'
+WIRE_PROXIES = 'proxy-catalog'
+WIRE_DNS = 'dns-catalog'
+WIRE_ROOTS = {WIRE_PROFILES: 'profiles', WIRE_ARCHIVES: 'archives',
+              WIRE_PROXIES: 'proxies', WIRE_DNS: 'dns'}
+
+# Explicit compatibility values for installed RC3 deployments only.
+LEGACY_FLATPAK = '.local/share/castom-firefox/flatpak'
+LEGACY_CONFIG_BACKUPS = 'v55-configs'
+LEGACY_CONTROLLER_LIB = Path('/usr/local/lib/castom-firefoxd-v57')
+LEGACY_CONTROLLER_CONFIG = Path('/etc/castom-firefoxd-v52.json')
+LEGACY_CONTROLLER_PIN = Path('/sys/fs/bpf/castom_firefoxd_v55')
+LEGACY_BINARY = Path('/usr/local/lib/castom-firefox/bin/sing-box')
+LEGACY_BRIDGE = 'v5.6/desktop_action.py'
+LEGACY_MANAGER_PATHS = ('v5.6/manager.py', 'v5.5/manager.py')
+LEGACY_LAUNCH_BRIDGE = 'v5.5/launch-netns.sh'
+LEGACY_MANAGER_BRIDGE = 'v5.6/start-manager.sh'
+LEGACY_RECOVERY_BACKUPS = ('v54-configs', 'v51-configs')
+LEGACY_CREATION_LOCK = '.v4-create.lock'
+LEGACY_EDIT_MARKER = '.v51-edit-pending'
 
 
 @dataclass(frozen=True)
@@ -59,8 +79,8 @@ class ProjectPaths:
 # The legacy mapping is deliberately explicit. No directory-existence heuristic
 # can silently switch an installation to an empty data tree.
 LEGACY_DIRECTORIES = {
-    'profiles': 'profiles-v4', 'archives': 'archives-v4', 'deletion-stage': 'deleted-v4',
-    'proxies': 'proxy-catalog', 'dns': 'dns-catalog', 'backups': 'backups',
+    'profiles': WIRE_PROFILES, 'archives': WIRE_ARCHIVES, 'deletion-stage': 'deleted-v4',
+    'proxies': WIRE_PROXIES, 'dns': WIRE_DNS, 'backups': 'backups',
     'update-stage': 'v5.7/stage',
 }
 LAYOUT_MARKER = 'state/install/layout.json'
@@ -127,7 +147,7 @@ class ActivePaths:
                     private_directory(parent)
             return path
         if key == 'flatpak':
-            return Path(pwd.getpwuid(os.getuid()).pw_dir)/'.local/share/castom-firefox/flatpak'
+            return Path(pwd.getpwuid(os.getuid()).pw_dir)/LEGACY_FLATPAK
         if key == 'config':
             base = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')
             return (base if base.is_absolute() else Path.home()/'.config')/'castom-firefox'
@@ -143,15 +163,15 @@ class ActivePaths:
 
     @property
     def creation_lock_name(self):
-        return '.create.lock' if self.version == 2 else '.v4-create.lock'
+        return '.create.lock' if self.version == 2 else LEGACY_CREATION_LOCK
 
     @property
     def edit_marker_name(self):
-        return '.edit-pending' if self.version == 2 else '.v51-edit-pending'
+        return '.edit-pending' if self.version == 2 else LEGACY_EDIT_MARKER
 
     @property
     def profile_config_backups(self):
-        return self.directory('backups') / ('profile-configs' if self.version == 2 else 'v55-configs')
+        return self.directory('backups') / ('profile-configs' if self.version == 2 else LEGACY_CONFIG_BACKUPS)
 
     def restore_prefix(self, operation):
         if operation not in ('restore', 'archive', 'catalog'):

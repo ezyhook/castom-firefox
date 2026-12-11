@@ -61,7 +61,7 @@ def clone(original,name,downloads=True):
         try:
             target=stage/'new';target.mkdir(mode=0o700)
             b.owned(source/'home',stat.S_ISDIR);b.owned(source/'home/firefox',stat.S_ISDIR)
-            copy_tree(source/'home',target/'home','profiles-v4/'+original+'/home',downloads,[0,0])
+            copy_tree(source/'home',target/'home',b.WIRE_PROFILES+'/'+original+'/home',downloads,[0,0])
             for sub in ('Downloads','.cache','.config','.local/share','.local/state'):
                 (target/'home'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
             b.m.atomic(target/'config.json',b.m.encoded(c));b.m.atomic(target/'sing-box-dns.json',b.m.encoded(model.gateway(c)))

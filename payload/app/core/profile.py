@@ -9,7 +9,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from project_paths import ActivePaths
+from project_paths import ActivePaths, LEGACY_EDIT_MARKER
 from zoneinfo import ZoneInfo
 from dns_settings import settings
 
@@ -89,7 +89,7 @@ def profile_dir(name):
 
 def load(name):
     p = profile_dir(name)
-    require(not any(os.path.lexists(p / name) for name in ('.edit-pending', '.v51-edit-pending')),
+    require(not any(os.path.lexists(p / name) for name in ('.edit-pending', LEGACY_EDIT_MARKER)),
             'Interrupted edit: run app/core/manage.py recover NAME')
     c = validate(read_json(p / 'config.json'), name)
     check_port(c)

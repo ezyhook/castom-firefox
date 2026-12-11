@@ -29,7 +29,7 @@ class Migration(unittest.TestCase):
         self.settings=self.file(self.config/'castom-firefox/language.json',b'{"language":"en"}\n')
         self.backup=self.file(self.project/'backups/old.cfbackup',b'opaque existing encrypted backup')
         self.stage=self.file(self.project/'v5.7/stage/manifest.json',b'{"previous":"keep"}\n')
-        self.store=self.file(self.home/'.local/share/castom-firefox/flatpak/repo/config',b'not copied')
+        self.store=self.home/'.local/share/castom-firefox/flatpak'
         self.marker=self.file(self.project/'fresh-install.json',b'{"origin":"fresh"}\n')
         # Ensure top-level managed roots and ancestors are private irrespective of umask.
         for path in self.root.rglob('*'):
@@ -72,6 +72,28 @@ class Migration(unittest.TestCase):
             for source,rel in ((self.catalogue,'proxies/catalog.json'),(self.settings,'config/language.json'),(self.backup,'backups/old.cfbackup'),(self.stage,'state/updates/manifest.json'),(self.marker,'state/install/fresh-install.json')):
                 self.assertEqual(source.read_bytes(),(staged/rel).read_bytes())
             self.assertEqual(staged.stat().st_mode&0o777,0o700)
+        self.unchanged()
+
+    def test_flatpak_stage_invoked_for_present_store(self):
+        self.file(self.store/'repo/config',b'fixture')
+        def stage(source,target,mounts):
+            self.assertEqual(source,self.store)
+            target.mkdir(mode=0o700)
+            self.file(target/'repo/config',b'verified fixture')
+        with patch.object(m,'stage_store',side_effect=stage) as call:
+            with self.prepare() as (staged,profiles,pending):
+                self.assertEqual((staged/'flatpak/repo/config').read_bytes(),b'verified fixture')
+                self.assertFalse((staged/'state/install/layout.json').exists())
+            call.assert_called_once()
+        self.assertEqual((self.store/'repo/config').read_bytes(),b'fixture')
+        self.unchanged()
+
+    def test_flatpak_failure_cleans_stage_only(self):
+        self.file(self.store/'repo/config',b'fixture')
+        with patch.object(m,'stage_store',side_effect=ValueError('bad Flatpak store')):
+            with self.assertRaisesRegex(ValueError,'bad Flatpak store'):
+                with self.prepare():self.fail('failed migration yielded a stage')
+        self.assertEqual((self.store/'repo/config').read_bytes(),b'fixture')
         self.unchanged()
 
     def test_old_creation_lock_is_not_published(self):

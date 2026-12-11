@@ -6,10 +6,10 @@ HERE=Path(__file__).resolve().parent
 PROJECT=HERE.parent.parent
 BACKEND=PROJECT/'app/core'
 sys.path.insert(0,str(BACKEND))
-from project_paths import ActivePaths
+from project_paths import ActivePaths, LEGACY_BINARY, LEGACY_CONTROLLER_LIB
 import offline_sandbox
-BIN=Path('/usr/local/lib/castom-firefox/bin/sing-box')
-ADMIN='/usr/local/lib/castom-firefoxd-v57/admin.py'
+BIN=LEGACY_BINARY
+ADMIN=str(LEGACY_CONTROLLER_LIB/'admin.py')
 RUNTIME=Path('/run/castom-firefoxd')
 APP='org.mozilla.firefox'
 APP_REF='app/org.mozilla.firefox/x86_64/stable'
@@ -161,17 +161,19 @@ def all_idle(flatpak=False,all_apps=False):
     # Flatpak ps is not installation-specific; do not block unrelated applications.
 
 def model():
-    spec=importlib.util.spec_from_file_location('cf57_config',HERE/'system/daemon.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+    # Frozen RC3 controller model retained only for historical regression tests.
+    spec=importlib.util.spec_from_file_location('cf_gateway_config',HERE/'system/daemon.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
 
 def validate_configs(binary):
     from proxies import Catalogue,validate
     from dns_settings import settings
-    d=model(); cat=Catalogue().read(); count=0; skipped=[]
-    for folder in ('profiles-v4','archives-v4'):
-        for path in sorted(ActivePaths(PROJECT).wire_root(folder).glob('*/config.json')):
+    import gateway_model as d
+    cat=Catalogue().read(); count=0; skipped=[]
+    for folder in ('profiles','archives'):
+        for path in sorted(ActivePaths(PROJECT).directory(folder).glob('*/config.json')):
             need(path.resolve()==path and path.is_file(),'Unsafe profile config: '+str(path))
             c=json.loads(path.read_text()); pid=c.get('proxy_id')
-            if pid is None and folder=='archives-v4': skipped.append(path.parent.name); continue
+            if pid is None and folder=='archives': skipped.append(path.parent.name); continue
             need(pid in cat,'Assign valid proxy to '+path.parent.name+' before updating')
             item=cat[pid]; v=validate(*(item[k] for k in ('name','kind','host','port','auth')))
             try: ip=str(ipaddress.IPv4Address(v['host']))

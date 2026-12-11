@@ -48,6 +48,11 @@ class Review(unittest.TestCase):
         self.assertFalse(any(path.startswith(('fixtures/', 'tests/')) for _, path, *_ in results))
         self.assertTrue(any(kind=='versioned-path-review' and path.endswith('/daemon.py') for kind,path,*_ in results))
 
+    def test_no_requested_version_names_in_canonical_modules(self):
+        self.assertEqual(list(audit.canonical_version_findings()), [])
+        for text in ('v55','v52','v56','v57','castom_firefoxd_v55','V55_DIR','cf_v57_config','v5.7/stage','deleted-v4','archives-v4','profiles-v4','V4_DIR'):
+            self.assertTrue(audit.OLD_VERSION_IDENTIFIERS.search(text), text)
+
     def test_release_stays_blocked(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertFalse(audit.report())

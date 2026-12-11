@@ -88,7 +88,7 @@ class Layout(unittest.TestCase):
     def test_retained_deleted_data_requires_review(self):
         p = self.directory(self.project/'deleted-v4')
         (p/'retained').write_text('data')
-        self.assertTrue(any(name == 'deleted-v4' for name, _ in self.rows()[1]))
+        self.assertTrue(any(name == 'deletion-stage' for name, _ in self.rows()[1]))
         self.assertTrue((p/'retained').exists())
 
     def test_report_does_not_read_config_or_create_data(self):

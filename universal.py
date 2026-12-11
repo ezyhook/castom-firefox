@@ -12,13 +12,14 @@ import tarfile
 from pathlib import Path
 
 import installer as stages
+from project_paths import LEGACY_CONTROLLER_CONFIG, LEGACY_CONTROLLER_PIN
 
 SERVICE = 'castom-firefoxd.service'
 SYSTEM_PATHS = (stages.baseline.ROOT_LIB,
-    Path('/usr/local/lib/castom-firefox'), Path('/etc/castom-firefoxd-v52.json'),
+    Path('/usr/local/lib/castom-firefox'), LEGACY_CONTROLLER_CONFIG,
     Path('/etc/systemd/system/castom-firefoxd.service'),
     Path('/etc/systemd/system/castom-firefoxd.service.d'), Path('/run/castom-firefoxd'),
-    Path('/sys/fs/bpf/castom_firefoxd_v55'), Path('/sys/fs/bpf/castom_firefoxd'),
+    LEGACY_CONTROLLER_PIN, Path('/sys/fs/bpf/castom_firefoxd'),
     *(Path('/usr/local/lib/castom-firefoxd-v'+v) for v in ('52','54','55')))
 SING_BOX_VERSION = '1.14.8'
 ASSET_NAME = 'sing-box-'+SING_BOX_VERSION+'-linux-amd64.tar.gz'
@@ -82,7 +83,7 @@ def controller_state():
             continue
         except PermissionError as exc:
             # bpffs may be root-only; the existing root helper checks it before any privileged write.
-            if path in (Path('/sys/fs/bpf/castom_firefoxd_v55'),Path('/sys/fs/bpf/castom_firefoxd')):
+            if path in (LEGACY_CONTROLLER_PIN,Path('/sys/fs/bpf/castom_firefoxd')):
                 print('PENDING: privileged BPF path check deferred to root helper')
                 continue
             raise ValueError('Cannot verify privileged path: '+str(path)) from exc

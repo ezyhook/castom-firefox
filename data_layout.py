@@ -6,7 +6,7 @@ from pathlib import Path
 import pwd
 import re
 import stat
-from project_paths import ProjectPaths, SETTINGS, LEGACY_DIRECTORIES
+from project_paths import ProjectPaths, SETTINGS, LEGACY_DIRECTORIES, LEGACY_FLATPAK
 
 # On-disk destinations only. Archive member names are a separate wire format.
 DIRECTORIES = tuple(LEGACY_DIRECTORIES.items())
@@ -29,7 +29,7 @@ def entries(project, home=None, config=None):
     config = Path(config)
     layout = ProjectPaths(project)
     result = [Entry(name, project/old, layout.directory(name)) for name, old in DIRECTORIES]
-    result += [Entry('flatpak', home/'.local/share/castom-firefox/flatpak', layout.directory('flatpak'))]
+    result += [Entry('flatpak', home/LEGACY_FLATPAK, layout.directory('flatpak'))]
     result += [Entry(name, config/'castom-firefox'/name, layout.setting(name), False)
                for name in SETTINGS]
     result += [Entry('install-marker', project/'fresh-install.json', layout.fresh_marker, False)]
@@ -112,13 +112,13 @@ def inventory(project, home=None, config=None, mounts=None):
     for name in ('profiles', '.cf6-checkout-staging.json'):
         if os.path.lexists(project/name):
             issues.append((name, 'legacy or interrupted state requires review'))
-    deleted = project/'deleted-v4'
+    deleted = project/LEGACY_DIRECTORIES['deletion-stage']
     if path_state(deleted, True, uid, mounts) == 'present':
         try:
             if any(deleted.iterdir()):
-                issues.append(('deleted-v4', 'interrupted deletion contains retained data'))
+                issues.append(('deletion-stage', 'interrupted deletion contains retained data'))
         except OSError:
-            issues.append(('deleted-v4', 'cannot inspect retained data'))
+            issues.append(('deletion-stage', 'cannot inspect retained data'))
     return rows, issues
 
 

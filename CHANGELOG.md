@@ -1,5 +1,17 @@
 # Changelog
 
+## CF-016 — private store relocation and compatibility names (development)
+
+- Stage the independent Flatpak store with link, ACL, xattr, metadata and SHA-256
+  verification, OSTree fsck and deployed-ref identity checks; retain originals.
+- Centralize historical storage and archive wire identifiers; use neutral
+  core paths and explicit legacy-only constants in the root setup helper.
+- Use a pure gateway configuration model for offline validation, test parity
+  with the protected controller and reject old version identifiers in canonical
+  modules. Preserve exact historical payload hashes.
+- Add actual rsync tests and a local-only real Flatpak/OSTree fixture to CI.
+  Final migration publication and OneShot activation remain blocked.
+
 ## CF-015 — persistent sing-box authorization (development)
 
 - Store candidate executables by SHA-256 in `data/bin/`; stage only pinned

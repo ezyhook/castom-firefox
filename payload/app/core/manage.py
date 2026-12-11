@@ -13,13 +13,13 @@ import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from project_paths import ActivePaths
+from project_paths import ActivePaths, LEGACY_EDIT_MARKER, LEGACY_RECOVERY_BACKUPS
 from rpc import call
 from proxies import Catalogue
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
-V4 = PROJECT / 'v4'
+LEGACY_BACKEND = PROJECT / 'v4'
 ROOT = ActivePaths(PROJECT).directory('profiles')
 ARCHIVE = ActivePaths(PROJECT).directory('archives')
 PATHS = ActivePaths(PROJECT)
@@ -40,10 +40,10 @@ def digest(path):
 
 
 def patched():
-    if not V4.exists() and not (PROJECT / "v5.1").exists():
+    if not LEGACY_BACKEND.exists() and not (PROJECT / "v5.1").exists():
         return  # Fresh standalone installation: no legacy launcher.
     for name in ('start.sh', 'network.sh', 'profile.py'):
-        require(digest(V4 / name) == digest(PROJECT / 'v5.1' / 'patch' / name),
+        require(digest(LEGACY_BACKEND / name) == digest(PROJECT / 'v5.1' / 'patch' / name),
                 'Install v5.1 backend patch first: ' + name)
 
 
@@ -130,7 +130,7 @@ def encoded(data):
 
 def verified_files(m, path, name, expected_home=None):
     require(path.is_dir() and path.resolve() == path, 'Unsafe profile directory')
-    require(not any(os.path.lexists(path / name) for name in ('.edit-pending', '.v51-edit-pending')), 'Interrupted edit: recover first')
+    require(not any(os.path.lexists(path / name) for name in ('.edit-pending', LEGACY_EDIT_MARKER)), 'Interrupted edit: recover first')
     c = m.validate(json.loads(regular(path / FILES[0]).read_text()), name)
     require(json.loads(regular(path / FILES[1]).read_text()) == m.gateway(c), 'Managed DNS config differs')
     require(regular(path / FILES[2]).read_text() == m.preferences(c, ROOT / name / 'home' if expected_home is None else expected_home), 'Managed user.js differs')
@@ -155,10 +155,10 @@ def recover(path, name):
     require(ID.fullmatch(token) and ID.fullmatch(token)[1] == name, 'Invalid recovery marker')
     backup = BACKUPS / token
     if PATHS.version == 1:
-        if not backup.is_dir():
-            backup = PATHS.directory('backups') / 'v54-configs' / token
-        if not backup.is_dir():
-            backup = PATHS.directory('backups') / 'v51-configs' / token
+        for old_root in LEGACY_RECOVERY_BACKUPS:
+            if backup.is_dir():
+                break
+            backup = PATHS.directory('backups') / old_root / token
     for rel in FILES:
         atomic(path / rel, regular(backup / rel).read_bytes())
     marker.unlink()

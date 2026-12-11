@@ -10,11 +10,13 @@ HERE=Path(__file__).resolve().parent
 OLD=b'6.0-rc2\n'; NEW=b'6.0-rc3\n'
 MARK='fresh-install.json'
 CHECKOUT_MARK='.cf6-checkout-staging.json'
-DATA=('profiles-v4','archives-v4','proxy-catalog','backups','v5.7')
-TOOLS='bash python3 flatpak ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate'.split()
+from project_paths import LEGACY_DIRECTORIES, LEGACY_FLATPAK, LEGACY_BRIDGE
+# Legacy staging only; new layout creation is handled separately.
+DATA=tuple(LEGACY_DIRECTORIES[key] for key in ('profiles','archives','proxies','backups')) + (str(Path(LEGACY_DIRECTORIES['update-stage']).parent),)
+TOOLS='bash python3 flatpak ostree rsync ip ss socat curl clang bpftool systemd-run systemctl findmnt setpriv prlimit bwrap gpg zstd xdg-open xdg-mime gdbus locale desktop-file-validate'.split()
 PKGS={
- 'ubuntu':'python3 python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 flatpak bubblewrap socat iproute2 curl xdg-utils desktop-file-utils locales ca-certificates libglib2.0-bin util-linux linux-libc-dev libc6-dev clang bpftool gpg zstd'.split(),
- 'arch':'python python-gobject gtk4 libsecret flatpak bubblewrap socat iproute2 curl xdg-utils desktop-file-utils glib2 glibc ca-certificates util-linux linux-api-headers clang llvm bpf gnupg zstd'.split()}
+ 'ubuntu':'python3 python3-gi gir1.2-gtk-4.0 gir1.2-secret-1 flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils locales ca-certificates libglib2.0-bin util-linux linux-libc-dev libc6-dev clang bpftool gpg zstd'.split(),
+ 'arch':'python python-gobject gtk4 libsecret flatpak ostree rsync bubblewrap socat iproute2 curl xdg-utils desktop-file-utils glib2 glibc ca-certificates util-linux linux-api-headers clang llvm bpf gnupg zstd'.split()}
 PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 
 def need(ok,msg):h.need(ok,msg)
@@ -160,7 +162,7 @@ def inspect(project):
         if value is None:continue
         want_exec=(HERE/'payload'/rel).stat().st_mode&0o100
         # RC2 preserved the old mode of this Python compatibility bridge.
-        need(rel=='v5.6/desktop_action.py' or not want_exec or value[1]&0o100,'Missing executable bit: '+rel)
+        need(rel==LEGACY_BRIDGE or not want_exec or value[1]&0o100,'Missing executable bit: '+rel)
     marker=h.read_local(project/MARK)
     if marker is not None:
         need(json.loads(marker[0])=={'origin':'fresh','uid':os.getuid()},'Invalid fresh-install marker')
@@ -210,7 +212,7 @@ def flatpak_install(project):
     # Only for a known, verified application tree; never call default installation.
     inspect(project)
     home=Path(pwd.getpwuid(os.getuid()).pw_dir)
-    store=home/'.local/share/castom-firefox/flatpak'
+    store=home/LEGACY_FLATPAK
     need(store.resolve()==store,'Private store path contains symlink')
     xdg=Path(os.environ.get('XDG_DATA_HOME') or home/'.local/share')
     ordinary=(xdg/'flatpak').resolve();default=(home/'.local/share/flatpak').resolve()
@@ -250,7 +252,7 @@ def verify_desktop(project):
     command=shlex.split(mod.command(project,'manager'))
     need(len(command)==3 and command[0]=='/usr/bin/python3' and command[2]=='manager','Unexpected manager command')
     target=Path(command[1])
-    need(target in (canonical,project/'v5.6/desktop_action.py'),'Unexpected launcher target')
+    need(target in (canonical,project/LEGACY_BRIDGE),'Unexpected launcher target')
     for path in (target,canonical,project/'app/ui/manager.py',project/'app/core/client.py'):
         baseline.safe_regular(path,os.getuid())
     wanted={mod.APP+'.desktop':mod.entry(project,base=base)}

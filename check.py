@@ -12,7 +12,9 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT_LIB = Path('/usr/local/lib/castom-firefoxd-v57')
+from project_paths import LEGACY_CONTROLLER_LIB, LEGACY_FLATPAK
+# Legacy-only inventory used for validating an existing RC3 installation.
+ROOT_LIB = LEGACY_CONTROLLER_LIB
 REF = 'app/org.mozilla.firefox/x86_64/stable'
 EXPECTED = {'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2',
             'performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1'}
@@ -64,7 +66,7 @@ def ping():
 
 def flatpak_locations():
     home=Path(pwd.getpwuid(os.getuid()).pw_dir)
-    store=home/'.local/share/castom-firefox/flatpak'; st=store.lstat()
+    store=home/LEGACY_FLATPAK; st=store.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode&0o077 or store.resolve()!=store:raise ValueError('Unsafe private Flatpak store')
     env={**os.environ,'HOME':str(home),'LC_ALL':'C.UTF-8','FLATPAK_USER_DIR':str(store)}
     normal_env={k:v for k,v in env.items() if k!='FLATPAK_USER_DIR'}

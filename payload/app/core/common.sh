@@ -4,10 +4,10 @@
 # shellcheck disable=SC2034
 umask 077
 if [[ "$EUID" -eq 0 ]]; then echo "ERROR: run as normal user" >&2; exit 1; fi
-V4_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-PROJECT="$(dirname -- "$(dirname -- "$V4_DIR")")"
+CORE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+PROJECT="$(dirname -- "$(dirname -- "$CORE_DIR")")"
 PROFILE_NAME="${1:?Missing profile name}"
-SETTINGS="$(python3 "$V4_DIR/profile.py" read "$PROFILE_NAME")" || exit 1
+SETTINGS="$(python3 "$CORE_DIR/profile.py" read "$PROFILE_NAME")" || exit 1
 mapfile -t PROFILE_SETTINGS <<< "$SETTINGS"
 [[ "${#PROFILE_SETTINGS[@]}" == 6 ]] || exit 1
 PROFILE_HOME="${PROFILE_SETTINGS[0]}"

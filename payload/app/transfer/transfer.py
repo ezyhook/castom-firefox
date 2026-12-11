@@ -14,15 +14,15 @@ def profiles(manifest):
     model=b.m.model(); result=[]
     for key in manifest['entries']:
         p=PurePosixPath(key)
-        if len(p.parts)==3 and p.parts[0]=='profiles-v4' and p.parts[2]=='config.json':
-            name=model.name_check(p.parts[1]); prefix='profiles-v4/'+name+'/'
+        if len(p.parts)==3 and p.parts[0]==b.WIRE_PROFILES and p.parts[2]=='config.json':
+            name=model.name_check(p.parts[1]); prefix=b.WIRE_PROFILES+'/'+name+'/'
             entries=manifest['entries']
             if all(entries.get(prefix+x,{}).get('type')=='file' for x in b.m.FILES): result.append(name)
     return sorted(set(result))
 
 
 def local_profiles():
-    return [n for folder,n,_ in b.names(PROJECT) if folder=='profiles-v4']
+    return [n for folder,n,_ in b.names(PROJECT) if folder==b.WIRE_PROFILES]
 
 
 def local_proxies():
@@ -82,10 +82,10 @@ def import_profile(path,password,original,name,proxy,port=None,expected=None):
     stage=Path(tempfile.mkdtemp(prefix='.cf-import-',dir=base))
     final=b.m.ROOT/name
     try:
-        result=b.read_snapshot(path,password,stage,'profiles-v4/'+original)
+        result=b.read_snapshot(path,password,stage,b.WIRE_PROFILES+'/'+original)
         if expected is not None:b.need(ui.fingerprint(path)==expected,'Archive changed; read it again')
         b.need(original in profiles(result),'Profile missing from archive')
-        source=stage/'profiles-v4'/original
+        source=stage/b.WIRE_PROFILES/original
         c=source_config(model,source,original,result)
         # Never copy source proxy definitions or Keyring references.
         c.pop('upstream_port',None);c.update(name=name,proxy_id=proxy)

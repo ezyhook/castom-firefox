@@ -3,15 +3,18 @@
 import contextlib, fcntl, hashlib, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-LIB=Path('/usr/local/lib/castom-firefoxd-v57')
-BASE=Path('/usr/local/lib/castom-firefox')
-BIN=BASE/'bin/sing-box'
-CONF=Path('/etc/castom-firefoxd-v52.json')
+# Frozen RC3 compatibility paths. No layout-2 code is executed from them.
+# Root helper intentionally does not import the mutable user path contract.
+LEGACY_LIB=Path('/usr/local/lib/castom-firefoxd-v57')
+LEGACY_BASE=Path('/usr/local/lib/castom-firefox')
+LEGACY_BIN=LEGACY_BASE/'bin/sing-box'
+LEGACY_CONF=Path('/etc/castom-firefoxd-v52.json')
 UNIT=Path('/etc/systemd/system/castom-firefoxd.service')
 DROP=UNIT.with_name(UNIT.name+'.d')
 SERVICE=UNIT.name
 RUN=Path('/run/castom-firefoxd')
-PIN=Path('/sys/fs/bpf/castom_firefoxd_v55')
+LEGACY_PIN=Path('/sys/fs/bpf/castom_firefoxd_v55')
+LEGACY_DATA_ROOTS=('profiles-v4','archives-v4','proxy-catalog','dns-catalog','deleted-v4','backups','v5.7/stage')
 RUNTIME_PIN=Path('/sys/fs/bpf/castom_firefoxd')
 ENV={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C','LC_ALL':'C'}
 MAX=150*1024*1024
@@ -23,7 +26,7 @@ PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8
 RUNTIME_PINS={'admin.py': '84e422bc25051eb415faf3f276bd03484f164f17bb10a0535af1c2815e01c5fd', 'daemon.py': '4330eecef06050c2eb6bef730b366cddfa38c26c0cae2c432e4046ba42713018', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': 'ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'}
 BOOTSTRAP_PIN='ba902a295d6ba186f55757c7485285f95aded6bf087e1967032e736c90ede4ff'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
-UNIT_DATA=b'''[Unit]
+LEGACY_UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
 After=local-fs.target
 RequiresMountsFor=/sys/fs/bpf
@@ -101,7 +104,7 @@ def idle():
     need(not run('systemctl','list-units','--all','--state=active,activating,deactivating,reloading','--no-legend','--plain','castom-firefox*-*.service'),'Close all isolated browsers first')
     need(not any(x.split()[0].startswith('castom-firefox') for x in run('ip','netns','list').splitlines() if x.strip()),'Existing profile namespace; clean up with controller first')
     if (RUN/'runs').exists():need(not any((RUN/'runs').iterdir()),'Controller still has session markers')
-    if PIN.exists():need(not any(PIN.iterdir()),'Controller still has BPF pins')
+    if LEGACY_PIN.exists():need(not any(LEGACY_PIN.iterdir()),'Controller still has BPF pins')
 
 def prerequisites():
     need(os.uname().machine=='x86_64','x86_64 required')
@@ -111,7 +114,7 @@ def prerequisites():
 
 def fresh_guard():
     need(run('systemctl','show',SERVICE,'-p','LoadState','--value')=='not-found','Controller already installed; no replacement performed')
-    for p in (LIB,BASE,CONF,UNIT,DROP,RUN,PIN,RUNTIME_PIN,*[LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
+    for p in (LEGACY_LIB,LEGACY_BASE,LEGACY_CONF,UNIT,DROP,RUN,LEGACY_PIN,RUNTIME_PIN,*[LEGACY_LIB.with_name('castom-firefoxd-v'+v) for v in ('52','54','55')]):
         need(not exists(p),'Existing Castom Firefox path: '+str(p))
     idle()
 
@@ -130,21 +133,21 @@ def install(project,uid,binpath,digest):
     project_check(project,uid)
     need(json.loads(read_file(project/'fresh-install.json',{uid},4096))=={'origin':'fresh','uid':uid},'Expected fresh staged project')
     prerequisites();fresh_guard();code=sources(uid);data=binary(binpath,uid,digest)
-    for parent in (LIB.parent,CONF.parent,UNIT.parent):protected(parent,True)
+    for parent in (LEGACY_LIB.parent,LEGACY_CONF.parent,UNIT.parent):protected(parent,True)
     created=[];files=[];started=False
     def directory(p):p.mkdir(mode=0o755);created.append(p);p.chmod(0o755)
     def file(p,d,m):put(p,d,m);files.append(p)
     try:
-        directory(LIB);directory(BASE);directory(BIN.parent)
-        for name,value in code.items():file(LIB/name,value,0o644)
-        file(BIN,data,0o755)
+        directory(LEGACY_LIB);directory(LEGACY_BASE);directory(LEGACY_BIN.parent)
+        for name,value in code.items():file(LEGACY_LIB/name,value,0o644)
+        file(LEGACY_BIN,data,0o755)
         # Compile from the verified root-owned source, not a user writable source.
         includes=['-I/usr/include']
         if Path('/usr/include/x86_64-linux-gnu').is_dir():includes.append('-I/usr/include/x86_64-linux-gnu')
-        obj=LIB/'filter.o';files.append(obj)
-        run('clang','-target','bpfel','-O2','-g','-Wall','-Wextra','-Werror',*includes,'-c',LIB/'filter.c','-o',obj);obj.chmod(0o644)
-        file(CONF,(json.dumps({'uid':uid,'project':str(project)})+'\n').encode(),0o600)
-        file(UNIT,UNIT_DATA,0o644)
+        obj=LEGACY_LIB/'filter.o';files.append(obj)
+        run('clang','-target','bpfel','-O2','-g','-Wall','-Wextra','-Werror',*includes,'-c',LEGACY_LIB/'filter.c','-o',obj);obj.chmod(0o644)
+        file(LEGACY_CONF,(json.dumps({'uid':uid,'project':str(project)})+'\n').encode(),0o600)
+        file(UNIT,LEGACY_UNIT_DATA,0o644)
         run('systemctl','daemon-reload');started=True;run('systemctl','enable','--now',SERVICE);api(uid)
     except BaseException:
         # If stopping fails or sessions appeared, retain files for recovery.
@@ -154,21 +157,21 @@ def install(project,uid,binpath,digest):
             print('REVIEW: controller stop/cleanup not verified; installed files retained',file=sys.stderr);raise
         for p in reversed(files):p.unlink(missing_ok=True)
         for p in reversed(created):p.rmdir()
-        # The runtime/PIN paths were absent beforehand. Never remove live data.
+        # The runtime/LEGACY_PIN paths were absent beforehand. Never remove live data.
         if started:
             for p in (RUN/'control.sock',RUN/'update.lock'):
                 if exists(p):p.unlink()
-            for p in (RUN/'runs',RUN,PIN):
+            for p in (RUN/'runs',RUN,LEGACY_PIN):
                 if exists(p):p.rmdir()
         run('systemctl','daemon-reload');raise
     print('PASS: fresh controller installed, API verified; dedicated sing-box copied, not executed as root')
 
 def installed(project,uid,legacy=False):
     project_check(project,uid,legacy=legacy)
-    c=json.loads(protected(CONF).read_text());need(c=={'uid':uid,'project':str(project)},'Controller belongs to a different project or user')
-    for name,digest in PINS.items():need(sha(protected(LIB/name).read_bytes())==digest,'Unexpected controller source: '+name)
-    protected(LIB/'filter.o');protected(BIN)
-    need(str(LIB/'daemon.py') in run('systemctl','show',SERVICE,'-p','ExecStart','--value'),'Unexpected controller unit')
+    c=json.loads(protected(LEGACY_CONF).read_text());need(c=={'uid':uid,'project':str(project)},'Controller belongs to a different project or user')
+    for name,digest in PINS.items():need(sha(protected(LEGACY_LIB/name).read_bytes())==digest,'Unexpected controller source: '+name)
+    protected(LEGACY_LIB/'filter.o');protected(LEGACY_BIN)
+    need(str(LEGACY_LIB/'daemon.py') in run('systemctl','show',SERVICE,'-p','ExecStart','--value'),'Unexpected controller unit')
 
 @contextlib.contextmanager
 def system_lock():
@@ -223,7 +226,7 @@ def runtime_fresh_marker(bootstrap,record):
     with bootstrap.data_fd(project,uid) as fd:
         bootstrap.read_pinned(fd,'state/install/layout.json',uid,bootstrap.sha(marker),128)
         bootstrap.read_pinned(fd,'state/install/fresh-install.json',uid,bootstrap.sha(fresh),128)
-    for name in ('profiles-v4','archives-v4','proxy-catalog','dns-catalog','deleted-v4','backups','v5.7/stage'):
+    for name in LEGACY_DATA_ROOTS:
         need(not exists(project/name),'Legacy data present; migration transaction required: '+name)
 
 

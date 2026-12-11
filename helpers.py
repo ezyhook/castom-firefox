@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 import check as baseline
+from project_paths import LEGACY_MANAGER_PATHS
 
 HERE=Path(__file__).resolve().parent
 MANIFEST=json.loads((HERE/'manifest.json').read_text())
@@ -47,7 +48,7 @@ def active_units():
     return baseline.command('/usr/bin/systemctl','list-units','--all','--state=active,activating,deactivating','--plain','--no-legend','castom-firefox4-*.service')
 
 def manager_pids(project):
-    paths={project/'v5.6/manager.py',project/'v5.5/manager.py'}
+    paths={project/name for name in LEGACY_MANAGER_PATHS}
     found=[]
     for proc in Path('/proc').glob('[0-9]*'):
         try:

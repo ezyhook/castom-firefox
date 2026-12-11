@@ -10,10 +10,11 @@ import sys
 import tempfile
 from pathlib import Path
 import helpers as h
+from project_paths import LEGACY_BRIDGE, LEGACY_LAUNCH_BRIDGE, LEGACY_MANAGER_BRIDGE
 
 HERE=Path(__file__).resolve().parent
 M=json.loads((HERE/'manifest.json').read_text())
-SWITCH=('v5.5/launch-netns.sh','v5.6/desktop_action.py','v5.6/start-manager.sh','castom-firefox','VERSION')
+SWITCH=(LEGACY_LAUNCH_BRIDGE,LEGACY_BRIDGE,LEGACY_MANAGER_BRIDGE,'castom-firefox','VERSION')
 TREES=('app','system')
 
 def need(ok,msg): h.need(ok,msg)

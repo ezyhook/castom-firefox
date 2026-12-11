@@ -64,7 +64,7 @@ class Panel:
         self.createbox=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6); self.form.append(self.createbox)
         self.createbox.append(self.label(tr('3. Что сохранить?'),'heading'))
         self.profiles={}; self.options={};self.profile_error=''
-        try: names=[n for f,n,_ in b.names(b.PROJECT) if f=='profiles-v4']
+        try: names=[n for f,n,_ in b.names(b.PROJECT) if f==b.WIRE_PROFILES]
         except Exception as e: names=[];self.profile_error=tr('Не удалось прочитать список профилей: ')+ui.error_text(e)
         if names:
             header=Gtk.Box(spacing=8); header.append(self.label(tr('Профили Firefox')))

@@ -15,7 +15,9 @@
 - [x] Exercise private staged copies and managed preference regeneration without source mutation (CF-012).
 - [x] Test canonical manager/profile launchers, neutral layout-2 locks, edit recovery and snapshot rollback without versioned executable bridges (CF-013).
 - [ ] Remove versioned compatibility directories from final deployed layout; switch the trusted controller to the canonical network launcher and review legacy recovery paths.
-- [ ] Integrate locked migration publication, legacy recovery-record review, Flatpak/OSTree relocation and recoverable rollback without mixed layouts.
+- [x] Implement verified Flatpak/OSTree staging with source retention, link/metadata checks and real rsync fixture tests (CF-016).
+- [x] Centralize historical path/wire names and check canonical modules for accidental legacy identifiers (CF-016).
+- [ ] Validate the real Flatpak/OSTree fixture and actual Firefox relocation; integrate locked migration publication, legacy recovery records and recoverable rollback without mixed layouts.
 - [ ] Review all remaining path references and actual application writes; `python3 -B release_path_review.py --details` must pass before tag CI can pass.
 - [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.
 - [x] Review the prepared source package and Git staged file list.
