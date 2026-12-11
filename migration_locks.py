@@ -40,6 +40,9 @@ def file_lock(path):
         require((s.st_dev, s.st_ino) == (current.st_dev, current.st_ino),
                 'Migration lock replaced: ' + str(path))
         yield
+        current = path.lstat()
+        require((s.st_dev, s.st_ino) == (current.st_dev, current.st_ino),
+                'Migration lock replaced while held: ' + str(path))
     finally:
         os.close(fd)
 
@@ -68,6 +71,12 @@ def profile_names(project, model):
     return tuple(sorted(names))
 
 
+def runtime_directory():
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+    require(runtime == Path('/run/user')/str(os.getuid()), 'Invalid runtime directory')
+    return private_directory(runtime)
+
+
 @contextlib.contextmanager
 def offline(project, model, idle_profile):
     """Acquire existing cooperative locks in backup.offline order.
@@ -80,9 +89,7 @@ def offline(project, model, idle_profile):
     require(os.getuid() != 0, 'Run migration as desktop user')
     helpers.owned_dir(project)
     require(layout_version(project) == 1, 'Expected legacy layout')
-    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
-    require(runtime == Path('/run/user')/str(os.getuid()), 'Invalid runtime directory')
-    private_directory(runtime)
+    runtime = runtime_directory()
     with contextlib.ExitStack() as stack:
         stack.enter_context(file_lock(runtime/'castom-firefox-update.lock'))
         migrate.idle(project)
