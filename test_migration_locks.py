@@ -93,5 +93,89 @@ class Locks(unittest.TestCase):
             locks.profile_names(self.root, Model)
 
 
+    def test_replaced_inode_detected(self):
+        with self.assertRaisesRegex(ValueError, 'replaced while held'):
+            with locks.file_lock(self.path):
+                self.path.rename(self.root/'old')
+                self.path.touch(mode=0o600)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop user required')
+    def test_complete_lock_set(self):
+        project, runtime, paths = self.fixture()
+        with patch.object(locks, 'runtime_directory', return_value=runtime), \
+                patch.object(locks.migrate, 'idle') as idle:
+            checked = []
+            with locks.offline(project, Model, checked.append) as names:
+                self.assertEqual(names, ('de', 'us'))
+                for path in paths:
+                    with self.assertRaisesRegex(ValueError, 'Busy migration lock'):
+                        with locks.file_lock(path):
+                            self.fail('Missing lock: ' + str(path))
+            self.assertEqual(idle.call_count, 3)
+            self.assertEqual(checked, ['de', 'us'] * 3)
+        for path in paths:
+            with locks.file_lock(path):
+                pass
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop user required')
+    def test_late_contention_releases_earlier_locks(self):
+        project, runtime, paths = self.fixture()
+        with patch.object(locks, 'runtime_directory', return_value=runtime), \
+                patch.object(locks.migrate, 'idle'):
+            with locks.file_lock(paths[-1]):
+                with self.assertRaisesRegex(ValueError, 'Busy migration lock'):
+                    with locks.offline(project, Model, lambda name: None):
+                        self.fail('Unexpected offline state')
+                for path in paths[:-1]:
+                    with locks.file_lock(path):
+                        pass
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop user required')
+    def test_new_profile_detected_at_exit(self):
+        project, runtime, paths = self.fixture()
+        with patch.object(locks, 'runtime_directory', return_value=runtime), \
+                patch.object(locks.migrate, 'idle'):
+            with self.assertRaisesRegex(ValueError, 'Profile inventory changed'):
+                with locks.offline(project, Model, lambda name: None):
+                    (project/locks.LEGACY_DIRECTORIES['profiles']/'fr').mkdir(mode=0o700)
+        for path in paths:
+            with locks.file_lock(path):
+                pass
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop user required')
+    def test_controller_failure_releases_locks(self):
+        project, runtime, paths = self.fixture()
+        def busy(name):
+            raise ValueError('Controller busy')
+        with patch.object(locks, 'runtime_directory', return_value=runtime), \
+                patch.object(locks.migrate, 'idle'):
+            with self.assertRaisesRegex(ValueError, 'Controller busy'):
+                with locks.offline(project, Model, busy):
+                    self.fail('Unexpected offline state')
+        for path in paths[:3]:
+            with locks.file_lock(path):
+                pass
+
+    def fixture(self):
+        project = self.root/'project'
+        runtime = self.root/'runtime'
+        project.mkdir(mode=0o700)
+        runtime.mkdir(mode=0o700)
+        roots = {key: project/locks.LEGACY_DIRECTORIES[key]
+                 for key in ('profiles', 'archives', 'proxies', 'dns')}
+        for folder in roots.values():
+            folder.mkdir(mode=0o700)
+        (roots['profiles']/'us').mkdir(mode=0o700)
+        (roots['archives']/'de--20261211T123456--0123456789ab').mkdir(mode=0o700)
+        paths = [runtime/'castom-firefox-update.lock']
+        for name in ('de', 'us'):
+            folder = runtime/('castom-firefox4-' + name)
+            folder.mkdir(mode=0o700)
+            paths.extend(folder/leaf for leaf in ('session.lock', 'network.lock'))
+        paths.extend((roots['proxies']/'catalog.lock', roots['dns']/'catalog.lock',
+                      roots['profiles']/locks.LEGACY_CREATION_LOCK))
+        return project, runtime, paths
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
