@@ -232,10 +232,10 @@ def switch(runtime, old, new, code, old_unit):
 
 
 def caller_uid(env):
-    # pkexec supplies PKEXEC_UID itself in its sanitized environment.
+    # Polkit also supplies SUDO_UID for compatibility with sudo.
     values = [env[key] for key in ('PKEXEC_UID','SUDO_UID') if key in env]
-    need(len(values)==1 and values[0].isascii() and values[0].isdecimal(),
-         'Expected exactly one authenticated caller UID')
+    need(values and all(v.isascii() and v.isdecimal() for v in values)
+         and len(set(values))==1, 'Missing, invalid or conflicting authenticated caller UID')
     uid=int(values[0])
     need(uid>0,'Run from the authorized desktop user')
     return uid

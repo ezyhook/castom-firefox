@@ -56,6 +56,18 @@ class RuntimeUpdate(unittest.TestCase):
         with patch.object(admin,'read_root',side_effect=[self.new,json.dumps(proof).encode()]):
             return admin.authorized_change(runtime,self.record,'activate',self.b)
 
+    def test_caller_uid_accepts_pkexec_127_compatibility_environment(self):
+        for env in ({'PKEXEC_UID':'1000','SUDO_UID':'1000','SUDO_GID':'1000'},
+                    {'PKEXEC_UID':'1000'}, {'SUDO_UID':'1000'}):
+            self.assertEqual(admin.caller_uid(env),1000)
+        for env in ({}, {'PKEXEC_UID':'0','SUDO_UID':'0'},
+                    {'PKEXEC_UID':'1000','SUDO_UID':'1001'},
+                    {'PKEXEC_UID':'1000','SUDO_UID':''},
+                    {'PKEXEC_UID':'-1'}, {'SUDO_UID':'1000x'},
+                    {'PKEXEC_UID':'１０００'}):
+            with self.subTest(env=env),self.assertRaises(ValueError):
+                admin.caller_uid(env)
+
     def test_activation_persists_both_exact_hashes_and_swaps_only_binary_pins(self):
         new=self.activation();self.assertEqual(new,dict(self.record,active=self.b,previous=self.a))
         unit=admin.unit_for(runtime,new,self.code)

@@ -40,7 +40,7 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': 'b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f387c155', 'daemon.py': 'fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
+RUNTIME_PINS={'admin.py': 'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2', 'daemon.py': 'fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
 BOOTSTRAP_PIN='3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
@@ -407,6 +407,73 @@ def recover_runtime(project,uid):
         api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
 
 
+PRE_UID_FIX_ADMIN_PIN='b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f387c155'
+
+
+def polkit_repair_record(project,uid):
+    """Recognize only the previous or current exact cache-based authorization."""
+    import base64
+    bootstrap,code=reviewed_bootstrap(uid)
+    raw=protected(UNIT).read_bytes()
+    lines=[line.split(b'=',2)[2] for line in raw.splitlines()
+           if line.startswith(b'Environment=CF_TRUST=')]
+    need(len(lines)==1,'Expected one systemd authorization')
+    record=bootstrap.validate_record(json.loads(base64.b64decode(lines[0],validate=True)))
+    old_pins=dict(RUNTIME_PINS,**{'admin.py':PRE_UID_FIX_ADMIN_PIN})
+    need(record['uid']==uid and record['project']==str(project) and
+         record['sources'] in (old_pins,RUNTIME_PINS),'Unknown controller authorization')
+    unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
+    runtime_unit_selected(unit)
+    need(protected(POLICY).read_bytes()==POLICY_DATA,'Unexpected Polkit policy')
+    return bootstrap,code,record,unit
+
+
+def repair_polkit(project,uid):
+    """Reauthorize the corrected admin source without touching browser data."""
+    require_exec_cache()
+    with repair_admin_lock():
+        bootstrap,code,old,old_unit=polkit_repair_record(project,uid)
+        new=bootstrap.build_record(project,uid,RUNTIME_PINS,old['active'],old['previous'])
+        bootstrap.verify_artifacts(new)
+        if old==new:
+            run('systemctl','start',SERVICE)
+            verify_runtime(project,uid,new['active'])
+            return
+        new_unit=bootstrap.render_unit(new,code,BOOTSTRAP_PIN)
+        attempted=False
+        try:
+            with bootstrap.runtime_lock(RUN):
+                bootstrap.require_idle_publication(RUN)
+                attempted=True
+                run('systemctl','stop',SERVICE)
+                bootstrap.require_idle_publication(RUN)
+                replace_system_file(UNIT,new_unit)
+                run('systemctl','daemon-reload')
+            run('systemctl','start',SERVICE)
+            verify_runtime(project,uid,new['active'])
+        except BaseException:
+            if attempted:
+                with bootstrap.runtime_lock(RUN):
+                    run('systemctl','stop',SERVICE)
+                    bootstrap.require_idle_publication(RUN)
+                    need(protected(UNIT).read_bytes() in (old_unit,new_unit),
+                         'Authorization changed during repair')
+                    replace_system_file(UNIT,old_unit)
+                    run('systemctl','daemon-reload')
+                print('REVIEW: previous authorization restored; restore previous admin source',file=sys.stderr)
+            raise
+    print('PASS: corrected Polkit caller verification authorized')
+
+
+def recover_polkit(project,uid):
+    with repair_admin_lock():
+        bootstrap,_,record,_=polkit_repair_record(project,uid)
+        bootstrap.verify_artifacts(record)
+        run('systemctl','start',SERVICE)
+        bootstrap.verify_materialized(record,bootstrap.verify_artifacts(record))
+        api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
+
+
 def install_runtime(project,uid,digest):
     """Fresh root setup for a fully prepared layout 2; no legacy migration.
 
@@ -461,6 +528,8 @@ def main():
     if action=='install' and len(args)==4:install(project,uid,Path(args[2]),args[3])
     elif action=='runtime-plan' and len(args)==3:
         _,_,_,unit=runtime_plan(project,uid,args[2]);print('PASS: prospective layout-2 unit SHA-256:',sha(unit))
+    elif action=='runtime-polkit-repair' and len(args)==2:repair_polkit(project,uid)
+    elif action=='runtime-polkit-recover' and len(args)==2:recover_polkit(project,uid)
     elif action=='runtime-repair' and len(args)==2:repair_runtime(project,uid)
     elif action=='runtime-recover' and len(args)==2:recover_runtime(project,uid)
     elif action=='runtime-install' and len(args)==3:install_runtime(project,uid,args[2])
