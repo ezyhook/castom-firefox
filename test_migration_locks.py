@@ -156,6 +156,10 @@ class Locks(unittest.TestCase):
             with locks.file_lock(path):
                 pass
 
+    def test_cutover_refused_without_barrier(self):
+        with self.assertRaisesRegex(ValueError, 'Live cutover unavailable'):
+            locks.require_cutover_barrier()
+
     def fixture(self):
         project = self.root/'project'
         runtime = self.root/'runtime'
