@@ -133,19 +133,31 @@ installation updated using the Git checkout at
   `browser_present=false`, `pids=[]`, `managed=false`.
   This verifies gateway-fault propagation and completed cleanup.
   **The submitted log does not include a Firefox page-load result
-  immediately after gateway failure**, or a fresh relaunch after it,
-  so this particular fault's browser-level leak check and recovery
-  remain unverified.
+  immediately after gateway failure**, so this particular fault's
+  browser-level leak check remains unverified.
+- Following that SIGKILL test, the maintainer relaunched `release-test`
+  and supplied a Manager screenshot of a successful network check:
+  **BPF 6/6 confirmed**, external IPv4
+  `93.113.202.5`, IPv6 available, and configured Cloudflare
+  DoH reachable. This confirms the configured profile's
+  connectivity after gateway failure, not an independent DNS leak
+  capture. Following browser exit, the user's CLI returned
+  `PASS: idle` and `status` with `dns`, `relay-host`,
+  `relay-netns` and `browser` all `inactive`,
+  `browser_present=false`, `pids=[]`, `managed=false`.
+  Gateway SIGKILL → cleanup → subsequent relaunch → verified network
+  → clean idle has therefore passed on this Ubuntu/GNOME host.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
-isolated host-relay fault injection with successful recovery and cleanup,
-and profile backup/restore/rollback behavior on the session-generation
-revision identified above. Exact kernel
+isolated host-relay and gateway SIGKILL fault injections with
+successful recovery and cleanup, and profile backup/restore/rollback
+behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
-installation, gateway-fault browser-level connection/leak checks and
-subsequent relaunch, upstream proxy failure, component rollback and the
-remaining scenarios below are still unverified for this candidate. Earlier terminal evidence refers to
+installation, gateway-fault browser-level connection/leak checks,
+independent IPv4/IPv6/DNS leak checks, upstream proxy failure,
+component rollback and the remaining scenarios below are still
+unverified for this candidate. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
