@@ -30,10 +30,8 @@ def verify_prepared(project, digest):
     need(marker is not None and marker[0] == trusted_runtime.canonical(
         {'origin': 'fresh', 'uid': os.getuid()}), 'Expected fresh marker')
     installer.rc2.verify_package()
-    for rel, expected in installer.rc2.M['payload'].items():
-        value = installer.h.read_local(project/rel)
-        need(value is not None and installer.h.digest(value[0]) == expected,
-             'Staged source mismatch: ' + rel)
+    import release_lifecycle
+    release_lifecycle.inspect(project, current=True)
     need(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
          'Supply the prepared binary SHA-256 explicitly')
     record = trusted_runtime.build_record(project, os.getuid(),

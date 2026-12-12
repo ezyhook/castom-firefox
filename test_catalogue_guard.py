@@ -70,7 +70,7 @@ class CatalogueGuard(unittest.TestCase):
         with update_guard.guard(exclusive=True):
             proxy.seed()
             dns.save(None, 'Example', dns_catalog.PRESETS['Quad9'])
-        self.assertEqual(len(proxy.read()), 3)
+        self.assertEqual(proxy.read(), {})
         self.assertIn('Example', dns.read())
 
     def test_live_alias_cannot_skip_guard(self):

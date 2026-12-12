@@ -21,8 +21,8 @@ class IntegrationTests(unittest.TestCase):
         self.model.ROOT=self.root/'profiles-v4'
         self.model.LEGACY=self.root/'profiles'
         self.cat=Catalogue(self.root/'proxy-catalog',MemoryKeys())
-        self.cat.seed()
-        self.ident=next(k for k,v in self.cat.list().items() if v['port']==1090)
+        self.ident,_=self.cat.save(None,dict(name='Fixture',kind='SOCKS5',
+                                           host='127.0.0.1',port=1090,auth=False))
         self.settings=dict(name='demo',timezone='Europe/Warsaw',locale='en_US.UTF-8',browser_language='en-US',gateway_port=1104,upstream_port=1096)
         self.path=self.model.ROOT/'demo';(self.path/'home/firefox').mkdir(parents=True)
         (self.path/'home/Downloads').mkdir()
@@ -107,6 +107,15 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(request['ip'],'192.0.2.123');self.assertEqual(request['host'],'proxy.example.com')
         self.assertEqual(request['credentials'],{'user':'u','password':'p'})
         self.assertNotIn('credentials',item)
+    def test_bootstrap_respects_remaining_deadline(self):
+        response=subprocess.CompletedProcess([],0,'{"Status":0,"Answer":[{"type":1,"data":"192.0.2.123"}]}','')
+        with patch.object(endpoint.subprocess,'run',return_value=response) as run:
+            self.assertEqual(endpoint.resolve('proxy.example.com',timeout=0.5),'192.0.2.123')
+        argv=run.call_args.args[0]
+        self.assertEqual(run.call_args.kwargs['timeout'],0.5)
+        for flag in ('--connect-timeout','--max-time'):
+            self.assertLessEqual(float(argv[argv.index(flag)+1]),0.5)
+        self.assertIn('cloudflare-dns.com:443:1.1.1.1',argv)
     def test_gui_command_arguments(self):
         args=backend.create_args('demo','Europe/Warsaw','en_US.UTF-8','en-US',1104,self.ident)
         self.assertEqual(args[2:4],['create','demo']);self.assertEqual(args[-2:],['--proxy',self.ident])

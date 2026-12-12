@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Explicit root actions for RC3. No downloaded executable is run as root."""
-import contextlib, fcntl, hashlib, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile, time
+import contextlib, ctypes, fcntl, hashlib, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 # Frozen RC3 compatibility paths. No layout-2 code is executed from them.
@@ -40,7 +40,7 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': 'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2', 'daemon.py': 'b22ac33e64d40f5a4115ab605a13d8bb30ec2d61a23279d52d062f80e5d340c1', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
+RUNTIME_PINS={'admin.py': 'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2', 'daemon.py': 'e26f47213c98e24d1dc41753a458d8574ae9601feb3d8b8aa5fb62200cc3bfb3', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
 BOOTSTRAP_PIN='3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
@@ -295,12 +295,10 @@ def runtime_unit_selected(unit):
 
 
 def verify_runtime(project,uid,digest):
-    bootstrap,code=reviewed_bootstrap(uid)
+    bootstrap,code,record,unit=lifecycle_authorization(project,uid)
     current=json.loads(protected(CACHE/'trusted/trust.json').read_text())
-    record=bootstrap.build_record(project,uid,RUNTIME_PINS,digest,current['previous'])
-    need(current==record,'Unexpected active runtime authorization')
+    need(current==record and record['active']==digest,'Unexpected active runtime authorization')
     artifacts=bootstrap.verify_artifacts(record)
-    unit=bootstrap.render_unit(record,code,BOOTSTRAP_PIN)
     runtime_unit_selected(unit)
     bootstrap.verify_materialized(record,artifacts)
     need(protected(POLICY).read_bytes()==POLICY_DATA,'Unexpected Polkit policy')
@@ -334,12 +332,12 @@ def old_runtime(project,uid):
     return old,record,unit
 
 
-def replace_system_file(path,data):
+def replace_system_file(path,data,mode=0o644):
     protected(path)
     fd,tmp=tempfile.mkstemp(prefix='.castom-repair-',dir=path.parent)
     try:
         with os.fdopen(fd,'wb') as stream:
-            os.fchmod(stream.fileno(),0o644);stream.write(data);stream.flush();os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(),mode);stream.write(data);stream.flush();os.fsync(stream.fileno())
         os.replace(tmp,path)
         handle=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:os.fsync(handle)
@@ -412,12 +410,35 @@ PRE_UID_FIX_ADMIN_PIN='b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f
 
 PRE_MOUNT_FIX_DAEMON_PIN='fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e'
 
+# Published cache authorizations must not inherit pins from a future revision.
+CACHE_REVIEWED_COMMON={
+    'dns-template.json':'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924',
+    'dns_settings.py':'841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c',
+    'filter.c':'55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790',
+    'start-gateway.py':'3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e',
+    'bootstrap.py':'3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f',
+}
+
 
 def cache_repair_pins():
-    # Accept only complete, previously published authorizations.
-    previous=dict(RUNTIME_PINS,**{'daemon.py':PRE_MOUNT_FIX_DAEMON_PIN})
-    previous_uid=dict(previous,**{'admin.py':PRE_UID_FIX_ADMIN_PIN})
-    return (previous_uid,previous,RUNTIME_PINS)
+    return (
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f387c155',
+            'daemon.py':'fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
+            'daemon.py':'fa3ef53f06a6e39df61ad40e55ea5b90e3a3c53239527965623c611738e5dc3e'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
+            'daemon.py':'b22ac33e64d40f5a4115ab605a13d8bb30ec2d61a23279d52d062f80e5d340c1'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
+            'daemon.py':'a53a866bda38a34be3b275013edfe9367c08babe039eb58c6e9a3c28fdffa5b9'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
+            'daemon.py':'091375a2ca18e3b28c45abe5e58d01019bd45a5e137b1db8c6ac1960b55c6d22'}),
+        RUNTIME_PINS,
+    )
 
 
 def polkit_repair_record(project,uid):
@@ -483,6 +504,265 @@ def recover_polkit(project,uid):
         api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
 
 
+def runtime_revision(record):
+    revisions=cache_repair_pins()
+    for pins,name in zip(revisions,('rc4-cache-noexec','rc4-cache-polkit','rc4-cache-mounts','rc4-cache-startup','rc4-cache-relay-exit','rc4-cache-current')):
+        if record['sources']==pins:return name
+    raise ValueError('Unsupported controller revision; use its documented compatibility repair first')
+
+
+def lifecycle_record(bootstrap,record,project,uid):
+    record=bootstrap.validate_record(record)
+    need(record['uid']==uid and record['project']==str(project),'Controller belongs to a different project or user')
+    runtime_revision(record)
+    need(record==bootstrap.build_record(project,uid,record['sources'],record['active'],record['previous']),
+         'Controller configuration differs from its project authorization')
+    return record
+
+
+def lifecycle_authorization(project,uid):
+    """Read an exact supported unit without requiring a running controller."""
+    bootstrap,code=reviewed_bootstrap(uid)
+    raw=read_file(protected(UNIT),{0},128*1024)
+    lines=[line.split(b'=',2)[2] for line in raw.splitlines() if line.startswith(b'Environment=CF_TRUST=')]
+    need(len(lines)==1,'Expected a cache-based RC4 authorization; run the documented noexec repair first')
+    import base64
+    record=lifecycle_record(bootstrap,json.loads(base64.b64decode(lines[0],validate=True)),project,uid)
+    need(raw==bootstrap.render_unit(record,code,BOOTSTRAP_PIN),'Unexpected systemd authorization unit')
+    need(run('systemctl','show',SERVICE,'-p','FragmentPath','--value')==str(UNIT),'Unexpected controller unit location')
+    need(not run('systemctl','show',SERVICE,'-p','DropInPaths','--value'),'Unexpected controller unit overrides')
+    need(read_file(protected(POLICY),{0},16*1024)==POLICY_DATA,'Unexpected Polkit policy')
+    return bootstrap,code,record,raw
+
+
+def lifecycle_service_state():
+    active=run('systemctl','show',SERVICE,'-p','ActiveState','--value')
+    enabled=run('systemctl','show',SERVICE,'-p','UnitFileState','--value')
+    reload=run('systemctl','show',SERVICE,'-p','NeedDaemonReload','--value')
+    need(active in ('active','inactive','failed','activating','deactivating','reloading'),
+         'Unexpected controller activity state')
+    need(enabled in ('enabled','disabled'),'Unsupported controller enable state: '+enabled)
+    need(reload in ('yes','no'),'Cannot inspect controller daemon-reload state')
+    return dict(active=active=='active',enabled=enabled=='enabled',active_state=active,
+                unit_file_state=enabled,daemon_reload_needed=reload=='yes')
+
+
+def lifecycle_journal(bootstrap,code,project,uid):
+    path=CACHE/'lifecycle.json'
+    if not exists(path):return None
+    raw=read_file(protected(path),{0},16*1024)
+    info=path.lstat()
+    need(stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1,'Unsafe controller lifecycle journal')
+    journal=json.loads(raw)
+    need(type(journal) is dict and set(journal)=={'schema','record','authorization_sha256','active','enabled','phase'}
+         and journal['schema']==1 and type(journal['schema']) is int
+         and type(journal['active']) is bool and type(journal['enabled']) is bool
+         and journal['phase'] in ('preparing','prepared','switching','restore-required','recovering'),
+         'Invalid controller lifecycle journal')
+    record=lifecycle_record(bootstrap,journal['record'],project,uid)
+    need(journal['authorization_sha256']==sha(bootstrap.render_unit(record,code,BOOTSTRAP_PIN))
+         and raw==bootstrap.canonical(journal),'Invalid lifecycle authorization digest')
+    return journal
+
+
+def lifecycle_state(project,uid):
+    bootstrap,code,record,raw=lifecycle_authorization(project,uid)
+    service=lifecycle_service_state()
+    journal=lifecycle_journal(bootstrap,code,project,uid)
+    need(read_file(protected(UNIT),{0},128*1024)==raw,'Authorization changed during inspection')
+    return dict(schema=1,uid=uid,project=str(project),revision=runtime_revision(record),
+                sources=record['sources'],active_sha256=record['active'],previous_sha256=record['previous'],
+                authorization_sha256=sha(raw),pending=None if journal is None else dict(
+                    phase=journal['phase'],authorization_sha256=journal['authorization_sha256'],
+                    active=journal['active'],enabled=journal['enabled']),**service)
+
+
+def lifecycle_directories():
+    for path in (RUN,CACHE):
+        protected(path.parent,True)
+        if not exists(path):path.mkdir(mode=0o755);path.chmod(0o755)
+        protected(path,True)
+
+
+@contextlib.contextmanager
+def lifecycle_locked(project,uid):
+    # Validate before creating cache paths: an unsupported pre-noexec install
+    # must remain untouched so its compatibility repair can still run.
+    lifecycle_authorization(project,uid)
+    lifecycle_directories()
+    with repair_admin_lock():
+        yield lifecycle_authorization(project,uid)
+
+
+def lifecycle_write(bootstrap,journal,phase,create=False):
+    journal=dict(journal,phase=phase)
+    path=CACHE/'lifecycle.json';raw=bootstrap.canonical(journal)
+    if create:
+        protected(path.parent,True)
+        fd,temp=tempfile.mkstemp(prefix='.castom-lifecycle-',dir=path.parent)
+        try:
+            with os.fdopen(fd,'wb') as stream:
+                os.fchmod(stream.fileno(),0o600)
+                stream.write(raw);stream.flush();os.fsync(stream.fileno())
+            libc=ctypes.CDLL(None,use_errno=True)
+            if libc.renameat2(-100,os.fsencode(temp),-100,os.fsencode(path),1):
+                error=ctypes.get_errno();raise OSError(error,os.strerror(error))
+        finally:Path(temp).unlink(missing_ok=True)
+    else:replace_system_file(path,raw,0o600)
+    bootstrap.syncdir(CACHE)
+    return journal
+
+
+def lifecycle_clear(bootstrap):
+    protected(CACHE/'lifecycle.json').unlink()
+    bootstrap.syncdir(CACHE)
+
+
+def lifecycle_expected(digest,raw):
+    need(isinstance(digest,str) and re.fullmatch(r'[0-9a-f]{64}',digest) and sha(raw)==digest,
+         'Controller authorization changed; inspect it again before continuing')
+
+
+def lifecycle_stopped():
+    state=lifecycle_service_state()
+    need(not state['enabled'] and state['active_state'] in ('inactive','failed'),
+         'Controller must remain disabled and stopped during source replacement')
+
+
+def lifecycle_finish(bootstrap,record,code,journal):
+    """Materialize approved bytes before restoring the previous service state."""
+    bootstrap.materialize(record,runtime=RUN)
+    if journal['enabled']:run('systemctl','enable',SERVICE)
+    if journal['active']:run('systemctl','start',SERVICE)
+    runtime_unit_selected(bootstrap.render_unit(record,code,BOOTSTRAP_PIN))
+    bootstrap.verify_materialized(record,bootstrap.verify_artifacts(record),runtime=RUN)
+    state=lifecycle_service_state()
+    need(state['enabled']==journal['enabled'] and state['active']==journal['active'] and
+         state['active_state'] in ('active','inactive'), 'Controller lifecycle state not restored')
+    if journal['active']:
+        api(record['uid'],dict(RUNTIME_EXPECTED,project=record['project'],active_sha256=record['active'],
+                              previous_sha256=record['previous']))
+
+
+def prepare_runtime_upgrade(project,uid,digest):
+    """Durably stop a known revision before the user replaces its source bytes."""
+    with lifecycle_locked(project,uid) as (bootstrap,code,record,raw):
+        lifecycle_expected(digest,raw)
+        need(lifecycle_journal(bootstrap,code,project,uid) is None,'A controller update already requires recovery')
+        state=lifecycle_service_state()
+        need(state['active_state'] in ('active','inactive','failed') and not state['daemon_reload_needed'],
+             'Controller state is changing; inspect it before preparing an update')
+        bootstrap.verify_artifacts(record)
+        with bootstrap.runtime_lock(RUN):
+            bootstrap.require_idle_publication(RUN)
+            journal=dict(schema=1,record=record,authorization_sha256=digest,active=state['active'],
+                         enabled=state['enabled'],phase='preparing')
+            journal=lifecycle_write(bootstrap,journal,'preparing',create=True)
+            run('systemctl','disable','--now',SERVICE)
+            lifecycle_stopped();bootstrap.require_idle_publication(RUN)
+            lifecycle_write(bootstrap,journal,'prepared')
+        return lifecycle_state(project,uid)
+
+
+def lifecycle_restore_anchor(bootstrap,code,journal):
+    """Keep the old unit stopped until the user has restored its old sources."""
+    old=journal['record'];old_unit=bootstrap.render_unit(old,code,BOOTSTRAP_PIN)
+    new=bootstrap.build_record(old['project'],old['uid'],RUNTIME_PINS,old['active'],old['previous'])
+    new_unit=bootstrap.render_unit(new,code,BOOTSTRAP_PIN)
+    with bootstrap.runtime_lock(RUN):
+        need(read_file(protected(UNIT),{0},128*1024) in (old_unit,new_unit),
+             'Authorization changed outside the controller update')
+        # A crashed updater releases admin.lock. Refuse newly opened profiles
+        # before stopping the broker that still owns their cleanup lifecycle.
+        bootstrap.require_idle_publication(RUN)
+        run('systemctl','disable','--now',SERVICE)
+        lifecycle_stopped();bootstrap.require_idle_publication(RUN)
+        if UNIT.read_bytes()!=old_unit:replace_system_file(UNIT,old_unit)
+        run('systemctl','daemon-reload')
+        lifecycle_write(bootstrap,journal,'restore-required')
+
+
+def upgrade_runtime(project,uid,digest):
+    with lifecycle_locked(project,uid) as (bootstrap,code,old,raw):
+        journal=lifecycle_journal(bootstrap,code,project,uid)
+        need(journal is not None and journal['phase']=='prepared','Prepare the controller update before replacing sources')
+        lifecycle_expected(digest,raw)
+        need(journal['authorization_sha256']==digest and journal['record']==old,'Unexpected prepared authorization')
+        lifecycle_stopped()
+        new=bootstrap.build_record(project,uid,RUNTIME_PINS,old['active'],old['previous'])
+        new_unit=bootstrap.render_unit(new,code,BOOTSTRAP_PIN)
+        try:
+            with bootstrap.runtime_lock(RUN):
+                bootstrap.require_idle_publication(RUN)
+                bootstrap.verify_artifacts(new)
+                journal=lifecycle_write(bootstrap,journal,'switching')
+                replace_system_file(UNIT,new_unit)
+                run('systemctl','daemon-reload')
+            lifecycle_finish(bootstrap,new,code,journal)
+        except BaseException:
+            try:lifecycle_restore_anchor(bootstrap,code,journal)
+            except BaseException:
+                print('REVIEW: controller update recovery is incomplete; keep the lifecycle journal and source backup',file=sys.stderr)
+                raise
+            raise
+        lifecycle_clear(bootstrap)
+        return lifecycle_state(project,uid)
+
+
+def abort_runtime_upgrade(project,uid,digest):
+    """Stop a pending generation before the user restores its source backup."""
+    with lifecycle_locked(project,uid) as (bootstrap,code,current,raw):
+        journal=lifecycle_journal(bootstrap,code,project,uid)
+        need(journal is not None,'No prepared controller update to abort')
+        old_unit=bootstrap.render_unit(journal['record'],code,BOOTSTRAP_PIN)
+        lifecycle_expected(digest,old_unit)
+        # User sources can still belong to the new generation here. Only the
+        # root-owned journal and known old/new unit authorize this quiesce.
+        lifecycle_restore_anchor(bootstrap,code,journal)
+        return lifecycle_state(project,uid)
+
+
+def recover_runtime_upgrade(project,uid,digest=None):
+    with lifecycle_locked(project,uid) as (bootstrap,code,current,raw):
+        journal=lifecycle_journal(bootstrap,code,project,uid)
+        if journal is None:
+            if digest is not None:lifecycle_expected(digest,raw)
+            bootstrap.verify_artifacts(current)
+            return lifecycle_state(project,uid)
+        old=journal['record'];old_unit=bootstrap.render_unit(old,code,BOOTSTRAP_PIN)
+        if digest is not None:lifecycle_expected(digest,old_unit)
+        # Verify the user's restored bytes before changing either authorization or state.
+        bootstrap.verify_artifacts(old)
+        lifecycle_restore_anchor(bootstrap,code,journal)
+        journal=lifecycle_write(bootstrap,journal,'recovering')
+        try:lifecycle_finish(bootstrap,old,code,journal)
+        except BaseException:
+            lifecycle_restore_anchor(bootstrap,code,journal)
+            raise
+        lifecycle_clear(bootstrap)
+        return lifecycle_state(project,uid)
+
+
+def set_runtime_enabled(project,uid,enabled):
+    with lifecycle_locked(project,uid) as (bootstrap,code,record,raw):
+        need(lifecycle_journal(bootstrap,code,project,uid) is None,'Recover the prepared controller update first')
+        with bootstrap.runtime_lock(RUN):
+            bootstrap.require_idle_publication(RUN)
+            if enabled:bootstrap.verify_artifacts(record)
+            else:
+                run('systemctl','disable','--now',SERVICE)
+                bootstrap.require_idle_publication(RUN)
+        if enabled:
+            run('systemctl','enable','--now',SERVICE)
+            runtime_unit_selected(raw)
+            bootstrap.verify_materialized(record,bootstrap.verify_artifacts(record),runtime=RUN)
+            api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
+        state=lifecycle_state(project,uid)
+        need(state['enabled']==enabled and state['active']==enabled and
+             state['active_state'] in ('active','inactive'),'Controller enable state not verified')
+        return state
+
+
 def install_runtime(project,uid,digest):
     """Fresh root setup for a fully prepared layout 2; no legacy migration.
 
@@ -540,7 +820,16 @@ def main():
     elif action in ('runtime-polkit-repair','runtime-mount-repair') and len(args)==2:repair_polkit(project,uid)
     elif action in ('runtime-polkit-recover','runtime-mount-recover') and len(args)==2:recover_polkit(project,uid)
     elif action=='runtime-repair' and len(args)==2:repair_runtime(project,uid)
-    elif action=='runtime-recover' and len(args)==2:recover_runtime(project,uid)
+    elif action=='runtime-state' and len(args)==2:print(json.dumps(lifecycle_state(project,uid),sort_keys=True))
+    elif action=='runtime-prepare' and len(args)==3:print(json.dumps(prepare_runtime_upgrade(project,uid,args[2]),sort_keys=True))
+    elif action=='runtime-upgrade' and len(args)==3:print(json.dumps(upgrade_runtime(project,uid,args[2]),sort_keys=True))
+    elif action=='runtime-abort' and len(args)==3:print(json.dumps(abort_runtime_upgrade(project,uid,args[2]),sort_keys=True))
+    elif action=='runtime-disable' and len(args)==2:print(json.dumps(set_runtime_enabled(project,uid,False),sort_keys=True))
+    elif action=='runtime-enable' and len(args)==2:print(json.dumps(set_runtime_enabled(project,uid,True),sort_keys=True))
+    elif action=='runtime-recover' and len(args) in (2,3):
+        if len(args)==2 and b'/run/castom-firefoxd/trusted/controller/daemon.py' in protected(UNIT).read_bytes():
+            recover_runtime(project,uid)
+        else:print(json.dumps(recover_runtime_upgrade(project,uid,args[2] if len(args)==3 else None),sort_keys=True))
     elif action=='runtime-install' and len(args)==3:install_runtime(project,uid,args[2])
     elif action=='runtime-verify' and len(args)==3:verify_runtime(project,uid,args[2])
     elif action=='verify' and len(args)==2:installed(project,uid,legacy=True);api(uid);print('PASS: controller belongs to this project and user')

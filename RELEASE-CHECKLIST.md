@@ -1,31 +1,56 @@
-# Before the first public release
+# Release checklist
 
-- [x] Maintainer selects GNU GPL version 3 for original userspace code.
-- [x] Maintainer confirms publication rights and approves GPL-2.0-or-later for original BPF source; license scope and upstream notices documented.
-- [x] Confirm RC3 migration on existing Ubuntu/GNOME installation (maintainer test on Ubuntu 26.04.1).
-- [ ] Test fresh Ubuntu/GNOME installation, authenticated proxy, update and rollback, fail-closed and deactivation/reactivation.
-- [ ] Test Arch/Hyprland on a separate system; do not claim support until verified.
-- [x] Audit active source paths and define the project-local target contract (CF-011).
-- [x] Test the independent pinned-runtime materializer with fixture bytes; verify the generated systemd unit syntax. This is not a service integration test.
-- [x] Implement the layout-2 fresh root handoff, independent source pins, canonical daemon and root-owned systemd authorization (CF-014); exercise mocked service install and rollback.
-- [ ] Integrate the fresh handoff and legacy controller migration with OneShot; retire external legacy stores only after verification.
-- [x] Implement layout-2 protected sing-box stage/trial/activation/rollback, content-addressed persistent blobs, authorization-bound proof, and atomic unit authorization; test mocked restart/rollback and fresh runtime reconstruction (CF-015).
-- [ ] Verify the actual protected sing-box trial, activation, rollback and power interruption/restart on real services; fail closed if a pinned artifact is missing or changed.
-- [x] Implement and exercise versioned userspace data paths, layout-2 launchers, private Flatpak path resolution and v1/v2 backup readers (CF-012).
-- [x] Exercise private staged copies and managed preference regeneration without source mutation (CF-012).
-- [x] Test canonical manager/profile launchers, neutral layout-2 locks, edit recovery and snapshot rollback without versioned executable bridges (CF-013).
-- [ ] Remove versioned compatibility directories from final deployed layout; switch the trusted controller to the canonical network launcher and review legacy recovery paths.
-- [x] Implement verified Flatpak/OSTree staging with source retention, link/metadata checks and real rsync fixture tests (CF-016).
-- [x] Centralize historical path/wire names and check canonical modules for accidental legacy identifiers (CF-016).
-- [x] Replace the layout-2 fixed workstation mount mask with mount-coordinate aliases, launch baseline and namespace mount-ID audits (CF-017); exercise synthetic topology and live fdinfo tests.
-- [ ] Verify actual gateway mount namespace isolation, mount propagation and fail-closed behavior on the target systems; the container cannot create a mount namespace.
-- [ ] Validate the real Flatpak/OSTree fixture and actual Firefox relocation; integrate locked migration publication, legacy recovery records and recoverable rollback without mixed layouts.
-- [ ] Review all remaining path references and actual application writes; `python3 -B release_path_review.py --details` must pass before tag CI can pass.
-- [ ] Review privileged bootstrap and packaging paths and run targeted regression tests for changed security-sensitive code.
-- [x] Review the prepared source package and Git staged file list.
-- [x] RC3 independent secret scan reviewed before public source push (three verified SHA-256 false positives).
-- [ ] Scan the changed RC4 source snapshot before publishing; never publish from a live project directory.
-- [x] RC3 source CI passed on GitHub (not an integration test).
-- [ ] Validate RC4 CI on its development branch.
-- [ ] Test the RC4 pinned release download, offline sandbox, fresh installation and restart/resume on real Ubuntu and Arch Wayland systems.
-- [ ] Publish a pre-release tag with checksums and documented known limitations, then stable only after validation.
+## Release scope
+
+The RC4 release path creates a separate layout-2 installation. Automatic
+migration of existing profile/Flatpak data is not part of this release.
+Existing data must be retained. Compatibility readers and explicit legacy
+maintenance remain separate from the current installation path.
+
+Ubuntu/GNOME/Wayland is the primary target for the first release.
+Arch/Hyprland remains experimental until separately accepted; it does not block
+the Ubuntu release and must not be described as verified support.
+
+## Source readiness
+
+- [ ] Run `python3 -B run_tests.py` on the exact candidate commit. The runner
+  discovers every root suite, isolates suites in separate processes, and
+  reports all failures. Review skips rather than counting them as passes.
+- [ ] Pass the explicit temporary-filesystem root simulations in CI.
+- [ ] Pass `python3 -B release_path_review.py`. This verifies source syntax,
+  payload/original manifests, controller pins and canonical paths. Reviewed
+  compatibility, XDG and temporary paths are informational.
+- [ ] Confirm the default install and all public maintenance commands use
+  the current layout. Do not substitute legacy `universal.install` tests.
+- [ ] Review changes and scan the tracked source for credentials and live data.
+
+## Verified installation artifact
+
+- [ ] Build from a clean committed checkout with
+  `python3 -B build_release.py --output-dir ../release-artifacts`.
+- [ ] Keep the archive, SHA-256 file and receipt identifying the source commit.
+  The builder reads Git objects, excludes development/live data and verifies
+  an extracted archive by preparing the real installation payload.
+- [ ] Verify a second build is byte-identical. Inspect the package inventory
+  when its selection rules or production module layout change.
+- [ ] Confirm the release archive includes required installer/helper modules,
+  `original/`, licenses and notices, and excludes fixtures and test code.
+
+## Desktop acceptance and publication
+
+- [ ] Complete the scenarios in [RELEASE-ACCEPTANCE.md](RELEASE-ACCEPTANCE.md)
+  using this archive on Ubuntu/GNOME/Wayland. Add Arch/Hyprland only when
+  promoting it from experimental to declared supported status.
+- [ ] Retain the environment, operator, date and logs for each declared supported system. Record
+  failures and untested steps explicitly. Mocked tests do not satisfy this step.
+- [ ] If desktop acceptance is incomplete, publish only a clearly labelled
+  candidate/pre-release with the exact known limitations.
+- [ ] For stable, use a final version and an acceptance record matching the
+  archive SHA-256. `build_release.py --stable --acceptance release-acceptance.json`
+  rejects prerelease versions and incomplete/mismatched acceptance.
+- [ ] Review tag, release notes, checksums and support claims before publishing.
+
+CI uploads verified build artifacts; it never creates a GitHub Release or tag.
+A stable-shaped tag (`v6.0`, `6.0`, `v6.0.1`) also requires the acceptance record
+in CI. Source readiness, artifact integrity and desktop acceptance are distinct
+results; none may be presented as evidence for another.

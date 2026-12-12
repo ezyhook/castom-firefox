@@ -1,5 +1,6 @@
 import configparser
 import os
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -95,5 +96,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(a.route('status','us')[-2:],['us','status'])
         self.assertIsNone(a.route('downloads','us'))
         with self.assertRaises(ValueError):a.route('shell','us')
+    def test_manager_child_does_not_write_bytecode(self):
+        with patch.object(a.os,'getuid',return_value=1000), \
+             patch.object(a,'wayland_environment',return_value={}), \
+             patch.object(a.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')) as run:
+            self.assertEqual(a.main(['manager']),0)
+        self.assertEqual(run.call_args.kwargs['env']['PYTHONDONTWRITEBYTECODE'],'1')
 
 if __name__=='__main__':unittest.main()

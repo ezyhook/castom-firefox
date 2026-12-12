@@ -113,20 +113,53 @@ def read_json(backend,action,name=None):
     return data
 
 
+def controller_error(backend):
+    """The RPC client verifies UID, layout and project before reporting health."""
+    try:
+        if read_json(backend, 'ping').get('version') != '5.5':
+            raise ValueError('Unsupported controller API')
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    return ''
+
+
+def controller_notice(app):
+    """Update persistent health UI without replacing an operation's message."""
+    error = app.controller_error
+    if not hasattr(app, 'controller_banner'):
+        return
+    app.controller_banner.set_visible(bool(error))
+    app.controller_message.set_text(
+        tr('Ограниченный режим. Запуск профилей и обслуживание отключены. ')
+        + tr('Системный контроллер недоступен: ') + error if error else '')
+    app.controller_retry.set_sensitive(not app.scanning)
+    for key in ('updates', 'backups'):
+        app.panel_hosts[key].set_sensitive(not error)
+    if hasattr(app, 'dns_check'):
+        app.dns_check.set_sensitive(not error and not getattr(app, 'dns_busy', False))
+    if hasattr(app, 'archive_reload'):
+        app.archive_reload()
+
+
 def report(backend):
     """No internet requests, no starts/stops, no writes to profiles."""
     lines=[tr('Состояние приложения (локальная проверка, без запросов в интернет).')]
+    controller_ready = False
     try:
         ping=read_json(backend,'ping')
+        controller_ready = True
         lines.append(tr('Контроллер: API {1} · обновления {3}').format('', f"{ping.get('version', '?')}", '', f"{ping.get('updates', '?')}"))
     except Exception as e:lines.append(tr('Контроллер: ошибка — ')+str(e))
-    try:profiles,errors=backend.snapshot()
+    try:profiles,errors=backend.snapshot(include_state=False)
     except Exception as e:return '\n'.join(lines+[tr('Список профилей: ошибка — ')+str(e)])
     lines.append(tr('Профилей: {1}').format('', f'{len(profiles)}'))
     for p in profiles:
         name=p['name'];lines.extend(['',f'=== {name} ===',tr('Конфигурация: порт {1} · {3}').format('', f"{p['gateway']}", '', f"{p['ip_mode']}"),
             tr('DNS в конфигурации: ')+dns_label(p.get('dns')),
             tr('Прокси назначен: ')+(tr('да') if p.get('proxy_ready') else tr('нет'))])
+        if not controller_ready:
+            lines.append(tr('Состояние служб недоступно; показана локальная конфигурация.'))
+            continue
         try:s=read_json(backend,'status',name)
         except Exception as e:lines.append(tr('Состояние контроллера: ошибка — ')+str(e));continue
         services=s.get('services',{})
@@ -196,10 +229,11 @@ def build_archives(app,box,backend,Gtk):
     def selected():
         i=selector.get_selected();return names[i] if i<len(names) else None
     def render(*_):
-        locked=getattr(app,'archive_busy',False)
+        busy=getattr(app,'archive_busy',False)
+        locked=busy or bool(app.controller_error)
         restore.set_sensitive(bool(selected()) and not locked);delete.set_sensitive(bool(selected()) and not locked)
-        refresh.set_sensitive(not locked);selector.set_sensitive(not locked)
-        detail.set_text(tr('Выполняется операция…') if locked else selected() or tr('Нет архивов.'))
+        refresh.set_sensitive(not busy);selector.set_sensitive(not busy)
+        detail.set_text(tr('Выполняется операция…') if busy else selected() or tr('Нет архивов.'))
     def reload(*_):
         try:
             old=selected();names[:]=backend.archives();selector.set_model(Gtk.StringList.new(names))
@@ -292,6 +326,16 @@ def build(app,profile_page,backend,Gtk,GLib):
     app.initial_window_size=window_layout.configure(app.window,app.layout)
     appearance.apply(Gtk.Settings.get_default(),app.layout['theme'])
     shell=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+    app.controller_banner=Gtk.Box(spacing=12)
+    for side in ('top','bottom','start','end'):
+        getattr(app.controller_banner,'set_margin_'+side)(12)
+    app.controller_message=Gtk.Label(xalign=0,wrap=True,selectable=True,hexpand=True)
+    app.controller_message.add_css_class('warning')
+    app.controller_retry=Gtk.Button(label=tr('Повторить проверку'),valign=Gtk.Align.CENTER)
+    app.controller_retry.connect('clicked',lambda *_:app.refresh())
+    app.controller_banner.append(app.controller_message)
+    app.controller_banner.append(app.controller_retry)
+    shell.append(app.controller_banner)
     content=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=0,vexpand=True)
     shell.append(content)
     app.stack=Gtk.Stack(hexpand=True,vexpand=True,hhomogeneous=False,vhomogeneous=False)
@@ -427,6 +471,7 @@ def build(app,profile_page,backend,Gtk,GLib):
     app.message.connect('notify::label',lambda label,*_:label.set_tooltip_text(label.get_text() or None))
     app.message.set_margin_start(16);app.message.set_margin_end(16);app.message.set_margin_bottom(10);shell.append(app.message)
     app.window.set_child(shell)
+    controller_notice(app)
     changing=False
     backup_update=False
     def persist(page=None):
@@ -446,6 +491,7 @@ def build(app,profile_page,backend,Gtk,GLib):
             host=app.panel_hosts[app.active_page]
             while host.get_first_child() is not None:host.remove(host.get_first_child())
         if app.active_page=='archives' and hasattr(app,'archive_reload'):del app.archive_reload
+        if app.active_page=='dns' and hasattr(app,'dns_check'):del app.dns_check
         app.active_panel=None
     def request_backup_update():
         nonlocal backup_update

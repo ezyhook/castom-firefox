@@ -152,7 +152,8 @@ class RuntimeUpdate(unittest.TestCase):
         new=self.activation()
         def compile_fixture(path):
             obj=path/'filter.o';obj.write_bytes(b'fake BPF object, never loaded');obj.chmod(0o644)
-        with tempfile.TemporaryDirectory(prefix='cf-update-',dir='/run') as temp,tempfile.TemporaryDirectory(prefix='cf-reboot-',dir='/run') as reboot,patch.object(runtime,'compile_bpf',side_effect=compile_fixture):
+        # These directories model the executable cache, not noexec /run.
+        with tempfile.TemporaryDirectory(prefix='cf-update-',dir='/var/cache') as temp,tempfile.TemporaryDirectory(prefix='cf-reboot-',dir='/var/cache') as reboot,patch.object(runtime,'compile_bpf',side_effect=compile_fixture):
             run=Path(temp);root=runtime.materialize(self.record,run)
             self.assertEqual((root/'bin/sing-box').read_bytes(),self.old)
             (run/'sing-box.candidate').write_bytes(self.new);(run/'update-probe.json').write_bytes(b'proof')

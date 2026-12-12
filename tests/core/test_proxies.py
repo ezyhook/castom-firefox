@@ -20,9 +20,14 @@ class Tests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.keys=MemoryKeys(); self.cat=Catalogue(Path(self.temp.name)/'catalog',self.keys)
         self.fields=dict(name='Example',kind='SOCKS5',host='127.0.0.1',port=1096,auth=True)
-    def test_seed(self):
-        self.cat.seed(); self.assertEqual(len(self.cat.list()),3)
-        self.cat.seed(); self.assertEqual(len(self.cat.list()),3)
+    def test_empty_catalogue_preserves_user_entries(self):
+        self.assertEqual(self.cat.list(), {})
+        self.cat.seed(); self.assertEqual(self.cat.list(), {})
+        ident, _ = self.cat.save(None, self.fields, 'u', 'p')
+        before = self.cat.list()
+        self.cat.seed()
+        self.assertEqual(self.cat.list(), before)
+        self.assertEqual(set(before), {ident})
     def test_save(self):
         ident,_=self.cat.save(None,self.fields,'login-secret','password-secret')
         item=self.cat.list()[ident]

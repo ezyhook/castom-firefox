@@ -160,8 +160,66 @@ def cmd(tool, *args, timeout=30, check=True):
     return p
 
 
+def unit_token(name):
+    """Retain the unit generation across broker restarts, not across sessions."""
+    marker = RUNS / safe_name(name) / 'unit-generation'
+    try:
+        fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None  # Pre-generation sessions use their original unit names.
+    with os.fdopen(fd, 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077
+                and info.st_size == 25, 'Invalid protected unit generation')
+        raw = handle.read(26)
+    require(re.fullmatch(rb'[0-9a-f]{24}\n', raw),
+            'Invalid protected unit generation')
+    return raw[:24].decode('ascii')
+
+
+def begin_unit_token(name):
+    """Never reuse an old systemd-run unit name, even if it stays loaded."""
+    import secrets
+    token = secrets.token_hex(12)
+    marker = RUNS / safe_name(name) / 'unit-generation'
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                 os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write((token + '\n').encode('ascii'))
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
+    return token
+
+
 def unit(name, part):
-    return f'castom-firefox4-{part}-{safe_name(name)}.service'
+    require(part in PARTS, 'Invalid service component')
+    name = safe_name(name)
+    token = unit_token(name)
+    return f'castom-firefox4-{part}-{name}' + (
+        '-' + token if token is not None else '') + '.service'
+
+
+def reject_orphan_units(name):
+    """A missing session marker may never hide a live older unit generation."""
+    name = safe_name(name)
+    result = cmd('systemctl', 'list-units', '--all', '--no-legend',
+                 '--plain', '--no-pager',
+                 '--state=active,activating,deactivating,reloading,failed',
+                 'castom-firefox4-*-'+name+'*.service', timeout=5).stdout
+    selected = re.compile(r'castom-firefox4-(?:dns|relay-host|relay-netns|browser)-'
+                          + re.escape(name) + r'(?:-[0-9a-f]{24})?\.service')
+    for line in result.splitlines():
+        fields = line.strip().split()
+        if not fields:
+            continue
+        service = fields[1] if fields[0] == '●' and len(fields) > 1 else fields[0]
+        require(not selected.fullmatch(service),
+                'Old profile unit still running or failed: ' + service)
 
 
 def ns(name):
@@ -236,6 +294,20 @@ def idle(name):
     require(not pids(name), 'Namespace still has processes: ' + ns(name))
 
 
+def reset_stopped_unit(name, part):
+    """Clear a completed failure only after proving the unit has stopped."""
+    current = state(name, part)
+    require(current['ActiveState'] in ('inactive', 'failed') and current['MainPID'] == '0',
+            'Service still running: ' + unit(name, part))
+    if current['ActiveState'] == 'failed':
+        # A collected transient unit may disappear between the two reads.
+        # The fresh state, not reset-failed's exit status, confirms the result.
+        cmd('systemctl', 'reset-failed', unit(name, part), check=False)
+        current = state(name, part)
+    require(current['ActiveState'] == 'inactive' and current['MainPID'] == '0',
+            'Service not confirmed inactive: ' + unit(name, part))
+
+
 def listener(port):
     return bool(cmd('ss', '-H', '-ltn', f'sport = :{port}').stdout.strip())
 
@@ -247,6 +319,64 @@ def gateway_ready(name, port):
         return False
     rows=cmd('ss','-H','-ltnp',f'sport = :{port}').stdout.splitlines()
     return len(rows)==1 and ('pid='+pid+',') in rows[0] and '127.0.0.1:'+str(port) in rows[0]
+
+
+def external_ip(name, uid, gid, required=False):
+    """IP display is optional for normal launches; candidate trials require it."""
+    try:
+        value=cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',f'--reuid={uid}',f'--regid={gid}',
+                  '--init-groups','--inh-caps=-all','--','/usr/bin/curl','-q','--noproxy','',
+                  '--socks5-hostname','127.0.0.1:1080','--connect-timeout','8' if required else '3',
+                  '--max-time','20' if required else '5','--fail','--silent','--show-error',
+                  'https://api.ipify.org',timeout=25 if required else 8).stdout.strip()
+        require(ipaddress.ip_address(value).version==4,'IPv4 egress test failed')
+        return value
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        if required:raise
+        return None
+
+
+def firefox_process(name, owner, expected_namespace):
+    """Observe an owner-owned Firefox process in this exact network namespace."""
+    for pid in pids(name):
+        proc=Path('/proc')/str(pid)
+        try:
+            fields=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
+            uids=list(map(int,fields['Uid'].split()))
+            if len(uids)!=4 or set(uids)!={owner}:continue
+            if os.readlink(proc/'ns/net')!=expected_namespace:continue
+            if Path(os.readlink(proc/'exe')).name in ('firefox','firefox-bin'):return pid
+        except (FileNotFoundError,ProcessLookupError,PermissionError,KeyError,ValueError):
+            continue
+    return None
+
+
+def wait_browser(name, owner, expected_namespace, seconds=20):
+    deadline=time.monotonic()+seconds
+    while True:
+        current=state(name,'browser')
+        if current['ActiveState'] not in ('active','activating'):
+            result=cmd('systemctl','show',unit(name,'browser'),'-p','Result','-p','ExecMainStatus',
+                       check=False,timeout=5).stdout
+            details=dict(line.split('=',1) for line in result.splitlines() if '=' in line)
+            raise ValueError('Firefox launcher exited before Firefox started '
+                             f'(state={current["ActiveState"]}, result={details.get("Result","unknown")}, '
+                             f'status={details.get("ExecMainStatus","unknown")}). Open the profile journal.')
+        if current['ActiveState']=='active':
+            pid=firefox_process(name,owner,expected_namespace)
+            if pid is not None:return pid
+        if time.monotonic()>=deadline:
+            raise ValueError('Firefox process did not appear within the startup timeout. Open the profile journal.')
+        time.sleep(.15)
+
+
+def stop_started_browser(name):
+    """Only called after this start operation successfully created its unit."""
+    current=state(name,'browser')
+    if current.get('LoadState')!='not-found':cmd('systemctl','stop',unit(name,'browser'),timeout=40)
+    current=state(name,'browser')
+    require(current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0',
+            'Failed browser launcher is still running; network was stopped')
 
 
 def raw_map(ip,port):
@@ -551,6 +681,10 @@ class Broker:
         return ['/usr/bin/bash', self.project/'app/core/launch-netns.sh', safe_name(name)]
 
     def run_unit(self, name, part, properties, args, env=None, restricted=True):
+        existing = state(name, part)
+        require(existing.get('LoadState') == 'not-found' and
+                existing.get('ActiveState') == 'inactive' and existing.get('MainPID') == '0',
+                'Transient unit identity is already loaded: ' + unit(name, part))
         if part == 'dns':
             require(restricted and env is None, 'Unexpected gateway launch parameters')
             account = 'cf-gw-' + safe_name(name)
@@ -570,6 +704,10 @@ class Broker:
             verify_process(name, self.uid, os.readlink('/proc/self/ns/net'), self.home, self.project, self.launch_regions[name])
             return
         common = ['Type=exec', f'User={self.uid}', f'Group={self.gid}', 'UMask=0077', 'KillMode=control-group']
+        if part in ('relay-host', 'relay-netns'):
+            # socat handles SIGTERM and exits with 128 + SIGTERM instead of
+            # terminating directly from the signal. This is a normal relay stop.
+            common.append('SuccessExitStatus=143')
         if restricted:
             deps = ['castom-firefoxd.service']
             if part == 'relay-host':
@@ -584,21 +722,38 @@ class Broker:
         cmd('systemd-run', *args1, '--', *args)
 
     def stop_network(self, name):
-        require((RUNS / safe_name(name)).is_dir(), 'Not a managed session; use its original controller')
+        path = RUNS / safe_name(name)
+        if not path.is_dir() or path.is_symlink():
+            require(not os.path.lexists(path), 'Unsafe session state')
+            # Older versions could remove the completed session while leaving
+            # failed transient units behind. An explicit Stop can clear only an
+            # already stopped profile; status reads never hide these failures.
+            require(not os.path.lexists(pin_for(name)), 'Profile BPF pins remain; inspect controller journal')
+            require(not pids(name), 'Namespace still has processes: ' + ns(name))
+            for part in PARTS:
+                current = state(name, part)
+                require(current['ActiveState'] in ('inactive', 'failed') and current['MainPID'] == '0',
+                        'Service still running: ' + unit(name, part))
+            for part in PARTS:
+                reset_stopped_unit(name, part)
+            idle(name)
+            return
         errors = []
         for part in ('relay-netns', 'relay-host', 'dns'):
             try:
                 current = state(name, part)
                 if current.get('LoadState') != 'not-found':
                     cmd('systemctl', 'stop', unit(name, part), timeout=40)
-                current = state(name, part)
-                require(current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0', 'Service still running')
+                reset_stopped_unit(name, part)
             except Exception as exc:
                 errors.append(part+': '+str(exc))
         require(not errors, '; '.join(errors))
         (RUNS/name/'gateway.json').unlink(missing_ok=True)
 
     def remove_run(self, name):
+        require(not pids(name), 'Namespace still has processes: ' + ns(name))
+        reset_stopped_unit(name, 'browser')
+        idle(name)
         require(shutil.rmtree.avoids_symlink_attacks, 'Safe rmtree unavailable')
         cleanup_pins(name)
         shutil.rmtree(RUNS / safe_name(name))
@@ -673,6 +828,7 @@ class Broker:
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
+        reject_orphan_units(name)
         if trial:
             all_idle()
             PROOF.unlink(missing_ok=True)
@@ -703,7 +859,9 @@ class Broker:
         require(not cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/ss', '-H', '-ltn', 'sport = :1080').stdout.strip(), 'Namespace listener occupied')
         path.mkdir(mode=0o755)
         path.chmod(0o755)
+        browser_started=False
         try:
+            begin_unit_token(name)
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
             relay.mkdir(mode=0o700)
@@ -733,9 +891,8 @@ class Broker:
             netprop = 'NetworkNamespacePath=/run/netns/' + ns(name)
             self.run_unit(name, 'relay-netns', [netprop], ['/usr/bin/socat','TCP4-LISTEN:1080,bind=127.0.0.1,reuseaddr,fork',f'UNIX-CONNECT:{sock}'])
             self.wait(name, 'relay-netns', lambda: bool(cmd('ip','netns','exec',ns(name),'/usr/bin/ss','-H','-ltn','sport = :1080').stdout.strip()))
-            ip = cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',f'--reuid={self.uid}',f'--regid={self.gid}','--init-groups','--inh-caps=-all','--','/usr/bin/curl','-q','--noproxy','','--socks5-hostname','127.0.0.1:1080','--connect-timeout','8','--max-time','20','--fail','--silent','--show-error','https://api.ipify.org',timeout=25).stdout.strip()
-            require(ipaddress.ip_address(ip).version==4,'IPv4 egress test failed')
-            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'dns':req['dns'],'ip_mode':req['ip_mode']}))
+            ip = external_ip(name,self.uid,self.gid,required=trial)
+            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'external_ip_status':'available' if ip else 'unavailable','dns':req['dns'],'ip_mode':req['ip_mode']}))
             for part in PARTS[:3]:
                 require(state(name, part)['ActiveState'] == 'active', 'Network service lost: ' + part)
             if trial:
@@ -753,11 +910,16 @@ class Broker:
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
-            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + ip + '\nFirefox launch requested; check browser journal.'
+            browser_started=True
+            wait_browser(name,self.uid,target_ns)
+            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
         except BaseException:
             # Keep marker if cleanup fails, so a later reap can retry.
             if path.exists():
-                self.stop_network(name)
+                if browser_started:
+                    try:stop_started_browser(name)
+                    finally:self.stop_network(name)
+                else:self.stop_network(name)
                 if not browser_present(name) and not pids(name):
                     self.remove_run(name)
             raise
@@ -807,17 +969,23 @@ class Broker:
                 return self.automatic_probe(req)
         if op == 'idle':
             idle(name)
+            if not (RUNS / name).is_dir():
+                reject_orphan_units(name)
             return 'PASS: idle'
         if op in ('start','probe-update'):
             with update_lock():
                 return self.start(name, req, trial=(op=='probe-update'))
         if op == 'stop':
+            if not (RUNS / name).is_dir():
+                reject_orphan_units(name)
             self.stop_network(name)
             return 'PASS: network stopped; browser not killed'
         if op == 'session':
             return {'browser_present':browser_present(name),'managed':(RUNS/name).is_dir()}
         if op == 'status':
             path = RUNS/name
+            if not path.is_dir():
+                reject_orphan_units(name)
             answer = {'services':status_states(name), 'browser_present':browser_present(name), 'namespace':ns(name), 'pids':pids(name), 'managed':path.is_dir()}
             if (path/'session.json').is_file():
                 answer.update(json.loads((path/'session.json').read_text()))
@@ -827,7 +995,9 @@ class Broker:
         if op == 'journal':
             args = ['--no-pager','-n','100','-o','cat']
             for part in PARTS:
-                args += ['-u',unit(name,part)]
+                # Include prior fixed-name units and collected session generations.
+                args += ['-u',f'castom-firefox4-{part}-{name}.service',
+                         '-u',f'castom-firefox4-{part}-{name}-' + '?'*24 + '.service']
             return cmd('journalctl', *args).stdout[-45000:]
         raise AssertionError(op)
 

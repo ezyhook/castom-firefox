@@ -54,8 +54,8 @@ class TrustedRuntime(unittest.TestCase):
         self.assertEqual(files['controller/daemon.py'][0], self.sources['daemon.py'])
         self.assertEqual(files['bin/sing-box'], (self.binary, 0o755))
         self.assertEqual(files['controller.json'][0], r.config_bytes(self.project, self.uid))
-        self.assertEqual(r.BIN, Path('/run/castom-firefoxd/trusted/bin/sing-box'))
-        self.assertEqual(r.CONF, Path('/run/castom-firefoxd/trusted/controller.json'))
+        self.assertEqual(r.BIN, Path('/var/cache/castom-firefoxd/trusted/bin/sing-box'))
+        self.assertEqual(r.CONF, Path('/var/cache/castom-firefoxd/trusted/controller.json'))
 
     def test_pin_mismatch(self):
         self.write('system/controller/daemon.py', b'tampered')
@@ -140,7 +140,7 @@ class TrustedRuntime(unittest.TestCase):
     def test_unit_contains_only_root_trust_and_runtime_execution(self):
         code = Path(r.__file__).read_bytes()
         unit = r.render_unit(self.record, code, r.sha(code)).decode()
-        self.assertIn('ExecStart=/usr/bin/python3 -I -B /run/castom-firefoxd/trusted/controller/daemon.py', unit)
+        self.assertIn('ExecStart=/usr/bin/python3 -I -B /var/cache/castom-firefoxd/trusted/controller/daemon.py', unit)
         self.assertNotIn('/usr/local/lib/', unit)
         self.assertNotIn('/etc/castom-firefoxd-v52.json', unit)
         self.assertNotIn('EnvironmentFile=', unit)
@@ -162,7 +162,9 @@ class TrustedRuntime(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
     def test_runtime_publish_and_failed_verification_preserves_old_copy(self):
-        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/run') as temp:
+        # Materialized executables require a protected executable filesystem;
+        # /run can be mounted noexec, including on the CI runner.
+        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/var/cache') as temp:
             runtime = Path(temp)
             def compile_fixture(path):
                 (path/'filter.o').write_bytes(b'fake BPF object, never loaded')
@@ -182,7 +184,7 @@ class TrustedRuntime(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid() == 0, 'Root-only runtime simulation')
     def test_restart_reuses_exact_runtime_and_refuses_exchange_with_sessions(self):
-        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/run') as temp:
+        with tempfile.TemporaryDirectory(prefix='cf-trust-', dir='/var/cache') as temp:
             runtime = Path(temp)
             def compile_fixture(path):
                 (path/'filter.o').write_bytes(b'fake BPF object, never loaded')

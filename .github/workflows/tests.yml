@@ -1,4 +1,4 @@
-name: Source regression tests
+name: Source and release artifact checks
 on:
   push:
   pull_request:
@@ -6,47 +6,89 @@ on:
 permissions:
   contents: read
 jobs:
-  regression:
+  source:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [current, legacy]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install test dependencies
+      - name: Install source test dependencies
         run: sudo apt-get update && sudo apt-get install -y socat zstd gpg desktop-file-utils rsync flatpak ostree
-      - name: Installer unit tests
-        run: /usr/bin/python3 -B test_installer.py
-      - name: Legacy migration compatibility tests
-        run: /usr/bin/python3 -B test_migration.py
-      - name: Universal installer orchestration tests
-        run: /usr/bin/python3 -B test_universal.py
-      - name: Data layout inventory tests
-        run: /usr/bin/python3 -B test_data_layout.py
-      - name: Versioned storage userspace tests
-        run: /usr/bin/python3 -B test_storage_v2.py
-      - name: Staged user data conversion tests
-        run: /usr/bin/python3 -B test_data_migration.py
-      - name: Migration journal and offline lock tests
-        run: /usr/bin/python3 -B -m unittest -v test_migration_transaction test_migration_locks
-      - name: Private Flatpak relocation tests
-        run: /usr/bin/python3 -B test_flatpak_migration.py
-      - name: Real local Flatpak and OSTree relocation fixture
-        run: /usr/bin/python3 -B test_flatpak_real.py
-      - name: Gateway configuration parity
-        run: /usr/bin/python3 -B test_gateway_model.py
-      - name: Trusted runtime candidate tests
-        run: /usr/bin/python3 -B test_trusted_runtime.py
-      - name: Layout-2 root setup handoff tests
-        run: /usr/bin/python3 -B test_runtime_setup.py
-      - name: Gateway mount alias checks
-        run: /usr/bin/python3 -B test_mount_aliases.py
-      - name: Protected runtime sing-box update tests
-        run: /usr/bin/python3 -B test_runtime_update.py
-      - name: Release path review tests
-        run: /usr/bin/python3 -B test_release_path_review.py
-      - name: Release path gate (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        run: /usr/bin/python3 -B release_path_review.py --details
-      - name: Application regression tests
-        run: /usr/bin/python3 -B test_current.py
+      - name: Run every suite in the selected group
+        run: /usr/bin/python3 -B run_tests.py --group '${{ matrix.group }}' --json '${{ runner.temp }}/results-${{ matrix.group }}.json'
+      - name: Save complete suite summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: source-results-${{ matrix.group }}
+          path: ${{ runner.temp }}/results-${{ matrix.group }}.json
+          if-no-files-found: warn
+  root-simulations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run reviewed temporary filesystem simulations
+        run: sudo /usr/bin/python3 -B run_tests.py --root-simulations --json '${{ runner.temp }}/root-simulation-results.json'
+      - name: Save simulation summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: root-simulation-results
+          path: ${{ runner.temp }}/root-simulation-results.json
+          if-no-files-found: warn
+  artifact:
+    needs: [source, root-simulations]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify source and package invariants
+        run: /usr/bin/python3 -B release_path_review.py
+      - name: Build and verify installation archive
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v?[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            /usr/bin/python3 -B build_release.py --output-dir "$RUNNER_TEMP/release" --stable --acceptance release-acceptance.json
+          else
+            /usr/bin/python3 -B build_release.py --output-dir "$RUNNER_TEMP/release"
+          fi
+      - name: Smoke-test extracted archive fresh-install plan (no activation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          release="$RUNNER_TEMP/release"
+          (cd "$release" && sha256sum --check SHA256SUMS)
+          mapfile -t archives < <(find "$release" -maxdepth 1 -type f -name 'castom-firefox-*.tar.gz' -print)
+          (( ${#archives[@]} == 1 )) || { echo "Expected exactly one candidate archive" >&2; exit 1; }
+          stage="$RUNNER_TEMP/cf-fresh-archive-smoke"
+          [[ ! -e "$stage" ]] || { echo "Fresh smoke stage exists" >&2; exit 1; }
+          mkdir -m 700 "$stage"
+          tar --extract --gzip --file "${archives[0]}" --directory "$stage" --no-same-owner --no-same-permissions
+          mapfile -t extracted < <(find "$stage" -mindepth 1 -maxdepth 1 -type d -name 'castom-firefox-*' -print)
+          (( ${#extracted[@]} == 1 )) || { echo "Expected exactly one extracted installer" >&2; exit 1; }
+          mkdir -m 700 "$stage/target"
+          project="$stage/target/instance"
+          [[ ! -e "$project" ]] || exit 1
+          bash "${extracted[0]}/install.sh" --plan --project "$project" > "$release/fresh-install-plan.log"
+          grep -Fxq 'APPLICATION: absent' "$release/fresh-install-plan.log"
+          grep -Fq 'PLAN: prepare data/' "$release/fresh-install-plan.log"
+          [[ ! -e "$project" ]] || { echo "Plan unexpectedly created the project" >&2; exit 1; }
+          echo 'PASS: extracted archive installer can plan an absent deployment without changing its target'
+          echo 'NOTE: CI runner is headless; plan UNMET warnings are not desktop-install acceptance evidence.'
+      - name: Save candidate archive and verification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-installation-artifact
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error

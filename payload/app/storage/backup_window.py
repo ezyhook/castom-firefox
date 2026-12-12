@@ -263,7 +263,7 @@ class Window(Gtk.Application, Panel):
     def do_activate(self):
         if self.get_active_window():
             self.get_active_window().present(); return
-        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Резервные копии v5.8.4'))
+        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Резервные копии'))
         win.set_default_size(800,760)
         win.set_child(self.build_page(win))
         win.connect('close-request',lambda *_: self.busy or getattr(self,'pending',False))

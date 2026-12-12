@@ -1,7 +1,7 @@
 """Versioned persistent layout, independent of user name and checkout spelling.
 
-Legacy RC3 and the offline layout-2 candidate share this contract. The
-installer does not activate layout 2 yet. Archive member names are stable.
+Legacy RC3 and the RC4 data/ deployment share this contract.
+Archive member names remain stable across application versions.
 Root bootstrap intentionally implements its own fixed, pinned path mapping.
 """
 from dataclasses import dataclass
@@ -125,8 +125,8 @@ def layout_version(project):
 class ActivePaths:
     """Runtime paths for the selected layout, shared by all user consumers.
 
-    This is not a root trust record. Only a completed migration may publish
-    the marker. The RC4 installer does not publish it yet.
+    This is not a root trust record. A fresh installation or a completed
+    migration publishes the marker before privileged activation.
     """
     project: Path
 
