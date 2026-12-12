@@ -69,15 +69,22 @@ installation updated using the Git checkout at
   66.9 MiB before compression, profile `demo` and the same four wire
   sections and Firefox commit. Extraction targets a new directory outside
   live managed profiles. The user reported completion, but no independent
-  hashes of extracted files, live restore or rollback have yet been supplied.
+  hashes of extracted files or rollback have yet been supplied.
+- The maintainer subsequently created a separate disposable profile
+  `release-test` with a browser bookmark `CF-BEFORE`, produced and verified
+  a profile-only encrypted backup, changed that bookmark to `CF-AFTER`
+  and used **Restore profile**. After restoration, the bookmark was again
+  `CF-BEFORE`. This is a reported successful live browser-data restore
+  using a separate test profile; it does not verify a subsequent rollback
+  to `CF-AFTER` and it does not establish restored Keyring credentials.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch and manual network-disconnect
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, forced proxy/gateway failure with independent leak checks,
-live profile restoration and rollback, component rollback and the remaining
-scenarios below are still unverified for this candidate. Earlier terminal evidence refers to the earlier commit;
+rollback of the live profile restoration, component rollback and the
+remaining scenarios below are still unverified for this candidate. Earlier terminal evidence refers to the earlier commit;
 the later stop/relaunch and network-disconnect observations are maintainer
 reports rather than full captured logs. Neither establishes acceptance of an
 exact installation archive or later source changes.
