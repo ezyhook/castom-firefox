@@ -380,7 +380,17 @@ installation updated using the Git checkout at
   website loading, DNS/request routing or absence of brief leaks.
   The subsequent post-browser `idle` and active/enabled service
   verification command was provided without execution output,
-  so **post-upgrade cleanup remains pending** on the evidence seen.
+  so the post-upgrade cleanup was pending until the next report.
+- The maintainer subsequently supplied the **post-browser cleanup**
+  terminal output: `release-test` and `demo` both returned
+  `PASS: idle`; `castom-firefoxd.service` was verified
+  `active` and `enabled`; and the shell block printed
+  `PASS: post-upgrade browser cleanup`. Together with the preceding
+  active-session status, this **passes the post-upgrade managed
+  Firefox start/services/BPF/stop lifecycle checks** on the Ubuntu
+  host. It still does not establish continuous DNS/network capture,
+  independent leak exclusion, HTTPS browsing content confirmation,
+  or acceptance of a freshly installed final archive.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
