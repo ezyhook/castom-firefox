@@ -88,16 +88,35 @@ installation updated using the Git checkout at
   `CF-BEFORE` → `CF-AFTER` profile-data rollback on the host. A copy of
   the alternate state remains in the backup staging directory; no cleanup
   has been requested.
+- The maintainer then performed a **profile-scoped fail-closed fault
+  injection** against `release-test` on Ubuntu/GNOME. Before injection the
+  controller reported the browser, DNS gateway and two relays active, with
+  BPF verified. The namespace exposed only `lo` and had no IPv4 or IPv6
+  default route. The operator verified the generated transient
+  `relay-host` unit and killed its **main** `socat` PID with SIGKILL.
+  The unit reported `LoadState=loaded`, `ActiveState=failed`,
+  `MainPID=0`, `Result=signal`. The immediate controller status was
+  `dns=active`, `relay-host=failed`, `relay-netns=inactive`,
+  `browser=active`, `browser_present=true`, `managed=true` with
+  namespace PIDs remaining. Firefox visibly reported **The proxy server
+  is refusing connections** for a new page, while the Manager correctly
+  reported **Requires attention** rather than a verified active network.
+  After the browser was closed the Manager showed both profiles **Closed**,
+  with zero active profiles. This demonstrates fail-closed behavior for
+  the injected host-relay failure and subsequent cleanup; it is not an
+  independent all-path leak test, a gateway crash test, or a host-network
+  traffic capture.
 
 This verifies the reported upgrade/check path on one existing installation,
-and reports the later same-profile relaunch and manual network-disconnect
+and reports the later same-profile relaunch, manual network disconnect,
+isolated host-relay fault injection and profile backup/restore/rollback
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
-installation, forced proxy/gateway failure with independent leak checks,
-component rollback, and the remaining scenarios below are still unverified
-for this candidate. Earlier terminal evidence refers to earlier commits;
-the later stop/relaunch, manual network-disconnect and restore/rollback
-observations are maintainer reports, with CLI rollback output supplied.
+installation, forced gateway failure with independent leak checks, upstream
+proxy failure, component rollback and the remaining scenarios below are
+still unverified for this candidate. Earlier terminal evidence refers to
+earlier commits; the later functional observations include operator reports,
+CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
 or later source changes.
 
