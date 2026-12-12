@@ -237,6 +237,18 @@ installation updated using the Git checkout at
   **rollback preflight only**; neither privileged authorization nor
   binary selection was changed, and runtime rollback/restore remains
   unverified.
+- Following the preflight, the maintainer supplied the **post-rollback
+  controller and component status** from the installed RC4 application.
+  The controller's active SHA-256 became
+  `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`
+  (sing-box `1.14.8`), its previous SHA-256 became
+  `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`
+  (sing-box `1.14.9`), and `castom-firefoxd.service`
+  reported `active`. This passes **live authorization switch and
+  controller restart** after the rollback. Functional browsing and BPF
+  validation under `1.14.8`, followed by switching back to
+  `1.14.9`, remain pending; do not mark the entire
+  `update-rollback` scenario passed yet.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
