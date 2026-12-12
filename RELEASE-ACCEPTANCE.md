@@ -61,13 +61,22 @@ installation updated using the Git checkout at
   successful decrypt/manifest-integrity check, **not** a restore, file-content
   round-trip or proof of recovered credentials; the snapshot's archive
   digest and destination were not supplied.
+- The maintainer subsequently reported a successful GUI **Extract to a
+  separate directory** operation for the same verified snapshot, to
+  `/mnt/home/main/castom_firefox/backup-extract-test-20261212`. The output
+  again identified its UTC creation time as
+  `2026-12-12T09:30:54.178670+00:00`, the original project, 204 files,
+  66.9 MiB before compression, profile `demo` and the same four wire
+  sections and Firefox commit. Extraction targets a new directory outside
+  live managed profiles. The user reported completion, but no independent
+  hashes of extracted files, live restore or rollback have yet been supplied.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch and manual network-disconnect
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, forced proxy/gateway failure with independent leak checks,
-backup extraction and live restoration, component rollback and the remaining
+live profile restoration and rollback, component rollback and the remaining
 scenarios below are still unverified for this candidate. Earlier terminal evidence refers to the earlier commit;
 the later stop/relaunch and network-disconnect observations are maintainer
 reports rather than full captured logs. Neither establishes acceptance of an
