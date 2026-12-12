@@ -115,6 +115,37 @@ class ApplicationUpdate(unittest.TestCase):
         self.desktop.assert_called_once_with(self.project, 'sync', allow_pending=True)
         self.assert_data_retained()
 
+    def test_source_only_upgrade_preserves_current_controller_authorization(self):
+        # The installed RC4 may have the latest controller pins but an older
+        # application payload. Updating only its source must be recoverable.
+        for name in update.runtime.SOURCE_FILES:
+            content = update.runtime_stage.source(name).read_bytes()
+            self.host.write(self.project/'data/system/controller'/name, content)
+        current_record = update.runtime.build_record(
+            self.project, self.host.uid, self.host.setup.RUNTIME_PINS,
+            self.host.digest)
+        self.old_record = current_record
+        self.host.record = current_record
+        self.host.materialized = current_record
+        self.host.write(self.host.unit, update.runtime.render_unit(
+            current_record, self.host.code, self.host.setup.BOOTSTRAP_PIN), 0o644)
+        self.host.loaded = self.host.unit.read_bytes()
+        before = self.host.state()
+
+        update.upgrade(self.project)
+
+        after = self.host.state()
+        self.assertTrue(lifecycle.inspect(self.project)['current'])
+        self.assertEqual(after['authorization_sha256'], before['authorization_sha256'])
+        self.assertEqual(after['sources'], self.host.setup.RUNTIME_PINS)
+        self.assertEqual(after['active_sha256'], before['active_sha256'])
+        self.assertEqual(after['previous_sha256'], before['previous_sha256'])
+        self.assertTrue(after['active'])
+        self.assertTrue(after['enabled'])
+        self.assertIsNone(after['pending'])
+        self.assertFalse(update.journal_path(self.project).exists())
+        self.assert_data_retained()
+
     def test_root_failure_restores_old_application_and_service(self):
         self.host.fail_materialize = True
         with self.assertRaisesRegex(ValueError, 'materialization failure'):
