@@ -106,11 +106,23 @@ installation updated using the Git checkout at
   the injected host-relay failure and subsequent cleanup; it is not an
   independent all-path leak test, a gateway crash test, or a host-network
   traffic capture.
+- Following this injected `relay-host` failure, the maintainer relaunched
+  `release-test` and supplied Manager network-check screenshots. The
+  protected gateway displayed **6/6 BPF confirmed**; the network check
+  reported external IPv4 `93.113.202.5`, IPv6 available, and configured
+  Cloudflare DoH reachable. This confirms service recovery and working
+  connectivity through the configured test path, not independently captured
+  absence of DNS or IPv6 leaks. After closing Firefox, the user supplied
+  `PASS: idle` and controller `status` with all four services
+  `inactive`, `browser_present=false`, `pids=[]`, and `managed=false`.
+  Thus the exercised relay fault → relaunch → check → clean shutdown cycle
+  completed on the host.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
-isolated host-relay fault injection and profile backup/restore/rollback
-behavior on the session-generation revision identified above. Exact kernel
+isolated host-relay fault injection with successful recovery and cleanup,
+and profile backup/restore/rollback behavior on the session-generation
+revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, forced gateway failure with independent leak checks, upstream
 proxy failure, component rollback and the remaining scenarios below are
