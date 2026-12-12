@@ -367,6 +367,20 @@ installation updated using the Git checkout at
   browser-level smoke check after the upgrade, or end-to-end Firefox
   update/rollback acceptance; neither is this a clean-install or
   exact-archive acceptance.
+- Follow-up **live post-upgrade `release-test` session inspection**
+  returned `PASS: managed Firefox session`,
+  `PASS: all four services active` (`dns`, `relay-host`,
+  `relay-netns`, `browser`), and
+  `PASS: six expected BPF network hooks`. The client checked the
+  controller's structured status while Firefox was present and
+  verified the six expected network attachment pairs, permitting
+  one additional `sd_devices` device filter. This confirms
+  controller-managed active-session services and attachment inventory
+  after the live source upgrade. It **does not independently verify**
+  website loading, DNS/request routing or absence of brief leaks.
+  The subsequent post-browser `idle` and active/enabled service
+  verification command was provided without execution output,
+  so **post-upgrade cleanup remains pending** on the evidence seen.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
