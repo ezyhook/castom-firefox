@@ -28,6 +28,13 @@ installation updated using the Git checkout at
   Firefox opened and worked correctly. This establishes the reported basic
   browser-launch/use path for `demo`; stop/relaunch, desktop-entry launch and
   controlled network-failure checks were not separately reported.
+- The follow-up upgrade to `d9cd2fb20e9b665caf238cb8d1d7446fe5ba3450`
+  also completed successfully. After Firefox exited, the supplied journal
+  showed both socat relay services retaining `failed` with exit status 143;
+  Manager displayed **Requires attention** and blocked the next launch.
+  This shutdown regression was reproduced against that source revision.
+  The controller fix requires a new host stop/relaunch check; the earlier
+  successful browser launch does not establish that the full cycle passed.
 
 This verifies the reported upgrade/check path on one existing installation.
 Exact kernel and package versions were not included in this log. A fresh

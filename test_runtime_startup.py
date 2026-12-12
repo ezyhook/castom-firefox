@@ -80,6 +80,7 @@ class RuntimeStartup(unittest.TestCase):
         broker.uid=os.getuid();broker.gid=os.getgid();broker.home=str(self.root);broker.user='fixture'
         broker.project=self.root;broker.last_verified={};broker.audit_counts={};broker.launch_regions={}
         events=[]
+        states={part:dict(LoadState='loaded',ActiveState='inactive',MainPID='0') for part in d.PARTS}
         def command(tool,*args,**kwargs):
             if '/usr/bin/curl' in args:raise RuntimeError('IP display endpoint is unavailable')
             if '-j' in args and 'link' in args:return subprocess.CompletedProcess([],0,'[{"ifname":"lo"}]','')
@@ -87,6 +88,12 @@ class RuntimeStartup(unittest.TestCase):
             return subprocess.CompletedProcess([],0,'','')
         def launch(name,part,*args,**kwargs):
             events.append(part);broker.launch_regions[name]=set()
+            states[part].update(ActiveState='active',MainPID='123')
+        def stop_browser(name):
+            events.append('stop-browser');states['browser'].update(ActiveState='inactive',MainPID='0')
+        def stop_network(name):
+            events.append('stop-network')
+            for part in ('relay-netns','relay-host','dns'):states[part].update(ActiveState='inactive',MainPID='0')
         def ready(*args,**kwargs):
             events.append('wait-browser')
             if ready_error:raise ready_error
@@ -94,16 +101,16 @@ class RuntimeStartup(unittest.TestCase):
         ep=dict(kind='SOCKS5',host='192.0.2.1',ip='192.0.2.1',port=1081,credentials=None)
         request=dict(endpoint=ep,gateway=1101,dns=d._dns.PRESETS['Cloudflare'],ip_mode='ipv4',wayland='wayland-0')
         with patch.multiple(d,RUNS=runs,PINROOT=self.root/'pins',BIN=binary), \
-             patch.object(broker,'reap'),patch.object(d,'idle'),patch.object(d,'listener',return_value=False), \
+             patch.object(broker,'reap'),patch.object(d,'listener',return_value=False), \
              patch.object(d,'ns_exists',return_value=True),patch.object(d,'cmd',side_effect=command), \
              patch.object(d,'pin_programs',return_value=(self.root/'pin',{})), \
              patch.object(d,'verify',side_effect=network_error,return_value='all filters'), \
              patch.object(d,'verify_process'),patch.object(d.os,'chown'), \
              patch.object(broker,'run_unit',side_effect=launch),patch.object(broker,'wait'), \
-             patch.object(d,'state',return_value={'ActiveState':'active'}), \
+             patch.object(d,'state',side_effect=lambda name,part:dict(states[part])), \
              patch.object(d,'wait_browser',side_effect=ready), \
-             patch.object(d,'stop_started_browser',side_effect=lambda name:events.append('stop-browser')), \
-             patch.object(broker,'stop_network',side_effect=lambda name:events.append('stop-network')), \
+             patch.object(d,'stop_started_browser',side_effect=stop_browser), \
+             patch.object(broker,'stop_network',side_effect=stop_network), \
              patch.object(d,'browser_present',return_value=False),patch.object(d,'pids',return_value=[]):
             try:result=broker.start('demo',request)
             except Exception as exc:return events,runs,None,exc
@@ -133,6 +140,106 @@ class RuntimeStartup(unittest.TestCase):
         self.assertEqual(str(error),'missing BPF hook')
         self.assertNotIn('browser',events);self.assertNotIn('stop-browser',events)
         self.assertEqual(events[-1],'stop-network')
+
+    def test_reap_releases_stopped_failed_relays_without_hiding_live_services(self):
+        d=self.daemon
+        for fault in (None,'collected','browser-failed','network-only','live-pid','transition','reset-error'):
+            with self.subTest(fault=fault):
+                runs=self.root/('shutdown-'+str(fault));session=runs/'demo'
+                session.mkdir(parents=True);(session/'gateway.json').write_text('{}')
+                broker=object.__new__(d.Broker)
+                broker.uid=os.getuid();broker.gid=os.getgid();broker.project=self.root
+                broker.last_verified={'demo':1};broker.audit_counts={};broker.launch_regions={}
+                states={part:dict(LoadState='loaded',ActiveState='inactive' if part=='browser' else 'active',
+                                  MainPID='0' if part=='browser' else '123',ControlGroup='/system.slice/'+d.unit('demo',part))
+                        for part in d.PARTS}
+                if fault=='browser-failed':states['browser']['ActiveState']='failed'
+                if fault=='network-only':states['browser'].update(ActiveState='active',MainPID='456')
+                events=[]
+                def command(tool,*args,**kwargs):
+                    self.assertEqual(tool,'systemctl')
+                    self.assertIn(args[0],('stop','reset-failed'))
+                    part=next(part for part in d.PARTS if d.unit('demo',part)==args[1])
+                    events.append((args[0],part))
+                    if args[0]=='stop':
+                        # The observed socat SIGTERM handler exits with 128 + 15.
+                        states[part].update(ActiveState='failed' if part.startswith('relay-') else 'inactive',
+                                            MainPID='0',Result='exit-code' if part.startswith('relay-') else 'success',
+                                            ExecMainCode='1',ExecMainStatus='143' if part.startswith('relay-') else '0')
+                        if part=='relay-netns' and fault=='live-pid':states[part]['MainPID']='123'
+                        if part=='relay-netns' and fault=='transition':states[part]['ActiveState']='deactivating'
+                    else:
+                        self.assertEqual(states[part]['MainPID'],'0')
+                        self.assertIn(states[part]['ActiveState'],('inactive','failed'))
+                        if part=='relay-netns' and fault=='reset-error':
+                            return subprocess.CompletedProcess([],1,'','reset-failed refused')
+                        states[part].update(ActiveState='inactive',Result='success')
+                        if part=='relay-netns' and fault=='collected':
+                            # --collect can unload the stopped unit before reset-failed runs.
+                            states[part]['LoadState']='not-found'
+                            return subprocess.CompletedProcess([],1,'','Unit was unloaded')
+                    return subprocess.CompletedProcess([],0,'','')
+                with patch.object(d,'RUNS',runs),patch.object(d,'state',side_effect=lambda name,part:dict(states[part])), \
+                     patch.object(d,'pids',return_value=[456] if fault=='network-only' else []), \
+                     patch.object(d,'cleanup_pins') as cleanup,patch.object(d,'cmd',side_effect=command):
+                    if fault=='network-only':
+                        broker.stop_network('demo')
+                        self.assertTrue(session.is_dir())
+                        self.assertFalse((session/'gateway.json').exists())
+                        self.assertEqual(states['browser']['ActiveState'],'active')
+                        self.assertEqual(states['browser']['MainPID'],'456')
+                        self.assertTrue(all(states[part]['ActiveState']=='inactive' for part in ('relay-netns','relay-host','dns')))
+                        self.assertFalse(any(part=='browser' for action,part in events))
+                        cleanup.assert_not_called()
+                        with self.assertRaises(ValueError):d.idle('demo')
+                        continue
+                    broker.reap()
+                    if fault in (None,'collected','browser-failed'):
+                        self.assertFalse(session.exists())
+                        d.idle('demo')
+                        expected={('stop',part) for part in ('relay-netns','relay-host','dns')} | {('reset-failed',part) for part in ('relay-netns','relay-host')}
+                        if fault=='browser-failed':expected.add(('reset-failed','browser'))
+                        self.assertEqual(set(events),expected)
+                        cleanup.assert_called_once_with('demo')
+                    else:
+                        self.assertTrue((session/'gateway.json').is_file())
+                        cleanup.assert_not_called()
+                        if fault!='reset-error':self.assertNotIn(('reset-failed','relay-netns'),events)
+                        with self.assertRaises(ValueError):d.idle('demo')
+
+    def test_explicit_stop_clears_orphan_failure_only_after_all_idle_checks(self):
+        d=self.daemon
+        for fault in (None,'pin','namespace-pid','active-browser','service-pid','run-file','run-symlink'):
+            with self.subTest(fault=fault):
+                base=self.root/('orphan-'+str(fault));runs=base/'runs';pins=base/'pins'
+                runs.mkdir(parents=True);pins.mkdir()
+                if fault=='pin':(pins/'demo').mkdir()
+                if fault=='run-file':(runs/'demo').write_text('not a managed directory')
+                if fault=='run-symlink':(runs/'demo').symlink_to(base,target_is_directory=True)
+                broker=object.__new__(d.Broker)
+                states={part:dict(LoadState='loaded',ActiveState='failed' if part.startswith('relay-') else 'inactive',MainPID='0')
+                        for part in d.PARTS}
+                if fault=='active-browser':states['browser']['ActiveState']='active'
+                if fault=='service-pid':states['browser']['MainPID']='123'
+                before={part:dict(value) for part,value in states.items()}
+                def command(tool,*args,**kwargs):
+                    self.assertEqual((tool,args[0]),('systemctl','reset-failed'))
+                    part=next(part for part in d.PARTS if d.unit('demo',part)==args[1])
+                    self.assertTrue(part.startswith('relay-'))
+                    states[part]['ActiveState']='inactive'
+                    return subprocess.CompletedProcess([],0,'','')
+                with patch.multiple(d,RUNS=runs,PINROOT=pins), \
+                     patch.object(d,'state',side_effect=lambda name,part:dict(states[part])), \
+                     patch.object(d,'pids',return_value=[123] if fault=='namespace-pid' else []), \
+                     patch.object(d,'cmd',side_effect=command) as execute:
+                    if fault is None:
+                        broker.stop_network('demo')
+                        d.idle('demo')
+                        self.assertEqual(execute.call_count,2)
+                    else:
+                        with self.assertRaises(ValueError):broker.stop_network('demo')
+                        execute.assert_not_called()
+                        self.assertEqual(states,before)
 
 
 if __name__=='__main__':unittest.main()

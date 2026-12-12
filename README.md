@@ -173,6 +173,14 @@ failure and cleans up the attempted launch. Displaying an external IPv4 address
 is best-effort; failure of the IP-display service does not prevent normal Firefox
 startup. Network/BPF verification still must succeed.
 
+**Disconnect network** leaves Firefox open without network access. Close the
+browser before starting that profile again. Relay shutdown recognizes socat's
+SIGTERM exit status and verifies that the services become inactive before
+discarding session state. If an earlier version left stopped failed units,
+update the application, close Firefox, and use **Disconnect network** once
+(or `castom-firefox stop PROFILE`). Recovery requires no remaining profile
+processes or BPF pins and resets only that profile's stopped failed units.
+
 Updates offers Firefox/runtime and sing-box maintenance. Firefox update requires
 a verified backup. Sing-box staging uses offline checks and a protected gateway
 trial before privileged activation; rollback selects the retained authorized

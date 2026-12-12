@@ -236,6 +236,20 @@ def idle(name):
     require(not pids(name), 'Namespace still has processes: ' + ns(name))
 
 
+def reset_stopped_unit(name, part):
+    """Clear a completed failure only after proving the unit has stopped."""
+    current = state(name, part)
+    require(current['ActiveState'] in ('inactive', 'failed') and current['MainPID'] == '0',
+            'Service still running: ' + unit(name, part))
+    if current['ActiveState'] == 'failed':
+        # A collected transient unit may disappear between the two reads.
+        # The fresh state, not reset-failed's exit status, confirms the result.
+        cmd('systemctl', 'reset-failed', unit(name, part), check=False)
+        current = state(name, part)
+    require(current['ActiveState'] == 'inactive' and current['MainPID'] == '0',
+            'Service not confirmed inactive: ' + unit(name, part))
+
+
 def listener(port):
     return bool(cmd('ss', '-H', '-ltn', f'sport = :{port}').stdout.strip())
 
@@ -628,6 +642,10 @@ class Broker:
             verify_process(name, self.uid, os.readlink('/proc/self/ns/net'), self.home, self.project, self.launch_regions[name])
             return
         common = ['Type=exec', f'User={self.uid}', f'Group={self.gid}', 'UMask=0077', 'KillMode=control-group']
+        if part in ('relay-host', 'relay-netns'):
+            # socat handles SIGTERM and exits with 128 + SIGTERM instead of
+            # terminating directly from the signal. This is a normal relay stop.
+            common.append('SuccessExitStatus=143')
         if restricted:
             deps = ['castom-firefoxd.service']
             if part == 'relay-host':
@@ -642,21 +660,38 @@ class Broker:
         cmd('systemd-run', *args1, '--', *args)
 
     def stop_network(self, name):
-        require((RUNS / safe_name(name)).is_dir(), 'Not a managed session; use its original controller')
+        path = RUNS / safe_name(name)
+        if not path.is_dir() or path.is_symlink():
+            require(not os.path.lexists(path), 'Unsafe session state')
+            # Older versions could remove the completed session while leaving
+            # failed transient units behind. An explicit Stop can clear only an
+            # already stopped profile; status reads never hide these failures.
+            require(not os.path.lexists(pin_for(name)), 'Profile BPF pins remain; inspect controller journal')
+            require(not pids(name), 'Namespace still has processes: ' + ns(name))
+            for part in PARTS:
+                current = state(name, part)
+                require(current['ActiveState'] in ('inactive', 'failed') and current['MainPID'] == '0',
+                        'Service still running: ' + unit(name, part))
+            for part in PARTS:
+                reset_stopped_unit(name, part)
+            idle(name)
+            return
         errors = []
         for part in ('relay-netns', 'relay-host', 'dns'):
             try:
                 current = state(name, part)
                 if current.get('LoadState') != 'not-found':
                     cmd('systemctl', 'stop', unit(name, part), timeout=40)
-                current = state(name, part)
-                require(current['ActiveState'] in ('inactive','failed') and current['MainPID']=='0', 'Service still running')
+                reset_stopped_unit(name, part)
             except Exception as exc:
                 errors.append(part+': '+str(exc))
         require(not errors, '; '.join(errors))
         (RUNS/name/'gateway.json').unlink(missing_ok=True)
 
     def remove_run(self, name):
+        require(not pids(name), 'Namespace still has processes: ' + ns(name))
+        reset_stopped_unit(name, 'browser')
+        idle(name)
         require(shutil.rmtree.avoids_symlink_attacks, 'Safe rmtree unavailable')
         cleanup_pins(name)
         shutil.rmtree(RUNS / safe_name(name))

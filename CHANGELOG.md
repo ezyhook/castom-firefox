@@ -2,6 +2,7 @@
 
 ## RC4 release stabilization
 
+- Fix stopped socat relays retaining failed state and blocking the next profile launch; verify inactive units before session cleanup and support guarded recovery through the existing Stop action.
 - Reject duplicate proxy names during catalogue restore before changing either live catalogue; preserve existing proxy entries during application upgrades.
 - Remove obsolete tool-window version labels, complete update-page translations and explain optional Flatpak cleanup dependencies.
 - Record the maintainer's successful Ubuntu/GNOME upgrade, installation check and basic Firefox profile use separately from remaining desktop acceptance.

@@ -40,7 +40,7 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': 'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2', 'daemon.py': 'a53a866bda38a34be3b275013edfe9367c08babe039eb58c6e9a3c28fdffa5b9', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
+RUNTIME_PINS={'admin.py': 'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2', 'daemon.py': '091375a2ca18e3b28c45abe5e58d01019bd45a5e137b1db8c6ac1960b55c6d22', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
 BOOTSTRAP_PIN='3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
 LEGACY_UNIT_DATA=b'''[Unit]
@@ -431,6 +431,9 @@ def cache_repair_pins():
         dict(CACHE_REVIEWED_COMMON,**{
             'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
             'daemon.py':'b22ac33e64d40f5a4115ab605a13d8bb30ec2d61a23279d52d062f80e5d340c1'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2',
+            'daemon.py':'a53a866bda38a34be3b275013edfe9367c08babe039eb58c6e9a3c28fdffa5b9'}),
         RUNTIME_PINS,
     )
 
@@ -500,7 +503,7 @@ def recover_polkit(project,uid):
 
 def runtime_revision(record):
     revisions=cache_repair_pins()
-    for pins,name in zip(revisions,('rc4-cache-noexec','rc4-cache-polkit','rc4-cache-mounts','rc4-cache-current')):
+    for pins,name in zip(revisions,('rc4-cache-noexec','rc4-cache-polkit','rc4-cache-mounts','rc4-cache-startup','rc4-cache-current')):
         if record['sources']==pins:return name
     raise ValueError('Unsupported controller revision; use its documented compatibility repair first')
 
