@@ -117,6 +117,25 @@ installation updated using the Git checkout at
   `inactive`, `browser_present=false`, `pids=[]`, and `managed=false`.
   Thus the exercised relay fault → relaunch → check → clean shutdown cycle
   completed on the host.
+- The maintainer then injected a **DNS/sing-box gateway main-process
+  SIGKILL** into `release-test` while Firefox remained open. Before
+  injection, the controller reported the profile's four units active and
+  BPF attachments present. The namespace had no IPv4 or IPv6 default
+  route. The selected `castom-firefox4-dns-release-test-...` transient
+  unit was checked as the trusted `start-gateway.py` service with a
+  nonzero main PID. After SIGKILL, the unit reported
+  `LoadState=loaded`, `ActiveState=failed`, `MainPID=0`,
+  `Result=signal`; controller status showed `dns=failed`,
+  `relay-host=inactive`, `relay-netns=inactive`,
+  `browser=active`, `browser_present=true`, and 14 namespace
+  PIDs. After Firefox was closed, `idle release-test` returned
+  `PASS: idle` and `status` showed all four units `inactive`,
+  `browser_present=false`, `pids=[]`, `managed=false`.
+  This verifies gateway-fault propagation and completed cleanup.
+  **The submitted log does not include a Firefox page-load result
+  immediately after gateway failure**, or a fresh relaunch after it,
+  so this particular fault's browser-level leak check and recovery
+  remain unverified.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
@@ -124,9 +143,9 @@ isolated host-relay fault injection with successful recovery and cleanup,
 and profile backup/restore/rollback behavior on the session-generation
 revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
-installation, forced gateway failure with independent leak checks, upstream
-proxy failure, component rollback and the remaining scenarios below are
-still unverified for this candidate. Earlier terminal evidence refers to
+installation, gateway-fault browser-level connection/leak checks and
+subsequent relaunch, upstream proxy failure, component rollback and the
+remaining scenarios below are still unverified for this candidate. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
