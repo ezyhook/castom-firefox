@@ -2,6 +2,9 @@
 
 ## RC4 release stabilization
 
+- Preserve the exact previously published RC4 payload inventory in the release manifest, allowing recognized installations to upgrade without source-revision false negatives.
+- Preserve a valid earlier private Firefox rollback target if a failed Flatpak update does not change the installed commit; retain the new rollback target if the deployment did change or its state cannot be confirmed.
+- Verify reversible controller deactivation/reactivation, retained configuration checksums and the journaled application upgrade on the existing Ubuntu host; full archive-specific acceptance remains outstanding.
 - Fix transient-unit name reuse after a stopped session: each new profile session gets a protected, random unit-name generation; detect active orphan units, retain journal lookup across generations, and keep the original stopped-unit recovery guards.
 - Fix stopped socat relays retaining failed state and blocking the next profile launch; verify inactive units before session cleanup and support guarded recovery through the existing Stop action.
 - Reject duplicate proxy names during catalogue restore before changing either live catalogue; preserve existing proxy entries during application upgrades.

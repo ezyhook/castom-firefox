@@ -400,8 +400,11 @@ behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, gateway-fault browser-level connection/leak checks,
 continuous external-path attribution and DNS leak checks, upstream
-proxy failure, component rollback and the remaining scenarios below
-are still unverified for this candidate. Earlier terminal evidence refers to
+proxy failure, Firefox component update/rollback, interrupted-update
+recovery on the real host, and other remaining scenarios below are
+still unverified for this candidate. The bidirectional sing-box
+version switch was separately observed; that evidence must not be
+conflated with untested Firefox update/rollback behavior. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
