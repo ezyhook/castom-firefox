@@ -306,9 +306,34 @@ installation updated using the Git checkout at
   `active` and `enabled`. Captured profile configuration SHA-256:
   `demo`: `ba0a0b01797e69667ed378b27d595aa3597243b6877106bcb2f346aeb2f14396`;
   `release-test`: `ee1257336480f1dacd393f7ea78d3fa9fae45580803afba7e99c80d715149f64`.
-  This **passes maintenance preflight** only. The actual
-  deactivate/reactivate transaction, retained-state comparison and
-  post-reactivation launch are not yet observed.
+  This passes the **maintenance preflight**.
+- The maintainer then supplied the **full live deactivate/reactivate
+  terminal transcript** from the installed RC4 application, using
+  source `cd68c25`. Both profiles and Manager were verified idle
+  before the operation. `--deactivate` reported
+  `active=false`, `enabled=false`, `pending=null`;
+  three project-owned desktop launchers were absent, the private
+  Flatpak tree was retained, and `--check` accepted the intentionally
+  disabled controller. `--reactivate` reported
+  `active=true`, `enabled=true`, `pending=null`;
+  Manager and both profile launchers/icons were restored. The final
+  `--check` passed protected controller authorization,
+  independent Firefox/Flatpak and desktop integrity. Active
+  sing-box SHA-256 remained
+  `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`
+  and previous remained
+  `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`.
+  Both previously captured **profile configuration checksums matched
+  before and after the lifecycle**, and both profiles again reported
+  `PASS: idle`. The command ended with
+  `PASS: deactivate/reactivate lifecycle completed`.
+  This **passes the controller/launchers/config-retention part** of
+  `deactivate-reactivate` on this installation. A user-observed
+  post-reactivation desktop launch and browser connectivity/BPF
+  smoke check are still needed; unchanged profile configuration hashes
+  alone do not prove every byte of browser data is unchanged.
+  This run was against the installed recognized previous RC4 source
+  revision, not an accepted final release archive.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
