@@ -225,6 +225,18 @@ installation updated using the Git checkout at
   This is **inventory evidence only**, not successful update or rollback
   execution; a reversible sing-box component transaction remains
   pending, and both profiles must be idle before attempting it.
+- Before the planned reversible sing-box rollback, the maintainer ran a
+  **read-only authorized-binary integrity preflight** against the
+  existing `rc4` installation. Both `demo` and `release-test`
+  returned `PASS: idle`. The user-owned
+  `data/bin/82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`
+  and `data/bin/f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`
+  were verified as owner-protected regular files whose independently
+  calculated SHA-256 matched the controller's active and previous
+  authorizations. The system service reported `active`. This passes
+  **rollback preflight only**; neither privileged authorization nor
+  binary selection was changed, and runtime rollback/restore remains
+  unverified.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
