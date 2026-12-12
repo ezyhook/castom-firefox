@@ -49,14 +49,26 @@ installation updated using the Git checkout at
   Firefox and observing **Closed**. This confirms the user-requested network
   disconnection and cleanup UX, not an independently observed upstream
   proxy/gateway crash, all-path leak test, or subsequent network recovery.
+- The maintainer reported the GUI **Verify backup** operation completed
+  successfully on 2026-12-12 for an encrypted `.cfbackup` snapshot created
+  at `2026-12-12T09:30:54.178670+00:00` from
+  `/mnt/home/main/castom_firefox/rc4`. Its authenticated manifest listed
+  204 files, 66.9 MiB before compression, profile `demo`, no archived
+  profiles, and wire sections `profiles-v4`, `proxy-catalog`, `settings`
+  and `sources`. It recorded private Firefox commit
+  `133ee82ab33b2d64eb9454a1b51325687938d759050542b21283a2f079f67d21`.
+  Proxy Keyring passwords were excluded as designed. This is a reported
+  successful decrypt/manifest-integrity check, **not** a restore, file-content
+  round-trip or proof of recovered credentials; the snapshot's archive
+  digest and destination were not supplied.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch and manual network-disconnect
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, forced proxy/gateway failure with independent leak checks,
-component rollback and the remaining scenarios below are still unverified
-for this candidate. Earlier terminal evidence refers to the earlier commit;
+backup extraction and live restoration, component rollback and the remaining
+scenarios below are still unverified for this candidate. Earlier terminal evidence refers to the earlier commit;
 the later stop/relaunch and network-disconnect observations are maintainer
 reports rather than full captured logs. Neither establishes acceptance of an
 exact installation archive or later source changes.
