@@ -201,9 +201,15 @@ installation updated using the Git checkout at
   `inactive`, `browser_present=false`, `pids=[]`, and
   `managed=false`. This passes controller startup and idle-state
   recovery as reported after reboot; the supplied terminal output does
-  not itself record a new boot ID or verify graphical Manager launch
-  and browser operation after that reboot. Full `reboot-recovery`
-  acceptance awaits a desktop launch/stop smoke test.
+  not itself record a new boot ID. In the follow-up, after instructions
+  to launch Manager via its GNOME shortcut, browse using `release-test`,
+  verify the active state and BPF 6/6, and close Firefox, the
+  maintainer confirmed that everything worked correctly after reboot.
+  This completes the maintainer-reported `reboot-recovery` desktop
+  launch/stop smoke test on this existing Ubuntu/GNOME installation,
+  without separate terminal or screenshot evidence for the final GUI
+  interaction. It does not validate a fresh installation or an exact
+  future release archive.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
@@ -211,11 +217,10 @@ isolated host-relay and gateway SIGKILL fault injections with
 successful recovery and cleanup, and profile backup/restore/rollback
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
-installation, post-reboot desktop launch/stop, gateway-fault
-browser-level connection/leak checks, continuous external-path
-attribution and DNS leak checks, upstream proxy failure, component
-rollback and the remaining scenarios below are still unverified for
-this candidate. Earlier terminal evidence refers to
+installation, gateway-fault browser-level connection/leak checks,
+continuous external-path attribution and DNS leak checks, upstream
+proxy failure, component rollback and the remaining scenarios below
+are still unverified for this candidate. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
