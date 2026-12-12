@@ -177,6 +177,20 @@ installation updated using the Git checkout at
   no other network connections, and it does not inspect encrypted
   DNS upstream content. Host-side gateway socket attribution and
   external-route capture remain pending.
+- The maintainer then observed `release-test` gateway sockets for
+  approximately 30 seconds using read-only `ss -tunap` samples,
+  filtered by the main PID of its generated transient DNS/sing-box
+  service (`551949` in the supplied test). The output showed the
+  gateway's loopback listener on `127.0.0.1:1104`, accepted
+  loopback TCP connections, and outbound TCP connections only to
+  `127.0.0.1:1096`, the configured Wireproxy US SOCKS5 upstream.
+  `ESTAB`, `CLOSE-WAIT` and `FIN-WAIT-2` states occurred.
+  No non-loopback IPv4/IPv6 address or UDP socket owned by this
+  gateway PID appeared in the submitted samples. This is a
+  **passed sampled socket-attribution check**, not a continuous
+  packet capture or a statement about Wireproxy's own external
+  connections. Unexpected short-lived traffic or sustained socket
+  accumulation cannot be excluded from this observation.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
@@ -185,9 +199,9 @@ successful recovery and cleanup, and profile backup/restore/rollback
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, gateway-fault browser-level connection/leak checks,
-independent IPv4/IPv6/DNS leak checks, upstream proxy failure,
-component rollback and the remaining scenarios below are still
-unverified for this candidate. Earlier terminal evidence refers to
+continuous external-path attribution and DNS leak checks, upstream
+proxy failure, component rollback and the remaining scenarios below are
+still unverified for this candidate. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
