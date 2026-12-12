@@ -264,6 +264,12 @@ installation updated using the Git checkout at
   been established. Do not treat the screenshot as proof of the
   selected runtime version or of browser-level IPv4/IPv6, DNS, or BPF
   checks under `1.14.8`.
+- The maintainer subsequently **reported a successful return to sing-box
+  `1.14.9`** via the rollback mechanism. No post-return `ping`
+  digest output, Manager refresh screenshot or independent
+  `release-test` browser/BPF/DNS result accompanied that report.
+  Record this as **operator-reported reversible switch**, not yet as
+  a fully evidenced end-to-end `update-rollback` acceptance.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
