@@ -287,6 +287,28 @@ installation updated using the Git checkout at
   maintenance-source mismatch**, not evidence of installed RC4
   corruption; re-run `--check` from the exact RC4 release source
   before any deactivate/reactivate transaction.
+- An offline source inventory then found **60 installed RC4 files**;
+  relative to the newer published payload there were no missing or extra
+  files and exactly one changed module, `app/updates/updates.py`.
+  The installed file SHA-256
+  `4429185dd11e904fceecb0abc58c7fc201550af608f53274f60ea3d05d333bb7`
+  matched the previously published application revision. The release
+  manifest was corrected to retain that complete previous payload
+  inventory (commit `cd68c25`, with a regression test).
+- Using the corrected installer source `cd68c25` in a separate
+  `release-maintenance` worktree, the maintainer subsequently
+  reported **`PASS: read-only RC4 installation check`** and
+  **`PASS: RC4 maintenance preflight completed`** on the existing
+  Ubuntu desktop. The inspector recognized `6.0-rc4 current=False`,
+  successfully checked the `rc4-cache-current` root authorization
+  (`active=True`, `enabled=True`), private Firefox/runtime store
+  and Manager plus two profile launchers/icons. Systemd reported
+  `active` and `enabled`. Captured profile configuration SHA-256:
+  `demo`: `ba0a0b01797e69667ed378b27d595aa3597243b6877106bcb2f346aeb2f14396`;
+  `release-test`: `ee1257336480f1dacd393f7ea78d3fa9fae45580803afba7e99c80d715149f64`.
+  This **passes maintenance preflight** only. The actual
+  deactivate/reactivate transaction, retained-state comparison and
+  post-reactivation launch are not yet observed.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
