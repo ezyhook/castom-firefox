@@ -249,6 +249,21 @@ installation updated using the Git checkout at
   validation under `1.14.8`, followed by switching back to
   `1.14.9`, remain pending; do not mark the entire
   `update-rollback` scenario passed yet.
+- In a later screenshot from the GTK Manager, the operation log said
+  `PASS: previous sing-box restored`, but the visible component fields
+  still showed installed `1.14.9`, reserve `1.14.8`.
+  The accompanying **post-close CLI evidence** independently reported
+  `release-test` and `demo` both `PASS: idle`, active SHA-256
+  `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`
+  (`1.14.8`), previous SHA-256
+  `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`
+  (`1.14.9`), and the controller service `active`.
+  This suggests potentially stale GTK component details after the
+  successful transaction; a fresh UI status check and the sequence
+  of screenshot capture versus transaction completion have not yet
+  been established. Do not treat the screenshot as proof of the
+  selected runtime version or of browser-level IPv4/IPv6, DNS, or BPF
+  checks under `1.14.8`.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
