@@ -75,19 +75,31 @@ installation updated using the Git checkout at
   a profile-only encrypted backup, changed that bookmark to `CF-AFTER`
   and used **Restore profile**. After restoration, the bookmark was again
   `CF-BEFORE`. This is a reported successful live browser-data restore
-  using a separate test profile; it does not verify a subsequent rollback
-  to `CF-AFTER` and it does not establish restored Keyring credentials.
+  using a separate test profile; it does not establish restored Keyring
+  credentials.
+- The maintainer subsequently ran the CLI `rollback-profile` for
+  `release-test` against its preserved `data/backups/restore-*/profiles/`
+  snapshot. The first confirmation entered the backup token instead of
+  the required profile name, and the guarded shell procedure exited without
+  invoking the rollback. With the exact confirmation `release-test`, the
+  second attempt returned `ROLLED BACK`, `PREVIOUS PROFILE`, and
+  `PASS: rollback-profile`. The maintainer then reported that the Firefox
+  bookmark was again `CF-AFTER`. This confirms the reported
+  `CF-BEFORE` → `CF-AFTER` profile-data rollback on the host. A copy of
+  the alternate state remains in the backup staging directory; no cleanup
+  has been requested.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch and manual network-disconnect
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
 installation, forced proxy/gateway failure with independent leak checks,
-rollback of the live profile restoration, component rollback and the
-remaining scenarios below are still unverified for this candidate. Earlier terminal evidence refers to the earlier commit;
-the later stop/relaunch and network-disconnect observations are maintainer
-reports rather than full captured logs. Neither establishes acceptance of an
-exact installation archive or later source changes.
+component rollback, and the remaining scenarios below are still unverified
+for this candidate. Earlier terminal evidence refers to earlier commits;
+the later stop/relaunch, manual network-disconnect and restore/rollback
+observations are maintainer reports, with CLI rollback output supplied.
+These reports do not establish acceptance of an exact installation archive
+or later source changes.
 
 ## Three separate results
 
