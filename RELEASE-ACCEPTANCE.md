@@ -164,6 +164,19 @@ installation updated using the Git checkout at
   those addresses to the host's direct network identity or demonstrate
   absence of packets bypassing the proxy. Scoped NetNS observation and
   host-route comparison remain pending.
+- The maintainer subsequently captured a **60-second read-only tcpdump
+  summary on `lo` inside `castom-firefox4-release-test`** while
+  rerunning the BrowserLeaks DNS test. The supplied terminal output was
+  `Captured packets: 2723`, `SOCKS 1080 packets: 2722`, and
+  `DNS 53/853 packets: 0`. These numbers count tcpdump text lines
+  matching a port regex (not independently parsed packet records);
+  one line was not classified as SOCKS. In the sampled test interval
+  the tool observed loopback SOCKS traffic and no classic DNS
+  packets on ports 53/853 in that profile network namespace. The
+  test does not establish that the host-side sing-box process made
+  no other network connections, and it does not inspect encrypted
+  DNS upstream content. Host-side gateway socket attribution and
+  external-route capture remain pending.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
