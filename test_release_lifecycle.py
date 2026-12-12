@@ -34,6 +34,16 @@ class ReleaseLifecycle(unittest.TestCase):
         self.assertFalse(entry.exists())
         self.assertTrue(lifecycle.inspect(self.project)['current'])
 
+    def test_published_pre_firefox_update_fix_remains_recognized(self):
+        # The source release immediately preceding the Firefox rollback fix
+        # had one different module, but every other installed file was identical.
+        # Always preserve that complete published source inventory.
+        expected = dict(installer.rc2.M['payload'])
+        expected['app/updates/updates.py'] = (
+            '4429185dd11e904fceecb0abc58c7fc201550af608f53274f60ea3d05d333bb7')
+        self.assertIn(expected, lifecycle.revisions())
+        self.assertNotEqual(expected, installer.rc2.M['payload'])
+
     def test_all_public_commands_resolve_existing_rc4_at_the_same_path(self):
         checkout = self.root/'checkout'
         checkout.mkdir(mode=0o700)
