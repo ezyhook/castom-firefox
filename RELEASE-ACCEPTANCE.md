@@ -1,8 +1,40 @@
 # Desktop release acceptance
 
-**Current status: not attested.** This document defines the required checks;
-its existence does not mean they were run. Until real results identify the
-exact installation archive, the build is a candidate.
+**Current status: candidate; partial host verification only.** This document
+defines the required checks; its existence does not mean they all passed.
+The observed results below do not constitute complete desktop acceptance.
+
+## Observed host verification — 2026-12-12
+
+The maintainer supplied terminal output from an existing Ubuntu/GNOME
+installation updated using the Git checkout at
+`2fc2383a19fb5d1c2fd1cc1f5947d116f56c26f3`. The reported commands were
+`install.sh --upgrade --project ...` followed by
+`install.sh --check --project ...`.
+
+- The controller moved from `rc4-cache-mounts` to `rc4-cache-current` and
+  reported `active: true`, `enabled: true`, and `pending: null`.
+- The source update completed and reported that user data was retained.
+  The application check reported `6.0-rc4 current=True`.
+- The protected runtime/controller API, private Firefox store, Manager
+  launcher and existing `demo` profile launcher passed their checks.
+- The host checks found the required tools, Python/systemd capabilities,
+  cgroup v2, bpffs, GTK4/Libsecret, Wayland socket and user session bus.
+  Secret Service was available.
+- The maintainer subsequently opened Manager and reported that existing
+  proxy entries remained selectable. This is the intended upgrade behavior;
+  an empty catalogue applies to a new installation.
+- In response to the profile-launch check, the maintainer confirmed that
+  Firefox opened and worked correctly. This establishes the reported basic
+  browser-launch/use path for `demo`; stop/relaunch, desktop-entry launch and
+  controlled network-failure checks were not separately reported.
+
+This verifies the reported upgrade/check path on one existing installation.
+Exact kernel and package versions were not included in this log. A fresh
+installation, controlled traffic-isolation checks, component rollback and
+the remaining scenarios below are still unverified for this
+candidate. These results refer to the Git revision above, not to an accepted
+installation archive or to later source changes.
 
 ## Three separate results
 

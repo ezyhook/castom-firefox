@@ -55,9 +55,13 @@ project/UID binding and private Firefox, then resynchronizes desktop entries.
 It accepts existing profiles and preserves deliberate deactivation. It does not
 silently update an older application: use `--upgrade` for that operation.
 
-The initial proxy catalogue is empty. Add your own SOCKS5, HTTP or HTTPS proxy,
-then create a profile. Authenticated proxies require an available, unlocked
-Secret Service. No personal Wireproxy endpoints are seeded.
+A new installation starts with an empty proxy catalogue. Add your own SOCKS5,
+HTTP or HTTPS proxy, then create a profile. Authenticated proxies require an
+available, unlocked Secret Service. No personal endpoints are seeded.
+Upgrading an existing installation preserves all saved catalogue entries,
+including defaults created by older versions. Remove unused entries from the
+Proxies page. A proxy assigned to a profile or archive cannot be deleted until
+that reference is removed; editing its connection settings preserves its ID.
 
 ### Staged installation
 
@@ -264,6 +268,11 @@ The exact Ubuntu/Arch package mapping is in `installer.PKGS`. A Secret Service
 provider such as GNOME Keyring must be configured by the desktop session.
 Profile locales must exist on the host. A package-manager success alone does not
 prove the host's Wayland, BPF or systemd capabilities.
+
+The optional Flatpak **Clean up** action also needs `gnome-terminal`,
+`alacritty` or `xterm` to display Flatpak's proposed removals and confirmation.
+Only that action is disabled when no supported terminal is installed; profile
+launch, component checks and updates do not need this terminal dependency in RC4.
 
 ## Development and release artifacts
 

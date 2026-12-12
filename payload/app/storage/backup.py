@@ -400,6 +400,13 @@ def restore_catalogues(path,password,confirmation):
             for live,incoming in found:
                 current=live.read();old=incoming.read()
                 for key in old.keys()&current.keys():need(old[key]==current[key],'Catalogue conflict: '+key+'; no changes made')
+                if isinstance(live,Catalogue):
+                    # Preserve existing records, but never merge a new ambiguous name.
+                    names={entry['name'].strip().casefold() for entry in current.values()}
+                    for key in sorted(old.keys()-current.keys()):
+                        name=old[key]['name'].strip()
+                        need(name.casefold() not in names,'Proxy name conflict: '+name+'; proxy names must be unique before merging; no changes made')
+                        names.add(name.casefold())
                 combined={**current,**old}
                 # Validate combined data against the existing catalogue reader,
                 # including count limits and DNS case-insensitive duplicates.

@@ -2,6 +2,9 @@
 
 ## RC4 release stabilization
 
+- Reject duplicate proxy names during catalogue restore before changing either live catalogue; preserve existing proxy entries during application upgrades.
+- Remove obsolete tool-window version labels, complete update-page translations and explain optional Flatpak cleanup dependencies.
+- Record the maintainer's successful Ubuntu/GNOME upgrade, installation check and basic Firefox profile use separately from remaining desktop acceptance.
 - Unified public RC4 installation, checks, desktop integration and reversible deactivation.
 - Added whole-revision source updates with root/user journals and interruption recovery, preserving profiles and authorized binaries.
 - Kept Manager available for local diagnostics during controller outages and removed personal proxy defaults.

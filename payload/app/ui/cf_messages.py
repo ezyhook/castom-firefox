@@ -505,13 +505,11 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Проверяем ': 'Testing ',
  'Удалить запись?': 'Delete entry?',
  'Удалить ': 'Delete ',
- ' из каталога и удалить сохранённый секрет? Профили v5.2 не изменятся.': ' from the catalogue and remove '
-                                                                          'the saved secret? Existing '
-                                                                          'profile files will not be '
-                                                                          'changed.',
+ ' из каталога и удалить сохранённый секрет? Прокси, назначенный профилю или архиву, удалить нельзя.':
+     ' from the catalogue and remove the saved secret? A proxy assigned to a profile or archive cannot be deleted.',
  'Удалено': 'Deleted',
- 'Castom Firefox — Прокси v5.5': 'Castom Firefox — Proxies v5.5',
- 'Выбери компонент. Загрузки обновлений идут через основную сеть Ubuntu.': 'Select a component. Updates are '
+ 'Castom Firefox — Прокси': 'Castom Firefox — Proxies',
+ 'Выбери компонент. Загрузки обновлений идут через сеть основной системы.': 'Select a component. Updates are '
                                                                            'downloaded through the host '
                                                                            'network.',
  'Профиль для защищённого теста': 'Profile for protected test',
@@ -655,7 +653,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Обновить runtime Firefox? Он общий с другими приложениями. Закрой Firefox.': 'Update Firefox runtime? '
                                                                                'Other apps share it. Close '
                                                                                'Firefox first.',
- 'Castom Firefox — Обновления v5.10.2': 'Castom Firefox — Updates v5.10.2',
+ 'Castom Firefox — Обновления': 'Castom Firefox — Updates',
  'AES-256 · Zstandard · SHA256. Пароли прокси Keyring не входят в копию.': 'AES-256 · Zstandard · SHA256. '
                                                                            'Proxy Keyring passwords are not '
                                                                            'included.',
@@ -781,7 +779,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Результат операции ниже. Пароль очищен.': 'Result below. Password cleared.',
  'Ошибка. Подробности ниже. Для повтора введи пароль заново.': 'Error. See details below. Enter the password '
                                                                'again to retry.',
- 'Castom Firefox — Резервные копии v5.8.4': 'Castom Firefox — Backups v5.8.4',
+ 'Castom Firefox — Резервные копии': 'Castom Firefox — Backups',
  'Создать резервную копию': 'Create backup',
  'Выбери, что сохранить, укажи новый файл и придумай пароль. Все изолированные браузеры должны быть закрыты.': 'Choose '
                                                                                                                'what '
@@ -1098,7 +1096,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
                                                                                                       'source '
                                                                                                       'version.\n',
  'Готово. Пароль очищен.\n': 'Done. Password cleared.\n',
- 'Castom Firefox — Перенос профилей v5.9.1': 'Castom Firefox — Profile transfer v5.9.1',
+ 'Castom Firefox — Перенос профилей': 'Castom Firefox — Profile transfer',
  'не указана': 'unspecified',
  'Некорректный удалённый commit': 'Invalid remote commit',
  'Неизвестный компонент': 'Unknown component',
@@ -1129,7 +1127,6 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Лишние аргументы': 'Unexpected arguments',
  'Отсутствует ожидаемый бинарник: ': 'Expected binary missing: ',
  'Выбери профиль для защищённого теста': 'Select a profile for the protected test',
- 'Нужен контроллер v5.7': 'Controller v5.7 required',
  'Новой стабильной версии нет': 'No newer stable version',
  'Загрузка и проверка конфигураций…': 'Downloading and checking configurations…',
  'Релиз изменился. Проверь обновления повторно.': 'Release changed. Check for updates again.',
@@ -1162,7 +1159,7 @@ EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts update
  'Обновление доступно.': 'Update available.',
  'Обновления не требуются.': 'No updates required.',
  'Проверь наличие обновлений.': 'Check for updates.',
- 'Нужен выделенный sing-box и контроллер v5.7.': 'Dedicated sing-box and controller v5.7 required.',
+ 'Нужны выделенный sing-box и доступный системный контроллер.': 'Dedicated sing-box and an available system controller are required.',
  'Выбери профиль для защищённого теста.': 'Select a profile for the protected test.',
  'Язык интерфейса': 'Interface language',
  'Язык сохранён. Закрой и заново открой менеджер.': 'Language saved. Close and reopen the manager.',
@@ -1216,4 +1213,9 @@ EN.update({
     'Каталог пуст. Нажми «Добавить» и укажи свой прокси.': 'The catalogue is empty. Choose Add to configure your proxy.',
     'Сначала добавь свой прокси, затем создай профиль.': 'Add your proxy first, then create a profile.',
     'Сначала добавь прокси для защищённого теста обновления.': 'Add a proxy for the protected update test first.',
+    'Обновляется только выделенный sing-box. Для регистрации и активации потребуется системная авторизация.': 'Only the dedicated sing-box is updated. Staging and activation require system authorization.',
+    '? Закрой все изолированные браузеры. Для административных этапов потребуется системная авторизация.': '? Close all isolated browsers. Administrative steps require system authorization.',
+    ' Прокси для защищённого теста выбирается автоматически.': ' The proxy for the protected test is selected automatically.',
+    ' Пробный профиль: ': ' Test profile: ',
+    'Очистка недоступна: для подтверждения Flatpak установи gnome-terminal, alacritty или xterm.': 'Cleanup is unavailable: install gnome-terminal, alacritty or xterm for the Flatpak confirmation prompt.',
 })

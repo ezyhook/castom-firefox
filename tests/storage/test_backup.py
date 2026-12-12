@@ -91,9 +91,33 @@ class BackupTests(unittest.TestCase):
         p.write({'b'*32:item('other')})
         with patch.object(b,'Catalogue',Proxy),patch.object(b,'DNSCatalogue',DNS):
             b.restore_catalogues(self.archive,PW,'MERGE');self.assertEqual(set(p.read()),{'a'*32,'b'*32})
+            before=p.read();b.restore_catalogues(self.archive,PW,'MERGE');self.assertEqual(p.read(),before)
             p.write({'a'*32:item('changed')});before=p.read()
             with self.assertRaisesRegex(ValueError,'conflict'):b.restore_catalogues(self.archive,PW,'MERGE')
             self.assertEqual(p.read(),before)
+    def test_catalogue_name_conflict_leaves_both_catalogues_unchanged(self):
+        from proxies import Catalogue as PC
+        from dns_catalog import Catalogue as DC, PRESETS
+        root=self.project
+        class Proxy(PC):
+            def __init__(self,path=root/'proxy-catalog'):super().__init__(path)
+        class DNS(DC):
+            def __init__(self,path=root/'dns-catalog'):super().__init__(path)
+        def item(name,port):return dict(name=name,kind='SOCKS5',host='127.0.0.1',port=port,auth=False,secret_id=None)
+        proxy=Proxy();dns=DNS()
+        for catalogue in (proxy,dns):catalogue.root.mkdir(mode=0o700)
+        proxy.write({'a'*32:item(' office ',1080)})
+        dns.write({'Archived DNS':dict(PRESETS['Cloudflare'])})
+        sources=[(proxy.root/'catalog.json','proxy-catalog/catalog.json'),
+                 (dns.root/'catalog.json','dns-catalog/catalog.json')]
+        with patch.object(b,'sources',return_value=sources):self.make()
+        proxy.write({'b'*32:item('Office',1081)})
+        dns.write({'Current DNS':dict(PRESETS['Cloudflare'])})
+        before={p:p.read_bytes() for p,_ in sources}
+        with patch.object(b,'Catalogue',Proxy),patch.object(b,'DNSCatalogue',DNS):
+            with self.assertRaisesRegex(ValueError,'Proxy name conflict: office'):
+                b.restore_catalogues(self.archive,PW,'MERGE')
+        self.assertEqual({p:p.read_bytes() for p in before},before)
     def test_archive_restore_and_collision(self):
         token='demo--20261210T123456--'+'a'*12
         with patch.object(b,'sources',return_value=[(self.data,'archives-v4/'+token)]):self.make()

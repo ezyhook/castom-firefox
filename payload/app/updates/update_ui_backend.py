@@ -89,11 +89,17 @@ def backup_update(path,password):
     result=backup.backup_then_update(path,password)
     return tr('Проверенная резервная копия: ')+str(path)+"\n"+str(result)
 
-def terminal_args(args):
+def terminal_prefix():
     # Only explicit terminal implementations whose child lifetime can be awaited.
     for exe,flags in (('/usr/bin/gnome-terminal',['--wait','--']),('/usr/bin/alacritty',['-e']),('/usr/bin/xterm',['-e'])):
-        if os.access(exe,os.X_OK):return [exe,*flags,*map(str,args)]
-    raise ValueError(tr('Нужен gnome-terminal, alacritty или xterm для системной авторизации / подтверждения Flatpak.'))
+        if os.access(exe,os.X_OK):return [exe,*flags]
+    return None
+
+def terminal_args(args):
+    prefix=terminal_prefix()
+    if prefix is None:
+        raise ValueError(tr('Нужен gnome-terminal, alacritty или xterm для системной авторизации / подтверждения Flatpak.'))
+    return [*prefix,*map(str,args)]
 
 def terminal(args):
     # No shell interpolation, no password in argv or environment. Native sudo prompt.
@@ -172,7 +178,7 @@ def allowed(kind,data,profile=None):
     if not data:return False,False,tr('Сначала получи состояние компонента.')
     ok=bool(data.get('checked') and data.get('update'))
     reason=tr('Обновление доступно.') if ok else tr('Обновления не требуются.') if data.get('checked') else tr('Проверь наличие обновлений.')
-    if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужен выделенный sing-box и контроллер v5.7.')
+    if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужны выделенный sing-box и доступный системный контроллер.')
     elif kind=='singbox' and ok and ActivePaths(u.PROJECT).version==1 and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
     elif kind=='singbox' and ok and data.get('proxy_configured') is False:ok=False;reason=tr('Сначала добавь прокси для защищённого теста обновления.')
     return ok,bool(data.get('rollback')),reason

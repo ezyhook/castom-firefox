@@ -119,7 +119,7 @@ class Panel:
         ident=self.selected()
         if ident is None: return
         win,box=self.modal(tr('Удалить запись?'))
-        box.append(Gtk.Label(label=tr('Удалить ')+self.items[ident]['name']+tr(' из каталога и удалить сохранённый секрет? Профили v5.2 не изменятся.'),wrap=True,xalign=0))
+        box.append(Gtk.Label(label=tr('Удалить ')+self.items[ident]['name']+tr(' из каталога и удалить сохранённый секрет? Прокси, назначенный профилю или архиву, удалить нельзя.'),wrap=True,xalign=0))
         row=Gtk.Box(spacing=8,halign=Gtk.Align.END); box.append(row)
         cancel=Gtk.Button(label=tr('Отмена')); cancel.connect('clicked',lambda *_:win.close()); row.append(cancel)
         delete=Gtk.Button(label=tr('Удалить')); delete.add_css_class('destructive-action'); row.append(delete)
@@ -138,7 +138,7 @@ class App(Gtk.Application, Panel):
     def do_activate(self):
         if self.get_active_window():
             self.get_active_window().present(); return
-        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Прокси v5.5'))
+        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Прокси'))
         win.set_default_size(710,500)
         win.set_child(self.build_page(win))
         win.connect('close-request',lambda *_: self.busy or getattr(self,'pending',False))

@@ -23,7 +23,7 @@ class Panel:
         self.win=parent
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         for s in ('top','bottom','start','end'):getattr(box,'set_margin_'+s)(16)
-        box.append(self.label(tr('Обновления'),'title-1'));box.append(self.label(tr('Выбери компонент. Загрузки обновлений идут через основную сеть Ubuntu.'),'dim-label'))
+        box.append(self.label(tr('Обновления'),'title-1'));box.append(self.label(tr('Выбери компонент. Загрузки обновлений идут через сеть основной системы.'),'dim-label'))
         self.component=Gtk.DropDown.new_from_strings(['Firefox','Sing-box','Flatpak']);box.append(self.component)
         self.details=self.label();box.append(self.details)
         self.notice=self.label();box.append(self.notice)
@@ -56,7 +56,11 @@ class Panel:
         locked=self.busy or self.pending;update,rollback,why=logic.allowed(self.kind,self.data,self.selected_profile())
         self.component.set_sensitive(not locked);self.selector.set_sensitive(not locked);self.testbox.set_visible(self.kind=='singbox' and logic.ActivePaths(u.PROJECT).version==1)
         self.buttons['rollback'].set_visible(self.kind!='flatpak');self.buttons['runtimes'].set_visible(self.kind=='flatpak');self.buttons['cleanup'].set_visible(self.kind=='flatpak')
-        for k,b in self.buttons.items():b.set_sensitive(not locked and (update if k=='update' else rollback if k=='rollback' else True))
+        cleanup_available=self.kind!='flatpak' or logic.terminal_prefix() is not None
+        cleanup_reason='' if cleanup_available else tr('Очистка недоступна: для подтверждения Flatpak установи gnome-terminal, alacritty или xterm.')
+        self.buttons['cleanup'].set_tooltip_text(cleanup_reason or None)
+        for k,b in self.buttons.items():b.set_sensitive(not locked and (update if k=='update' else rollback if k=='rollback' else cleanup_available if k=='cleanup' else True))
+        if cleanup_reason:why+='\n'+cleanup_reason
         self.reason.set_text(tr('Дождись завершения операции.') if locked else why)
         self.details.set_text('\n'.join(f'{tr(k)}: {v}' for k,v in (self.data or {}).get('rows',{}).items()) or tr('Сведения ещё не получены.'))
     def show(self,text):self.view.get_buffer().set_text(str(text))
@@ -112,6 +116,7 @@ class Panel:
         if action=='check':self.run_action('check');return
         if action=='runtimes' and self.kind=='flatpak':self.run_action(action,logic.runtimes);return
         if action=='cleanup' and self.kind=='flatpak':
+            if logic.terminal_prefix() is None:self.render();return
             self.confirm(tr('Закрой изолированные браузеры. Flatpak покажет предлагаемые удаления в отдельной установке и попросит подтверждение. Это может затронуть возможность отката.'),lambda:logic.flatpak_action('cleanup'),action);return
         if action=='rollback' and rollback:
             self.confirm(tr('Откатить компонент? Для Firefox старый браузер может быть несовместим с обновлёнными данными профилей. Закрой браузеры.'),logic.singbox_rollback if self.kind=='singbox' else lambda:logic.flatpak_action('rollback'),action);return
@@ -129,7 +134,7 @@ class Window(Gtk.Application,Panel):
         Gtk.Application.__init__(self,application_id='io.github.castomfirefox.Updates',flags=Gio.ApplicationFlags.NON_UNIQUE);Panel.__init__(self)
     def do_activate(self):
         if self.get_active_window():self.get_active_window().present();return
-        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Обновления v5.10.2'));win.set_default_size(850,650);win.set_child(self.build_page(win));win.connect('close-request',lambda *_:self.busy or self.pending);win.present()
+        win=Gtk.ApplicationWindow(application=self,title=tr('Castom Firefox — Обновления'));win.set_default_size(850,650);win.set_child(self.build_page(win));win.connect('close-request',lambda *_:self.busy or self.pending);win.present()
 if __name__=='__main__':
     if os.getuid()==0:raise SystemExit('Run as normal user')
     Window().run([])
