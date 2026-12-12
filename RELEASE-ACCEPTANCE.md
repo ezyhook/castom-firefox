@@ -35,16 +35,31 @@ installation updated using the Git checkout at
   This shutdown regression was reproduced against that source revision.
   The first fix restored the idle state, but the follow-up host attempt
   reported that systemd still kept four stopped transient units loaded and
-  refused to recreate the DNS unit by its old name. The new session-generation
+  refused to recreate the DNS unit by its old name. The session-generation
   fix avoids name reuse and retains guards against live orphan units.
-  A fresh host stop/relaunch check remains required.
+- After installing the session-generation fix from
+  `b1d4b6d358577e72a7515f4bcc6332f8224f7778`, the maintainer reported
+  repeated successful Firefox launches of `demo` and the final Manager status
+  **Closed**. This confirms same-profile relaunch after the transient-unit
+  collision on this Ubuntu/GNOME host. A launch using the desktop entry was
+  not separately reported.
+- The maintainer then reported launching Firefox again, pressing
+  **Disable Network** while Firefox was open, observing that Firefox lost
+  Internet connectivity and Manager displayed **No network**, then closing
+  Firefox and observing **Closed**. This confirms the user-requested network
+  disconnection and cleanup UX, not an independently observed upstream
+  proxy/gateway crash, all-path leak test, or subsequent network recovery.
 
-This verifies the reported upgrade/check path on one existing installation.
-Exact kernel and package versions were not included in this log. A fresh
-installation, controlled traffic-isolation checks, component rollback and
-the remaining scenarios below are still unverified for this
-candidate. These results refer to the Git revision above, not to an accepted
-installation archive or to later source changes.
+This verifies the reported upgrade/check path on one existing installation,
+and reports the later same-profile relaunch and manual network-disconnect
+behavior on the session-generation revision identified above. Exact kernel
+and package versions were not included in the supplied logs. A fresh
+installation, forced proxy/gateway failure with independent leak checks,
+component rollback and the remaining scenarios below are still unverified
+for this candidate. Earlier terminal evidence refers to the earlier commit;
+the later stop/relaunch and network-disconnect observations are maintainer
+reports rather than full captured logs. Neither establishes acceptance of an
+exact installation archive or later source changes.
 
 ## Three separate results
 
