@@ -252,7 +252,8 @@ class RuntimeStartup(unittest.TestCase):
             for _ in range(3):
                 (runs/'demo').mkdir()
                 token=d.begin_unit_token('demo')
-                self.assertRegex(token,r'^[0-9a-f]{24})
+                self.assertEqual(len(token),24)
+                self.assertRegex(token,r'[0-9a-f]{24}')
                 names=tuple(d.unit('demo',part) for part in d.PARTS)
                 self.assertTrue(all(name.endswith('-'+token+'.service') for name in names))
                 self.assertFalse(set(names)&seen)
