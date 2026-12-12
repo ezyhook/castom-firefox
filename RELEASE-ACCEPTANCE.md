@@ -191,6 +191,19 @@ installation updated using the Git checkout at
   packet capture or a statement about Wireproxy's own external
   connections. Unexpected short-lived traffic or sustained socket
   accumulation cannot be excluded from this observation.
+- For the **reported post-reboot check**, the maintainer supplied terminal
+  output showing `castom-firefoxd.service` `active` and `enabled`,
+  application `6.0-rc4`, and a successful controller `ping`
+  with `storage_layout=2`, `updates=runtime`, and the correct project
+  path `/mnt/home/main/castom_firefox/rc4`. Both `demo` and
+  `release-test` returned `PASS: idle` and complete controller status
+  showing `dns`, `relay-host`, `relay-netns`, and `browser` all
+  `inactive`, `browser_present=false`, `pids=[]`, and
+  `managed=false`. This passes controller startup and idle-state
+  recovery as reported after reboot; the supplied terminal output does
+  not itself record a new boot ID or verify graphical Manager launch
+  and browser operation after that reboot. Full `reboot-recovery`
+  acceptance awaits a desktop launch/stop smoke test.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
@@ -198,10 +211,11 @@ isolated host-relay and gateway SIGKILL fault injections with
 successful recovery and cleanup, and profile backup/restore/rollback
 behavior on the session-generation revision identified above. Exact kernel
 and package versions were not included in the supplied logs. A fresh
-installation, gateway-fault browser-level connection/leak checks,
-continuous external-path attribution and DNS leak checks, upstream
-proxy failure, component rollback and the remaining scenarios below are
-still unverified for this candidate. Earlier terminal evidence refers to
+installation, post-reboot desktop launch/stop, gateway-fault
+browser-level connection/leak checks, continuous external-path
+attribution and DNS leak checks, upstream proxy failure, component
+rollback and the remaining scenarios below are still unverified for
+this candidate. Earlier terminal evidence refers to
 earlier commits; the later functional observations include operator reports,
 CLI rollback output, fault-injection terminal output and screenshots.
 These reports do not establish acceptance of an exact installation archive
