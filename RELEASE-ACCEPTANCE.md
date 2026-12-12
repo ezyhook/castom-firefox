@@ -210,6 +210,21 @@ installation updated using the Git checkout at
   without separate terminal or screenshot evidence for the final GUI
   interaction. It does not validate a fresh installation or an exact
   future release archive.
+- In the subsequent **read-only component inventory**, the installed
+  `6.0-rc4` instance reported protected controller API `5.5`,
+  `storage_layout=2`, `updates=runtime`, active sing-box SHA-256
+  `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`
+  (version `1.14.9`) and authorized previous SHA-256
+  `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`
+  (version `1.14.8`). The private Firefox was `162.0` on commit
+  `133ee82ab33b2d64eb9454a1b51325687938d759050542b21283a2f079f67d21`
+  with `org.freedesktop.Platform/x86_64/25.08`. The online check
+  reported the same Firefox remote commit and sing-box `1.14.9` as
+  the latest stable, so neither had a newer update available at that
+  moment. The runtime's remote commit was **not separately checked**.
+  This is **inventory evidence only**, not successful update or rollback
+  execution; a reversible sing-box component transaction remains
+  pending, and both profiles must be idle before attempting it.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
