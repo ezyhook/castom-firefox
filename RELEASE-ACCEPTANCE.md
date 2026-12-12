@@ -334,6 +334,13 @@ installation updated using the Git checkout at
   alone do not prove every byte of browser data is unchanged.
   This run was against the installed recognized previous RC4 source
   revision, not an accepted final release archive.
+- Follow-up **post-reactivation CLI verification** returned
+  `PASS: idle` for `release-test` and `demo` and
+  `PASS: post-reactivation cleanup and service state`, confirming
+  `castom-firefoxd.service` active/enabled at the time checked.
+  No separate Manager launch, loaded HTTPS page, proxy route or
+  BPF 6/6 observation was provided with this follow-up.
+  The desktop/browser smoke portion of the scenario remains pending.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
