@@ -270,6 +270,23 @@ installation updated using the Git checkout at
   `release-test` browser/BPF/DNS result accompanied that report.
   Record this as **operator-reported reversible switch**, not yet as
   a fully evidenced end-to-end `update-rollback` acceptance.
+- Follow-up **read-only installed-state verification** supplied the exact
+  controller SHA-256 pair after returning to sing-box `1.14.9`:
+  active `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`;
+  previous `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`.
+  Both profiles were `PASS: idle`. This confirms the authorized
+  selection returned to the original pair.
+- The next read-only installer integrity check **did not complete**:
+  it was run from a separate local `github` checkout at commit
+  `5c7b3c4`, whose `installer.py` accepts only RC2/RC3 application
+  `VERSION` files. Its output ended with
+  `ERROR: Expected RC2 or RC3 VERSION` when inspecting installed
+  `6.0-rc4`. Prerequisite capability checks passed, but subsequent
+  profile config hashes and controller-state checks in that shell
+  block never executed due to `set -e`. This is an **older
+  maintenance-source mismatch**, not evidence of installed RC4
+  corruption; re-run `--check` from the exact RC4 release source
+  before any deactivate/reactivate transaction.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
