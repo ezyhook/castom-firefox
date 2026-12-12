@@ -341,6 +341,32 @@ installation updated using the Git checkout at
   No separate Manager launch, loaded HTTPS page, proxy route or
   BPF 6/6 observation was provided with this follow-up.
   The desktop/browser smoke portion of the scenario remains pending.
+- The maintainer then performed the **actual journaled RC4 application
+  upgrade** from the recognized earlier payload to the current
+  `cd68c25` payload, without changing active/previous sing-box
+  authorizations. The terminal transcript shows a user-owned backup
+  created beneath `data/state/install/application-updates/`,
+  a protected-controller `prepared` state with the service stopped,
+  a successful root reactivation with `pending=null`, restored
+  Manager and both profile desktop entries/icons, and
+  `PASS: application update completed; user data retained`.
+  Post-upgrade `install.sh --check` reported
+  `APPLICATION: 6.0-rc4 current=True`,
+  `CONTROLLER: rc4-cache-current active=True enabled=True`,
+  and passed systemd/controller, independent Flatpak and desktop
+  checks. The `app/updates/updates.py` SHA-256 matched the new
+  pinned `19ac80e16749f0886a417bb2f78c45a69f386729712424f298c603f6da1f1038`;
+  both previously recorded profile configuration SHA-256 hashes
+  remained unchanged. The controller returned the original
+  sing-box authorization pair (active `82b7f19e7e5b381d317d4396c1e5d7849ac123ba2719ca4feb9cf1a627befc0f`,
+  previous `f2cee371635fc99156d6c86258d9edad03caa36091f62c96eef9817aa7aad48c`).
+  The full command ended with `PASS: RC4 application upgrade completed`.
+  This **passes the live application source upgrade and the immediate
+  controller/launcher/config-retention checks** on this host. It does
+  not establish a deliberate crash-and-recover live trial, a
+  browser-level smoke check after the upgrade, or end-to-end Firefox
+  update/rollback acceptance; neither is this a clean-install or
+  exact-archive acceptance.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
