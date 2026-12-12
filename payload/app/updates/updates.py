@@ -441,8 +441,40 @@ def flatpak_update(kind):
         remote=command('/usr/bin/flatpak','remote-info','--user','--show-commit',f['origin'],f['ref'],timeout=90)
         need(HEX.fullmatch(remote),'Invalid remote commit')
         if remote==f['commit']: return 'Firefox is already up to date; previous rollback record preserved'
-        atomic(p/ROLLBACK_RECORD,json.dumps(f).encode())
-        return command('/usr/bin/flatpak','update','--user','-y',f['ref'],timeout=1800)
+        # Publish the current commit before the Flatpak transaction. If the
+        # process crashes after deployment changes, this remains a usable
+        # rollback target. Do not lose an older successful rollback if the
+        # transaction fails without changing the installed Firefox.
+        record=p/ROLLBACK_RECORD
+        previous_record=None
+        if os.path.lexists(record):
+            fd=os.open(record,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as stream:
+                st=os.fstat(stream.fileno())
+                need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
+                     and not st.st_mode&0o077 and st.st_nlink==1
+                     and st.st_size<=4096,'Unsafe Firefox rollback record')
+                previous_record=stream.read(4097)
+        atomic(record,json.dumps(f).encode())
+        observed=None
+        try:
+            output=command('/usr/bin/flatpak','update','--user','-y',f['ref'],timeout=1800)
+            observed=info()
+            need(observed['commit']==remote and observed['ref']==f['ref']
+                 and observed['origin']==f['origin'],
+                 'Firefox commit after update differs from expected remote; rollback is retained')
+        except Exception:
+            # A nonzero Flatpak exit may still leave a changed deployment.
+            # Keep the new rollback target if state cannot be confirmed.
+            if observed is None:
+                try: observed=info()
+                except Exception: observed=None
+            if (observed is not None and observed['commit']==f['commit']
+                    and observed['ref']==f['ref'] and observed['origin']==f['origin']):
+                if previous_record is None:record.unlink()
+                else:atomic(record,previous_record)
+            raise
+        return output
     if kind=='runtime': return command('/usr/bin/flatpak','update','--user','-y','runtime/'+f['runtime'],timeout=1800)
     if kind=='cleanup':
         need(sys.stdin.isatty() and sys.stdout.isatty(),'Interactive terminal required for Flatpak cleanup; use the GUI or run from a terminal')

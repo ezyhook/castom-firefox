@@ -120,7 +120,7 @@
     "app/updates/offline_sandbox.py": "0f3285c0aa0f8d4eb740274cfaa7967afe86eace83ccb94095aeade0898f31e4",
     "app/updates/update_ui_backend.py": "6004297814b7bae296aa87be60c91387febba8bf67fdb4a68fc27ead92e694c5",
     "app/updates/update_window.py": "f1ec4dac9a7935d59f95f1661a17be95c211c1bfb7376e126c363995c25c9f2d",
-    "app/updates/updates.py": "4429185dd11e904fceecb0abc58c7fc201550af608f53274f60ea3d05d333bb7",
+    "app/updates/updates.py": "19ac80e16749f0886a417bb2f78c45a69f386729712424f298c603f6da1f1038",
     "castom-firefox": "1c29c71ed388a56e1b308e5d06dc9e97bbccd114845e20ef103a2e688c9a8ba7",
     "system/controller/admin.py": "d80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356",
     "system/controller/daemon.py": "c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed",

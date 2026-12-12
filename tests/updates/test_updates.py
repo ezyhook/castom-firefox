@@ -58,8 +58,61 @@ class UpdatesTests(unittest.TestCase):
             p=Path(td)/u.ROLLBACK_RECORD;p.write_text('old')
             self.assertIn('up to date',u.flatpak_update('firefox'));self.assertEqual(p.read_text(),'old'); self.assertEqual(c.call_count,1)
     def test_flatpak_update_target(self):
-        with tempfile.TemporaryDirectory() as td,patch.object(u,'all_idle'),patch.object(u,'info',return_value={'ref':'app/org.mozilla.firefox/x86_64/stable','commit':'a'*64,'origin':'flathub','runtime':'org.freedesktop.Platform/x86_64/25.08'}),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'command',side_effect=['b'*64,'done']) as c:
-            self.assertEqual(u.flatpak_update('firefox'),'done'); self.assertEqual(c.call_args.args[-1],'app/org.mozilla.firefox/x86_64/stable');self.assertEqual(json.loads((Path(td)/u.ROLLBACK_RECORD).read_text())['commit'],'a'*64)
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','runtime':'org.freedesktop.Platform/x86_64/25.08','installation':'castom-firefox-private'}
+        with tempfile.TemporaryDirectory() as td,patch.object(u,'all_idle'),patch.object(u,'info',side_effect=[f,{**f,'commit':'b'*64}]),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'command',side_effect=['b'*64,'done']) as c:
+            self.assertEqual(u.flatpak_update('firefox'),'done')
+            self.assertEqual(c.call_args.args[-1],u.APP_REF)
+            self.assertEqual(json.loads((Path(td)/u.ROLLBACK_RECORD).read_text())['commit'],'a'*64)
+
+    def test_failed_firefox_update_keeps_prior_rollback_when_unchanged(self):
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','installation':'castom-firefox-private'}
+        old=json.dumps({**f,'commit':'c'*64}).encode()
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/u.ROLLBACK_RECORD;p.write_bytes(old);p.chmod(0o600)
+            with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'info',side_effect=[f,f]),patch.object(u,'command',side_effect=['b'*64,ValueError('injected Flatpak failure')]):
+                with self.assertRaisesRegex(ValueError,'injected Flatpak failure'):
+                    u.flatpak_update('firefox')
+            self.assertEqual(p.read_bytes(),old)
+
+    def test_failed_firefox_update_drops_new_record_when_unchanged_and_no_prior(self):
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','installation':'castom-firefox-private'}
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/u.ROLLBACK_RECORD
+            with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'info',side_effect=[f,f]),patch.object(u,'command',side_effect=['b'*64,ValueError('injected Flatpak failure')]):
+                with self.assertRaisesRegex(ValueError,'injected Flatpak failure'):
+                    u.flatpak_update('firefox')
+            self.assertFalse(p.exists())
+
+    def test_failed_firefox_update_preserves_pretransaction_commit_if_changed(self):
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','installation':'castom-firefox-private'}
+        old=json.dumps({**f,'commit':'c'*64}).encode()
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/u.ROLLBACK_RECORD;p.write_bytes(old);p.chmod(0o600)
+            with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'info',side_effect=[f,{**f,'commit':'b'*64}]),patch.object(u,'command',side_effect=['b'*64,ValueError('exit failed after deployment')]):
+                with self.assertRaisesRegex(ValueError,'exit failed after deployment'):
+                    u.flatpak_update('firefox')
+            self.assertEqual(json.loads(p.read_bytes())['commit'],'a'*64)
+
+    def test_false_successful_firefox_update_restores_prior_record(self):
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','installation':'castom-firefox-private'}
+        old=json.dumps({**f,'commit':'c'*64}).encode()
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/u.ROLLBACK_RECORD;p.write_bytes(old);p.chmod(0o600)
+            with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'info',side_effect=[f,f]),patch.object(u,'command',side_effect=['b'*64,'done']):
+                with self.assertRaisesRegex(ValueError,'differs from expected remote'):
+                    u.flatpak_update('firefox')
+            self.assertEqual(p.read_bytes(),old)
+
+    def test_firefox_update_refuses_symlink_rollback_record(self):
+        f={'ref':u.APP_REF,'commit':'a'*64,'origin':'flathub','installation':'castom-firefox-private'}
+        with tempfile.TemporaryDirectory() as td:
+            target=Path(td)/'target';target.write_text('do not touch')
+            (Path(td)/u.ROLLBACK_RECORD).symlink_to(target)
+            with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=Path(td)),patch.object(u,'info',return_value=f),patch.object(u,'command',return_value='b'*64) as c:
+                with self.assertRaises(OSError):
+                    u.flatpak_update('firefox')
+                self.assertEqual(c.call_count,1)
+            self.assertEqual(target.read_text(),'do not touch')
     def test_root_check_idle(self):
         with patch.object(a,'run',return_value='castom-firefox4-browser-us.service'):
             with self.assertRaisesRegex(ValueError,'Close all'):a.check_idle()
