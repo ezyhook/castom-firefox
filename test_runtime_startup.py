@@ -80,7 +80,7 @@ class RuntimeStartup(unittest.TestCase):
         broker.uid=os.getuid();broker.gid=os.getgid();broker.home=str(self.root);broker.user='fixture'
         broker.project=self.root;broker.last_verified={};broker.audit_counts={};broker.launch_regions={}
         events=[]
-        states={part:dict(LoadState='loaded',ActiveState='inactive',MainPID='0') for part in d.PARTS}
+        states={part:dict(LoadState='not-found',ActiveState='inactive',MainPID='0') for part in d.PARTS}
         def command(tool,*args,**kwargs):
             if '/usr/bin/curl' in args:raise RuntimeError('IP display endpoint is unavailable')
             if '-j' in args and 'link' in args:return subprocess.CompletedProcess([],0,'[{"ifname":"lo"}]','')
@@ -240,6 +240,79 @@ class RuntimeStartup(unittest.TestCase):
                         with self.assertRaises(ValueError):broker.stop_network('demo')
                         execute.assert_not_called()
                         self.assertEqual(states,before)
+
+    def test_new_generations_do_not_reuse_stopped_but_loaded_transient_units(self):
+        d=self.daemon
+        runs=self.root/'unit-generations'
+        runs.mkdir()
+        legacy='castom-firefox4-dns-demo.service'
+        with patch.object(d,'RUNS',runs):
+            self.assertEqual(d.unit('demo','dns'),legacy)
+            seen=set()
+            for _ in range(3):
+                (runs/'demo').mkdir()
+                token=d.begin_unit_token('demo')
+                self.assertRegex(token,r'^[0-9a-f]{24})
+                names=tuple(d.unit('demo',part) for part in d.PARTS)
+                self.assertTrue(all(name.endswith('-'+token+'.service') for name in names))
+                self.assertFalse(set(names)&seen)
+                seen.update(names)
+                self.assertEqual(d.unit('demo','dns'),'castom-firefox4-dns-demo-'+token+'.service')
+                shutil.rmtree(runs/'demo')
+            self.assertEqual(d.unit('demo','dns'),legacy)
+
+    def test_corrupt_or_symlink_generation_fails_closed(self):
+        d=self.daemon
+        runs=self.root/'bad-generation'
+        (runs/'demo').mkdir(parents=True)
+        with patch.object(d,'RUNS',runs):
+            d.begin_unit_token('demo')
+            marker=runs/'demo/unit-generation'
+            marker.chmod(0o644)
+            with self.assertRaisesRegex(ValueError,'protected unit generation'):
+                d.unit('demo','dns')
+            marker.unlink()
+            marker.symlink_to(self.root/'not-a-generation')
+            with self.assertRaises(OSError):
+                d.unit('demo','dns')
+
+    def test_loaded_transient_cannot_be_redefined_even_when_inactive(self):
+        d=self.daemon
+        broker=object.__new__(d.Broker)
+        broker.uid=os.getuid();broker.gid=os.getgid()
+        previous=dict(LoadState='loaded',ActiveState='inactive',MainPID='0')
+        with patch.object(d,'state',return_value=previous),patch.object(d,'cmd') as command:
+            with self.assertRaisesRegex(ValueError,'already loaded'):
+                broker.run_unit('demo','relay-netns',[],['/usr/bin/true'],restricted=False)
+            command.assert_not_called()
+
+    def test_old_active_generation_blocks_relaunch_without_a_marker(self):
+        d=self.daemon
+        old='castom-firefox4-dns-demo-'+'a'*24+'.service'
+        different='castom-firefox4-dns-demo2-'+'b'*24+'.service'
+        def result(line):
+            return subprocess.CompletedProcess([],0,line+' loaded active running description\\n','')
+        with patch.object(d,'cmd',return_value=result(old)):
+            with self.assertRaisesRegex(ValueError,'Old profile unit still running'):
+                d.reject_orphan_units('demo')
+        with patch.object(d,'cmd',return_value=result(different)):
+            d.reject_orphan_units('demo')
+
+    def test_log_query_includes_fixed_and_all_generation_names(self):
+        d=self.daemon
+        broker=object.__new__(d.Broker)
+        broker.project=self.root
+        captured=[]
+        def command(tool,*args,**kwargs):
+            captured.append((tool,args))
+            return subprocess.CompletedProcess([],0,'old/new journal','')
+        with patch.object(d,'cmd',side_effect=command):
+            self.assertEqual(broker.dispatch({'op':'journal','name':'demo',
+                'project':str(self.root),'storage_layout':2}),'old/new journal')
+        self.assertEqual(captured[0][0],'journalctl')
+        arguments=captured[0][1]
+        self.assertIn('castom-firefox4-dns-demo.service',arguments)
+        self.assertIn('castom-firefox4-dns-demo-'+'?'*24+'.service',arguments)
 
 
 if __name__=='__main__':unittest.main()

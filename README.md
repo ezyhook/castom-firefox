@@ -176,7 +176,10 @@ startup. Network/BPF verification still must succeed.
 **Disconnect network** leaves Firefox open without network access. Close the
 browser before starting that profile again. Relay shutdown recognizes socat's
 SIGTERM exit status and verifies that the services become inactive before
-discarding session state. If an earlier version left stopped failed units,
+discarding session state. Each new session uses unique transient systemd unit
+names; this avoids colliding with stopped units that systemd has not yet
+unloaded. Root-owned session state under /run binds those names across a
+controller restart, while launch guards still reject active orphan units. If an earlier version left stopped failed units,
 update the application, close Firefox, and use **Disconnect network** once
 (or `castom-firefox stop PROFILE`). Recovery requires no remaining profile
 processes or BPF pins and resets only that profile's stopped failed units.

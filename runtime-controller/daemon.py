@@ -160,8 +160,66 @@ def cmd(tool, *args, timeout=30, check=True):
     return p
 
 
+def unit_token(name):
+    """Retain the unit generation across broker restarts, not across sessions."""
+    marker = RUNS / safe_name(name) / 'unit-generation'
+    try:
+        fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None  # Pre-generation sessions use their original unit names.
+    with os.fdopen(fd, 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077
+                and info.st_size == 25, 'Invalid protected unit generation')
+        raw = handle.read(26)
+    require(re.fullmatch(rb'[0-9a-f]{24}\n', raw),
+            'Invalid protected unit generation')
+    return raw[:24].decode('ascii')
+
+
+def begin_unit_token(name):
+    """Never reuse an old systemd-run unit name, even if it stays loaded."""
+    import secrets
+    token = secrets.token_hex(12)
+    marker = RUNS / safe_name(name) / 'unit-generation'
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                 os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write((token + '\n').encode('ascii'))
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
+    return token
+
+
 def unit(name, part):
-    return f'castom-firefox4-{part}-{safe_name(name)}.service'
+    require(part in PARTS, 'Invalid service component')
+    name = safe_name(name)
+    token = unit_token(name)
+    return f'castom-firefox4-{part}-{name}' + (
+        '-' + token if token is not None else '') + '.service'
+
+
+def reject_orphan_units(name):
+    """A missing session marker may never hide a live older unit generation."""
+    name = safe_name(name)
+    result = cmd('systemctl', 'list-units', '--all', '--no-legend',
+                 '--plain', '--no-pager',
+                 '--state=active,activating,deactivating,reloading,failed',
+                 'castom-firefox4-*-'+name+'*.service', timeout=5).stdout
+    selected = re.compile(r'castom-firefox4-(?:dns|relay-host|relay-netns|browser)-'
+                          + re.escape(name) + r'(?:-[0-9a-f]{24})?\.service')
+    for line in result.splitlines():
+        fields = line.strip().split()
+        if not fields:
+            continue
+        service = fields[1] if fields[0] == '●' and len(fields) > 1 else fields[0]
+        require(not selected.fullmatch(service),
+                'Old profile unit still running or failed: ' + service)
 
 
 def ns(name):
@@ -623,6 +681,10 @@ class Broker:
         return ['/usr/bin/bash', self.project/'app/core/launch-netns.sh', safe_name(name)]
 
     def run_unit(self, name, part, properties, args, env=None, restricted=True):
+        existing = state(name, part)
+        require(existing.get('LoadState') == 'not-found' and
+                existing.get('ActiveState') == 'inactive' and existing.get('MainPID') == '0',
+                'Transient unit identity is already loaded: ' + unit(name, part))
         if part == 'dns':
             require(restricted and env is None, 'Unexpected gateway launch parameters')
             account = 'cf-gw-' + safe_name(name)
@@ -766,6 +828,7 @@ class Broker:
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
+        reject_orphan_units(name)
         if trial:
             all_idle()
             PROOF.unlink(missing_ok=True)
@@ -798,6 +861,7 @@ class Broker:
         path.chmod(0o755)
         browser_started=False
         try:
+            begin_unit_token(name)
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
             relay.mkdir(mode=0o700)
@@ -905,17 +969,23 @@ class Broker:
                 return self.automatic_probe(req)
         if op == 'idle':
             idle(name)
+            if not (RUNS / name).is_dir():
+                reject_orphan_units(name)
             return 'PASS: idle'
         if op in ('start','probe-update'):
             with update_lock():
                 return self.start(name, req, trial=(op=='probe-update'))
         if op == 'stop':
+            if not (RUNS / name).is_dir():
+                reject_orphan_units(name)
             self.stop_network(name)
             return 'PASS: network stopped; browser not killed'
         if op == 'session':
             return {'browser_present':browser_present(name),'managed':(RUNS/name).is_dir()}
         if op == 'status':
             path = RUNS/name
+            if not path.is_dir():
+                reject_orphan_units(name)
             answer = {'services':status_states(name), 'browser_present':browser_present(name), 'namespace':ns(name), 'pids':pids(name), 'managed':path.is_dir()}
             if (path/'session.json').is_file():
                 answer.update(json.loads((path/'session.json').read_text()))
@@ -925,7 +995,9 @@ class Broker:
         if op == 'journal':
             args = ['--no-pager','-n','100','-o','cat']
             for part in PARTS:
-                args += ['-u',unit(name,part)]
+                # Include prior fixed-name units and collected session generations.
+                args += ['-u',f'castom-firefox4-{part}-{name}.service',
+                         '-u',f'castom-firefox4-{part}-{name}-' + '?'*24 + '.service']
             return cmd('journalctl', *args).stdout[-45000:]
         raise AssertionError(op)
 
