@@ -62,6 +62,30 @@ jobs:
           else
             /usr/bin/python3 -B build_release.py --output-dir "$RUNNER_TEMP/release"
           fi
+      - name: Smoke-test extracted archive fresh-install plan (no activation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          release="$RUNNER_TEMP/release"
+          (cd "$release" && sha256sum --check SHA256SUMS)
+          mapfile -t archives < <(find "$release" -maxdepth 1 -type f -name 'castom-firefox-*.tar.gz' -print)
+          (( ${#archives[@]} == 1 )) || { echo "Expected exactly one candidate archive" >&2; exit 1; }
+          stage="$RUNNER_TEMP/cf-fresh-archive-smoke"
+          [[ ! -e "$stage" ]] || { echo "Fresh smoke stage exists" >&2; exit 1; }
+          mkdir -m 700 "$stage"
+          tar --extract --gzip --file "${archives[0]}" --directory "$stage" --no-same-owner --no-same-permissions
+          mapfile -t extracted < <(find "$stage" -mindepth 1 -maxdepth 1 -type d -name 'castom-firefox-*' -print)
+          (( ${#extracted[@]} == 1 )) || { echo "Expected exactly one extracted installer" >&2; exit 1; }
+          mkdir -m 700 "$stage/target"
+          project="$stage/target/instance"
+          [[ ! -e "$project" ]] || exit 1
+          bash "${extracted[0]}/install.sh" --plan --project "$project" > "$release/fresh-install-plan.log"
+          grep -Fxq 'APPLICATION: absent' "$release/fresh-install-plan.log"
+          grep -Fq 'PLAN: prepare data/' "$release/fresh-install-plan.log"
+          [[ ! -e "$project" ]] || { echo "Plan unexpectedly created the project" >&2; exit 1; }
+          echo 'PASS: extracted archive installer can plan an absent deployment without changing its target'
+          echo 'NOTE: CI runner is headless; plan UNMET warnings are not desktop-install acceptance evidence.'
       - name: Save candidate archive and verification receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
