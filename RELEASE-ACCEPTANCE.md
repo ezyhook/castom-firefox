@@ -147,6 +147,23 @@ installation updated using the Git checkout at
   `browser_present=false`, `pids=[]`, `managed=false`.
   Gateway SIGKILL → cleanup → subsequent relaunch → verified network
   → clean idle has therefore passed on this Ubuntu/GNOME host.
+- The maintainer then supplied three **BrowserLeaks browser-side test
+  screenshots** from the configured `release-test` profile. The IP test
+  reported public IPv4 `93.113.202.5` and IPv6
+  `2a10:9007:3:b::15`, matching the application's previous IP-mode
+  probe. The DNS leak test reported four resolvers, all identified as
+  Cloudflare in Miami, USA: `108.162.213.219`,
+  `108.162.213.225`, `2400:cb00:17:1024::6ca2:d5db` and
+  `2400:cb00:17:1024::6ca2:d5e1`. No unrelated DNS provider
+  appeared. The WebRTC test reported `No Leak`, no local or public
+  WebRTC IP, with `RTCPeerConnection=False` and
+  `RTCDataChannel=False`; this reflects the application setting
+  `media.peerconnection.enabled=false`, not an active WebRTC relay
+  bypass trial. This is a **passed browser-side observation** for the
+  configured proxy/DoH path, but it does not independently correlate
+  those addresses to the host's direct network identity or demonstrate
+  absence of packets bypassing the proxy. Scoped NetNS observation and
+  host-route comparison remain pending.
 
 This verifies the reported upgrade/check path on one existing installation,
 and reports the later same-profile relaunch, manual network disconnect,
