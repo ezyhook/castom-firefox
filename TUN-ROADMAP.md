@@ -93,6 +93,15 @@ unchanged. Implement in the following order:
    accepts data, not commands, capabilities, paths, or arbitrary
    sing-box configuration. Explicitly version the capability so an older
    controller cannot silently treat an opt-in TUN request as SOCKS.
+   Candidate data contract: [experiments/tun/contract.py](experiments/tun/contract.py)
+   and [test_tun_contract.py](test_tun_contract.py) specify default/explicit
+   modes, idle-verified mode edits, `network_contract: 1` with
+   `network_modes: ["socks", "tun"]`, the start-RPC extension, service ordering,
+   active-status consistency, and network preference resets. The candidate
+   lives outside the installed payload. No controller advertises this
+   capability yet; actual persistence, backup/restore, RPC integration,
+   worker ownership and the running browser launcher are still pending.
+   Run the candidate's pure tests before integrating it.
 2. **Trusted worker.** Factor the tested TUN policy and bounded active
    DNS/HTTPS readiness into the root-trusted payload, not user-imported
    experiment code. Use the existing verified shared sing-box executable.
