@@ -111,12 +111,51 @@ def verify_worker(unit, ns_id, net_admin=False):
             and info['NoNewPrivs'].strip() == '1', 'Unexpected worker privileges')
 
 
-def probe(ns, mode):
+def probe(ns, mode, *args):
     return result(IP, 'netns', 'exec', ns, '/usr/bin/setpriv',
                   f'--reuid={os.getuid()}', f'--regid={os.getgid()}',
                   '--clear-groups', '--inh-caps=-all', '--ambient-caps=-all',
                   '--bounding-set=-all', '--no-new-privs',
-                  '/usr/bin/python3', '-I', '-B', PROBE, mode, root=True, timeout=30)
+                  '/usr/bin/python3', '-I', '-B', PROBE, mode, *args, root=True, timeout=30)
+
+
+def compare_paths(ns, before):
+    address = probe(ns, 'dns')
+    print('PASS: protected DoH returned an IPv4 destination: '+address, flush=True)
+    results = {}
+    for mode, label in [('socks-ip', 'SOCKS numeric destination'),
+                        ('tun', 'TUN numeric destination')]:
+        try:
+            results[mode] = probe(ns, mode, address)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print('FAIL: '+label, flush=True)
+            if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                print(exc.stderr.strip(), flush=True)
+            else:
+                print(str(exc), flush=True)
+        else:
+            print('PASS: '+label+' HTTPS', flush=True)
+    if 'socks-ip' not in results and 'tun' not in results:
+        raise ValueError('Both numeric HTTPS paths failed; TUN-specific failure not established')
+    if 'socks-ip' not in results:
+        raise ValueError('SOCKS numeric control failed; comparison incomplete')
+    if 'tun' not in results:
+        raise ValueError('Numeric SOCKS control passed but TUN HTTPS failed')
+    require(results['tun'] == results['socks-ip'] == before,
+            'Exit IP changed; check whether the proxy rotates')
+    print('PASS: protected DoH and transparent HTTPS match both SOCKS exit IPs', flush=True)
+
+
+def worker_journal(*units):
+    # Only the disposable units are logged, never the existing protected gateway.
+    for unit in units:
+        print('========== '+unit+' journal ==========', flush=True)
+        try:
+            log = cmd('/usr/bin/journalctl', '-u', unit, '-n', '40', '--no-pager',
+                      '-o', 'cat', root=True, check=False)
+            print((log.stdout or log.stderr).strip(), flush=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print('Journal unavailable: '+str(exc), flush=True)
 
 
 def live(project, profile):
@@ -177,15 +216,21 @@ def live(project, profile):
                       for family in ('-4', '-6')]
             check_routes(*routes, mode)
             print('PASS: lo + tun0, verified addresses and default routes', flush=True)
-            after = probe(ns, 'tun')
-            require(after == before, 'Exit IP changed; check whether the proxy rotates')
-            print('PASS: protected DoH and transparent HTTPS match SOCKS exit IP', flush=True)
-            # Stop only our TUN worker; the real browser and host gateway stay up.
+            failure = None
+            try:
+                compare_paths(ns, before)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                failure = exc
+                worker_journal(tun, relay)
+            # Verify fail-closed even when the transparent HTTPS test fails.
             cmd(SYSTEMCTL, 'stop', tun, root=True)
             wait_for(lambda: {link['ifname'] for link in json.loads(
                 result(IP, '-j', '-n', ns, 'link', 'show', root=True))} == {'lo'})
             print(probe(ns, 'blocked'), flush=True)
             verify_session(project, profile)
+            print('PASS: original managed session remains active', flush=True)
+            if failure is not None:
+                raise failure
         finally:
             if created:
                 for unit in (tun, relay):

@@ -26,7 +26,7 @@ def config(dns, mode):
         {'inbound': 'tun-in', 'port': 853, 'action': 'reject'},
     ])
     return {
-        'log': {'level': 'warn'},
+        'log': {'level': 'info'},
         'inbounds': [{
             'type': 'tun', 'tag': 'tun-in', 'interface_name': TUN,
             'address': addresses, 'mtu': 1400, 'stack': 'gvisor',

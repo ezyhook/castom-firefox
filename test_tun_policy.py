@@ -1,12 +1,16 @@
 """Pure policy and disposable route checks. No systemd, sockets or root."""
 import sys
+import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent/'experiments/tun'))
 import policy
 import live_probe
+import probe_network
 from dns_settings import PRESETS
 
 
@@ -89,6 +93,49 @@ class TunPolicy(unittest.TestCase):
         self.assertIn(f'--property=User={live_probe.os.getuid()}',argv)
         self.assertIn('--property=RuntimeMaxSec=180s',argv)
         self.assertTrue(command.call_args.kwargs['root'])
+
+
+    def test_numeric_controls_use_identical_destination(self):
+        domain = probe_network.curl_args('socks')
+        socks = probe_network.curl_args('socks-ip','104.26.12.205')
+        tun = probe_network.curl_args('tun','104.26.12.205')
+        self.assertIn('--socks5-hostname', domain)
+        self.assertIn('--socks5', socks)
+        self.assertNotIn('--socks5-hostname', socks)
+        self.assertNotIn('--socks5', tun)
+        self.assertEqual(tun[tun.index('--proxy')+1], '')
+        for args in (socks,tun):
+            self.assertEqual(args[args.index('--resolve')+1],
+                             'api.ipify.org:443:104.26.12.205')
+            self.assertEqual(args[-1], 'https://api.ipify.org')
+            self.assertNotIn('--insecure', args)
+        for mode, addr in [('tun',None),('socks-ip','127.0.0.1'),
+                           ('tun','224.0.0.1'),('socks','8.8.8.8')]:
+            with self.assertRaises(ValueError):
+                probe_network.curl_args(mode,addr)
+
+    def test_comparison_probes_both_paths_and_propagates_failures(self):
+        address, exit_ip = '104.26.12.205', '8.8.8.8'
+        fail = subprocess.CalledProcessError(56,['curl'],stderr='TLS EOF')
+        for responses, expected in [
+            ([exit_ip,exit_ip], None),
+            ([exit_ip,fail], 'Numeric SOCKS control passed'),
+            ([fail,exit_ip], 'SOCKS numeric control failed'),
+            ([fail,fail], 'Both numeric HTTPS paths failed'),
+            ([exit_ip,'9.9.9.9'], 'Exit IP changed'),
+        ]:
+            with self.subTest(expected=expected), redirect_stdout(StringIO()):
+                with patch.object(live_probe,'probe',side_effect=[address]+responses) as probe:
+                    if expected:
+                        with self.assertRaisesRegex(ValueError,expected):
+                            live_probe.compare_paths('fixture',exit_ip)
+                    else:
+                        live_probe.compare_paths('fixture',exit_ip)
+                    self.assertEqual(probe.call_args_list, [
+                        call('fixture','dns'),
+                        call('fixture','socks-ip',address),
+                        call('fixture','tun',address),
+                    ])
 
 
 if __name__ == '__main__':

@@ -60,18 +60,30 @@ def dns_address():
     raise ValueError('No IPv4 answer from protected DNS')
 
 
-def exit_ip(mode):
+def curl_args(mode, address=None):
     args = ['/usr/bin/curl', '-q', '--ipv4', '--proto', '=https',
             '--fail', '--silent', '--show-error', '--max-time', '20',
             '--max-filesize', '128']
-    if mode == 'socks':
+    if mode == 'socks' and address is None:
         args += ['--noproxy', '', '--socks5-hostname', '127.0.0.1:1080']
-    elif mode == 'tun':
-        address = dns_address()
-        args += ['--noproxy', '*', '--proxy', '', '--resolve', f'{TARGET}:443:{address}']
+    elif mode in ('socks-ip', 'tun') and address is not None:
+        address = ipaddress.IPv4Address(address)
+        if not address.is_global or address.is_multicast:
+            raise ValueError('Expected public DNS address')
+        # Both tests use exactly the same numeric destination and TLS hostname.
+        # SOCKS5 (not SOCKS5 hostname) honors curl's local address mapping.
+        if mode == 'socks-ip':
+            args += ['--noproxy', '', '--socks5', '127.0.0.1:1080']
+        else:
+            args += ['--noproxy', '*', '--proxy', '']
+        args += ['--resolve', f'{TARGET}:443:{address}']
     else:
-        raise ValueError('Invalid probe mode')
-    value = subprocess.check_output(args + ['https://' + TARGET],
+        raise ValueError('Invalid probe mode or destination')
+    return args + ['https://' + TARGET]
+
+
+def exit_ip(mode, address=None):
+    value = subprocess.check_output(curl_args(mode, address),
                                     text=True, timeout=25).strip()
     return str(ipaddress.IPv4Address(value))
 
@@ -94,4 +106,10 @@ def blocked():
 
 
 if __name__ == '__main__':
-    print(blocked() if sys.argv[1] == 'blocked' else exit_ip(sys.argv[1]))
+    mode, *args = sys.argv[1:]
+    if mode == 'blocked' and not args:
+        print(blocked())
+    elif mode == 'dns' and not args:
+        print(dns_address())
+    else:
+        print(exit_ip(mode, *args))

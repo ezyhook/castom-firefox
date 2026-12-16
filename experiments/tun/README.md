@@ -37,10 +37,16 @@ The test checks:
 - A normal SOCKS HTTPS request through the selected existing gateway.
 - Exactly lo + tun0, explicit addresses and default routes via tun0 only.
 - UDP port 53 intercepted and resolved through the selected DoH endpoint.
-- Transparent HTTPS without browser proxy configuration, using a protected
-  DNS answer as an explicit numeric address and normal certificate validation.
-- Comparison of proxy exit IPs (no IP is printed); rotating proxies may fail.
-- Rejection of direct IPv4/IPv6 TCP after the test tunnel is stopped.
+- Matched numeric-destination HTTPS controls: SOCKS5 with local address
+  mapping and transparent TUN without a proxy option. Both preserve the same
+  URL/TLS hostname and normal certificate validation; no host DNS lookup.
+- Comparison of all three proxy exit IPs (no exit IP is printed); rotating
+  proxies may fail. The public test server address is printed separately.
+- Rejection of direct IPv4/IPv6 TCP after the test tunnel is stopped, even
+  if the HTTPS comparison fails.
+- On a failed comparison, recent journals of the disposable workers are
+  printed before cleanup; existing gateway journals and credentials are
+  not read. A failed comparison remains a failed test.
 - Removal of the temporary workers and the disposable namespace. Existing
   Firefox and its managed gateway remain running.
 
