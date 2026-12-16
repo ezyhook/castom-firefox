@@ -54,6 +54,29 @@ if [[ ! -S "${XDG_RUNTIME_DIR:?}/${WAYLAND_DISPLAY:?}" ]]; then
     exit 1
 fi
 
+# Audio is an explicit host integration permission, not a network route.
+# Do not expose it implicitly from the application's Flatpak metadata.
+case "$AUDIO_PERMISSION" in
+    yes)
+        if [[ ! -S "$XDG_RUNTIME_DIR/pulse/native" ]]; then
+            echo "ERROR: local PulseAudio/PipeWire-Pulse socket not found; disable audio in the profile or start the audio service"
+            exit 1
+        fi
+        export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+        AUDIO_SOCKET=--socket=pulseaudio
+        echo "Audio: host audio access enabled"
+        ;;
+    no)
+        unset PULSE_SERVER
+        AUDIO_SOCKET=--nosocket=pulseaudio
+        echo "Audio: disabled"
+        ;;
+    *)
+        echo "ERROR: invalid audio permission"
+        exit 1
+        ;;
+esac
+
 echo "========== FIREFOX CONFIGURATION =========="
 
 python3 "$CORE_DIR/profile.py" prefs "$PROFILE_NAME"
@@ -74,6 +97,7 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --nosocket=system-bus \
     --nosocket=session-bus \
     --socket=wayland \
+    "$AUDIO_SOCKET" \
     --device=dri \
     --nofilesystem=host:reset \
     --filesystem="$PROFILE_HOME:rw" \
@@ -91,6 +115,7 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --env=PROBE_PRIVATE_STORE="$PRIVATE_STORE" \
     --env=PROBE_EXPECTED_NETNS="$EXPECTED_NETNS" \
     --env=PROBE_HOST_NETNS="$HOST_NETNS" \
+    --env=PROBE_AUDIO_PERMISSION="$AUDIO_PERMISSION" \
     --env=FIREFOX_PROFILE="$FIREFOX_PROFILE" \
     --cwd="$PROFILE_HOME" \
     --command=sh \
@@ -154,6 +179,29 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
         fi
 
         echo "PASS: session bus socket is absent"
+
+        case "$PROBE_AUDIO_PERMISSION" in
+            yes)
+                case "${PULSE_SERVER:-}" in
+                    unix:/run/flatpak/pulse/native|unix:"${XDG_RUNTIME_DIR}/pulse/native")
+                        if [ ! -S "${PULSE_SERVER#unix:}" ]; then
+                            echo "ERROR: expected audio socket missing inside Flatpak"
+                            exit 1
+                        fi
+                        ;;
+                    *) echo "ERROR: unexpected audio server inside Flatpak"; exit 1 ;;
+                esac
+                echo "PASS: local audio socket available inside Flatpak"
+                ;;
+            no)
+                if [ -S /run/flatpak/pulse/native ] || [ -S "${XDG_RUNTIME_DIR}/pulse/native" ]; then
+                    echo "ERROR: unexpected audio socket inside Flatpak"
+                    exit 1
+                fi
+                echo "PASS: audio socket is absent"
+                ;;
+            *) echo "ERROR: invalid sandbox audio permission"; exit 1 ;;
+        esac
 
         export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus
         export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus

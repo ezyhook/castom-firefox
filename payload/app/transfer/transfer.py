@@ -88,7 +88,7 @@ def import_profile(path,password,original,name,proxy,port=None,expected=None):
         source=stage/b.WIRE_PROFILES/original
         c=source_config(model,source,original,result)
         # Never copy source proxy definitions or Keyring references.
-        c.pop('upstream_port',None);c.update(name=name,proxy_id=proxy)
+        c.pop('upstream_port',None);c.pop('audio',None);c.update(name=name,proxy_id=proxy)
         with b.offline(extra=(name,)):
             b.need(not final.exists() and not final.is_symlink(),'Profile already exists; choose a different name')
             cat=Catalogue();entries=cat.read();b.need(proxy in entries,'Choose an existing local proxy')

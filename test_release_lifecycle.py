@@ -1,5 +1,7 @@
 """Public RC4 maintenance paths over a real prepared application tree."""
 import contextlib
+import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -35,14 +37,17 @@ class ReleaseLifecycle(unittest.TestCase):
         self.assertTrue(lifecycle.inspect(self.project)['current'])
 
     def test_published_pre_firefox_update_fix_remains_recognized(self):
-        # The source release immediately preceding the Firefox rollback fix
-        # had one different module, but every other installed file was identical.
-        # Always preserve that complete published source inventory.
-        expected = dict(installer.rc2.M['payload'])
-        expected['app/updates/updates.py'] = (
-            '4429185dd11e904fceecb0abc58c7fc201550af608f53274f60ea3d05d333bb7')
-        self.assertIn(expected, lifecycle.revisions())
-        self.assertNotEqual(expected, installer.rc2.M['payload'])
+        # Pin the complete published inventories, not a reconstruction from the
+        # evolving development payload. This also rejects mixed revisions.
+        def digest(inventory):
+            return hashlib.sha256(json.dumps(inventory, sort_keys=True,
+                                             separators=(',', ':')).encode()).hexdigest()
+        revisions = {digest(r): r for r in lifecycle.revisions()}
+        rc4 = revisions['d54edf9be6f895d050909e308072dadabb4b5426e40afb33ce7a10a7f73245f8']
+        prior = revisions['919c206f46f5aea0a95a6b06c5af00b05afd83ef6a5947305b3b14e3f1d6d52c']
+        self.assertEqual(set(rc4), set(prior))
+        self.assertEqual({name for name in rc4 if rc4[name] != prior[name]},
+                         {'app/updates/updates.py'})
 
     def test_all_public_commands_resolve_existing_rc4_at_the_same_path(self):
         checkout = self.root/'checkout'

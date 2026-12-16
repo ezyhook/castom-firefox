@@ -19,7 +19,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 DOCS = {'README.md', 'LICENSE', 'LICENSE-STATUS.md', 'SECURITY.md',
         'THIRD-PARTY-NOTICES.md', 'RELEASE-ACCEPTANCE.md', 'RELEASE-CHECKLIST.md',
-        'ROOT-RUNTIME.md', 'DATA-LAYOUT.md', 'CONTRIBUTING.md'}
+        'ROOT-RUNTIME.md', 'DATA-LAYOUT.md', 'CONTRIBUTING.md', 'TUN-ROADMAP.md'}
 ROOT_FILES = DOCS | {'manifest.json', 'install.sh', 'uninstall.sh'}
 TREES = {'payload', 'original', 'runtime-controller', 'LICENSES'}
 DEVELOPMENT = {'build_release.py', 'run_tests.py'}

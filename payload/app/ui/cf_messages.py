@@ -1219,3 +1219,9 @@ EN.update({
     ' Пробный профиль: ': ' Test profile: ',
     'Очистка недоступна: для подтверждения Flatpak установи gnome-terminal, alacritty или xterm.': 'Cleanup is unavailable: install gnome-terminal, alacritty or xterm for the Flatpak confirmation prompt.',
 })
+
+EN.update({
+    'Разрешить звук': 'Allow audio',
+    'Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.':
+        'Audio server access may also permit microphone recording. Enable only for a trusted profile.',
+})

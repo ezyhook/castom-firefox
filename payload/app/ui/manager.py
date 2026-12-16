@@ -582,6 +582,11 @@ class Manager(Gtk.Application):
         ip_select=Gtk.DropDown.new_from_strings(['IPv4 + IPv6 (Dual Stack)',tr('Только IPv4')])
         ip_select.set_selected(1 if existing and existing['ip_mode']=='ipv4' else 0)
         grid.attach(Gtk.Label(label=tr('Режим IP'),xalign=0),0,7,1,1); grid.attach(ip_select,1,7,1,1)
+        audio = Gtk.CheckButton(label=tr('Разрешить звук'))
+        audio.set_active(bool(existing and existing.get('audio',False)))
+        grid.attach(audio,1,8,1,1)
+        audio_hint = Gtk.Label(label=tr('Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.'), xalign=0, wrap=True)
+        box.append(audio_hint)
         hint = Gtk.Label(label=tr('Имя не изменяется. Для имени хоста прокси при запуске используется прямой bootstrap DoH Cloudflare; DNS сайтов — через прокси. HTTP/SOCKS5 без TLS не шифруют авторизацию.'), xalign=0, wrap=True)
         box.append(hint)
         row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
@@ -595,7 +600,7 @@ class Manager(Gtk.Application):
             try:
                 idx=upstream.get_selected()
                 if not 1<=idx<=len(ids): raise ValueError(tr('Выберите прокси из каталога'))
-                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()])
+                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active())
                 if values[1] not in available_timezones():
                     raise ValueError(tr('Неизвестный часовой пояс'))
             except (ValueError, IndexError) as exc:

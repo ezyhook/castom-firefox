@@ -32,7 +32,7 @@ def read_profile(name):
         raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Profile operation failed')
     value=json.loads(result.stdout); c=value['config']; dns,mode=settings(c)
     return dict(name=name,home=value['home'],gateway=c['gateway_port'],timezone=c['timezone'],
-                locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode)
+                locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode,audio=c.get('audio',False))
 
 
 def session_state(name):
@@ -108,12 +108,15 @@ def snapshot(*, include_state=True):
     return profiles, errors
 
 
-def create_args(name, timezone, locale, language, gateway, upstream, dns=None, ip_mode=None):
+def create_args(name, timezone, locale, language, gateway, upstream, dns=None, ip_mode=None, audio=None):
     if not valid_name(name):
         raise ValueError('Имя: a-z, 0-9, дефис, до 20 символов; test зарезервировано')
     args=['/usr/bin/python3', HERE / 'manage.py', 'create', name, '--timezone', timezone, '--locale', locale,
             '--language', language, '--port', str(gateway), '--proxy', str(upstream)]
     if dns is not None: args+=['--dns',json.dumps(dns),'--ip-mode',ip_mode]
+    if audio is not None:
+        if type(audio) is not bool: raise ValueError('Invalid audio permission')
+        args.append('--audio' if audio else '--no-audio')
     return args
 
 

@@ -49,7 +49,8 @@ def clone(original,name,downloads=True):
         b.owned(source,stat.S_ISDIR);b.reject_mounts(source)
         c=b.m.verified_files(model,source,original)
         b.need('proxy_id' in c,'Assign a catalogue proxy to source first')
-        c=dict(c,name=name);cat=t.Catalogue();entries=cat.read();proxy=c['proxy_id']
+        c=dict(c,name=name);c.pop('audio',None)  # Require explicit audio permission for the new profile.
+        cat=t.Catalogue();entries=cat.read();proxy=c['proxy_id']
         b.need(proxy in entries,'Source proxy missing from catalogue')
         entry=entries[proxy]
         if entry['auth']:

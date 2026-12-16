@@ -191,6 +191,29 @@ binary. A browser profile is not required for the automatic trial. Configured
 proxies receive bounded unprivileged preflight checks before exactly one
 privileged trial; there is no direct fallback or blind retry of an uncertain RPC.
 
+## Experimental audio support (development branch)
+
+The network development branch begins with optional per-profile audio. In the
+Manager, stop the selected browser, edit its profile and select **Allow audio**,
+then save and launch it again. Existing and new profiles default to disabled.
+Clones and imported profiles require their own explicit permission. Local audio
+requires the desktop user's PulseAudio or PipeWire-Pulse socket at
+`$XDG_RUNTIME_DIR/pulse/native`. A missing socket or an unexpected sandbox
+audio endpoint causes launch to fail, not a fallback to remote audio.
+
+This is a host-integration permission, not an isolated output-only channel.
+It may expose recording, microphone and monitor sources, and the audio server
+becomes part of the trusted host boundary. It does not enable UDP, WebRTC or
+HTTP/3, and no global Flatpak overrides are changed. See [SECURITY.md](SECURITY.md).
+
+Before returning to the published RC4 application, disable audio in every
+audio-enabled profile, including archived profiles (restore and disable before
+archiving again). The older profile validator does not accept the optional
+`audio` field. Backups made with this permission may likewise require the
+development version. No release has been published for this development branch.
+
+See [TUN-ROADMAP.md](TUN-ROADMAP.md) for the network design and acceptance gates.
+
 ## Architecture and storage
 
 ```mermaid

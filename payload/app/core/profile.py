@@ -37,7 +37,8 @@ def normalized_locale(value):
 
 def validate(c, name):
     base={'name','timezone','locale','browser_language','gateway_port'}
-    require(type(c) is dict and set(c) in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c) is dict and set(c)-{'audio'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c.get('audio', False)) is bool, 'Invalid audio permission')
     settings(c)
     require(c['name'] == name_check(name), 'Profile name mismatch')
     require(isinstance(c['timezone'], str) and re.fullmatch(r'[A-Za-z0-9_+/-]+', c['timezone']), 'Invalid timezone')
@@ -147,9 +148,18 @@ def policy_args(args):
     return {'dns':value,'ip_mode':mode}
 
 
+def audio_args(args, old=None):
+    # Missing means disabled for existing RC4 profiles; CLI edits preserve the choice.
+    enabled = getattr(args, 'audio', None)
+    if enabled is None:
+        enabled = (old or {}).get('audio', False)
+    require(type(enabled) is bool, 'Invalid audio permission')
+    return {'audio': True} if enabled else {}
+
+
 def create(args):
     c = validate({'name':args.name, 'timezone':args.timezone, 'locale':args.locale,
-                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args)}, args.name)
+                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args)}, args.name)
     installed = subprocess.check_output(['locale','-a'], text=True).splitlines()
     require(normalized_locale(c['locale']) in {normalized_locale(x) for x in installed}, 'Requested locale missing on host')
     ROOT.mkdir(mode=0o700, exist_ok=True)
@@ -190,6 +200,7 @@ def main():
     p.add_argument('--port', type=int, required=True)
     p.add_argument('--proxy', required=True)
     p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
+    p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
     for action in ('read','prefs','inspect'):
         subs.add_parser(action).add_argument('name')
     subs.add_parser('list')
@@ -206,7 +217,7 @@ def main():
             print(json.dumps({'home':str(home),'config':c}))
         elif args.command == 'read':
             require('\n' not in str(home), 'Invalid HOME path')
-            print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), sep='\n')
+            print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), 'yes' if c.get('audio',False) else 'no', sep='\n')
         else:
             user = home/'firefox/user.js'
             require(not user.is_symlink() and user.read_text(encoding='utf-8') == preferences(c, home), 'Managed user.js changed or missing; refusing launch')
