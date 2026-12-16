@@ -21,7 +21,8 @@ python3 -B experiments/tun/live_probe.py \
 ```
 
 The test explicitly requests sudo. It uses a randomly named namespace and
-temporary systemd services (maximum lifetime 180 seconds). It verifies
+temporary systemd services (maximum lifetime 180 seconds; 300 seconds for
+network workers in browser mode). It verifies
 controller identity, BPF status, the protected sing-box hash and the existing
 managed relay socket before creating anything. A second socat reaches that
 single fixed Unix socket; the TUN worker can connect only to loopback.
@@ -59,15 +60,45 @@ The test checks:
 - Removal of the temporary workers and the disposable namespace. Existing
   Firefox and its managed gateway remain running.
 
-This does not test Firefox in TUN mode yet, native system DNS integration,
-actual IPv6 forwarding, packet capture, or reception of non-DNS UDP on an
-external test receiver. Non-DNS UDP is rejected by policy and the only
-outbound is TCP SOCKS; external UDP acceptance remains a separate test.
+## Stage 2C: temporary Firefox window
+
+After successful Stage 2B, run the same probe with `--browser`:
+
+```sh
+python3 -B experiments/tun/live_probe.py \
+    --project "$HOME/main/castom_firefox/rc4" --profile release-test --browser
+```
+
+Leave the original managed profile running. This mode skips repeated relay
+fault injection after the numeric controls and opens the installed private
+Flatpak Firefox with a new temporary HOME under project `data/cache/`.
+It copies only locale, language, timezone and the selected DNS/IP policy,
+not browser data, credentials or SOCKS preferences. It uses no browser
+proxy, TRR-only with the chosen DoH URL and numeric bootstrap address, and
+keeps QUIC and WebRTC disabled. Native DNS integration remains separate;
+the transparent TUN intercept policy is unchanged. The browser does not
+get the TUN device or network administration capability.
+
+The temporary window opens the public IP test page. Compare the IP with
+the original managed browser, open a fresh HTTPS page, and close only the
+temporary window within two minutes. Process and sandbox preflight checks
+are automated; visual webpage/IP acceptance is manual. No exit IP is
+printed by the script. Add `--browser-audio` only if you explicitly want
+host audio permission (including potential recording). Audio is off by
+default. The transient browser unit is stopped before network teardown;
+the temporary HOME is removed only after namespace processes are gone.
+If cleanup fails, the printed temporary HOME is retained for inspection.
+
+This does not test native system DNS integration, actual IPv6 forwarding,
+packet capture, or reception of non-DNS UDP on an external test receiver.
+Non-DNS UDP is rejected by policy and the only outbound is TCP SOCKS;
+external UDP acceptance remains a separate test.
 Do not infer absence of all leaks from a successful probe.
+
 
 The namespace name is printed before any changes. If cleanup is interrupted
 and the namespace is still listed, inspect the exact printed name with
 `ip netns list`, `sudo ip netns pids NAME` and the journals of
-`NAME-worker.service` / `NAME-relay.service` / `NAME-relay-recovery.service`.
-Stop only these exact temporary units, confirm no processes remain, then delete only that
+`NAME-worker.service` / `NAME-relay.service` / `NAME-relay-recovery.service` /
+`NAME-browser.service`. Stop only these exact temporary units, confirm no processes remain, then delete only that
 disposable namespace. Never delete a managed browser namespace.

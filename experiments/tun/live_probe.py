@@ -10,12 +10,14 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import tempfile
 import time
 
 from policy import TUN, SOCKS_PORT, config, check_links, check_routes
+import browser
 
 BIN = Path('/var/cache/castom-firefoxd/trusted/bin/sing-box')
 IP = '/usr/bin/ip'
@@ -88,11 +90,11 @@ def verify_session(project, profile):
     return state, sock
 
 
-def run_unit(unit, ns, argv, properties):
+def run_unit(unit, ns, argv, properties, runtime_max=180):
     common = [
         f'User={os.getuid()}', f'Group={os.getgid()}',
         'Type=exec', 'KillMode=control-group', 'TimeoutStopSec=5s',
-        'RuntimeMaxSec=180s', 'NoNewPrivileges=yes', 'RestrictNamespaces=yes',
+        f'RuntimeMaxSec={runtime_max}s', 'NoNewPrivileges=yes', 'RestrictNamespaces=yes',
         'ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes',
         'InaccessiblePaths=-/mnt/home', 'MemoryMax=512M', 'TasksMax=64',
         'ProtectControlGroups=yes', 'ProtectKernelModules=yes',
@@ -130,11 +132,12 @@ def probe(ns, mode, *args):
                   '/usr/bin/python3', '-I', '-B', PROBE, mode, *args, root=True, timeout=30)
 
 
-def start_relay(unit, ns, sock, ns_id):
+def start_relay(unit, ns, sock, ns_id, runtime_max=180):
     run_unit(unit, ns, [
         '/usr/bin/socat', f'TCP4-LISTEN:{SOCKS_PORT},bind=127.0.0.1,reuseaddr,fork',
         f'UNIX-CONNECT:{sock}',
-    ], ['CapabilityBoundingSet=', 'RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'])
+    ], ['CapabilityBoundingSet=', 'RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'],
+       runtime_max=runtime_max)
     wait_for(lambda: bool(relay_listener(ns)))
     verify_worker(unit, ns_id)
 
@@ -221,6 +224,75 @@ def exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id, mode, before, a
     print('PASS: transparent HTTPS recovered after relay restoration', flush=True)
 
 
+def find_browser(ns, home, ns_id):
+    profile = str(home/'firefox')
+    for raw in result(IP, 'netns', 'pids', ns, root=True).split():
+        require(raw.isascii() and raw.isdecimal(), 'Unexpected namespace process ID')
+        path = Path('/proc')/raw
+        try:
+            if (path/'comm').read_text().strip() not in ('firefox','firefox-bin'):
+                continue
+            args = (path/'cmdline').read_bytes().decode(errors='replace').split('\x00')
+            if not any(flag in ('--profile','-profile') and value == profile
+                       for flag,value in zip(args,args[1:])):
+                continue
+            info = dict(line.split(':',1) for line in
+                        result('/usr/bin/cat',path/'status',root=True).splitlines()
+                        if ':' in line)
+            require(all(int(uid) == os.getuid() for uid in info['Uid'].split())
+                    and all(int(info[field],16) == 0 for field in
+                            ('CapEff','CapPrm','CapAmb'))
+                    and result('/usr/bin/readlink',path/'ns/net',root=True) == ns_id,
+                    'Unexpected browser privileges or namespace')
+            return int(raw)
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def launch_browser(unit, ns, ns_id, project, profile, home, state, audio):
+    desktop = browser.profile_settings(result('/usr/bin/python3','-B',
+                                       project/'app/core/profile.py','read',profile))
+    env = browser.desktop_env(audio)
+    store = Path(result('/usr/bin/python3','-I','-B',
+                        project/'app/core/private-flatpak.py','store-path'))
+    browser.private_directory(store,os.getuid())
+    browser.prepare_home(home,state['dns'],state['ip_mode'],desktop[2])
+    args = browser.flatpak_args(project,home,store,ns_id,
+                                os.readlink('/proc/self/ns/net'),desktop,audio)
+    # Use precisely the installed launcher's privilege approach: Flatpak
+    # creates its own sandbox as the desktop UID, never as root. No ambient
+    # capabilities are granted, and the actual Firefox PID is checked.
+    props = [f'User={os.getuid()}',f'Group={os.getgid()}',
+             'Type=exec','ExitType=cgroup','KillMode=control-group','UMask=0077',
+             'TimeoutStopSec=10s','RuntimeMaxSec=165s','AmbientCapabilities=',
+             'ProtectControlGroups=yes',
+             'NetworkNamespacePath=/run/netns/'+ns]
+    cmd('/usr/bin/systemd-run','--unit='+unit,'--collect','--expand-environment=no',
+        *['--property='+x for x in props],
+        *['--setenv='+k+'='+v for k,v in env.items()],'--',*args,root=True)
+    marker = home/'.tun-preflight'
+    def started():
+        require(unit_state(unit) == 'active','Disposable Firefox unit exited')
+        if not marker.is_file() or marker.read_text().strip() != ns_id:
+            return False
+        return find_browser(ns,home,ns_id) is not None
+    wait_for(started,seconds=35)
+    print('PASS: real Firefox process in TUN namespace; no effective privileges',flush=True)
+    print('MANUAL: the new Firefox window opens '+browser.START_URL,flush=True)
+    print('MANUAL: compare its IP with the original profile and open https://example.com/',flush=True)
+    print(f'MANUAL: close the new window when done (maximum {browser.BROWSER_SECONDS} seconds)',flush=True)
+    until = time.monotonic()+browser.BROWSER_SECONDS
+    while time.monotonic() < until:
+        active = unit_state(unit)
+        if active == 'inactive':
+            print('INFO: disposable Firefox closed',flush=True)
+            return
+        require(active == 'active','Disposable Firefox exited unexpectedly')
+        time.sleep(1)
+    print('INFO: browser test time limit reached; stopping temporary Firefox',flush=True)
+
+
 def worker_journal(*units):
     # Only the disposable units are logged, never the existing protected gateway.
     for unit in units:
@@ -233,7 +305,7 @@ def worker_journal(*units):
             print('Journal unavailable: '+str(exc), flush=True)
 
 
-def live(project, profile):
+def live(project, profile, open_browser=False, audio=False):
     require(os.getuid() != 0 and re.fullmatch(r'[a-z][a-z0-9-]{0,19}', profile),
             'Run as normal user with a valid profile name')
     state, sock = verify_session(project, profile)
@@ -243,7 +315,10 @@ def live(project, profile):
     ns = 'cf-tun-probe-' + suffix
     relay, tun = ns+'-relay.service', ns+'-worker.service'
     recovered = ns+'-relay-recovery.service'
-    units = (tun, recovered, relay)
+    browser_unit = ns+'-browser.service'
+    units = ((browser_unit,) if open_browser else ()) + (tun, recovered, relay)
+    browser_home = None
+    runtime_max = 300 if open_browser else 180
     created = False
     print('Disposable namespace:', ns, flush=True)
     subprocess.run([SUDO, '-v'], check=True)
@@ -262,7 +337,7 @@ def live(project, profile):
                     and ns_id != os.readlink('/proc/self/ns/net'), 'Host namespace refused')
             check_links(json.loads(result(IP, '-j', '-n', ns, 'link', 'show', root=True)))
             cmd(IP, '-n', ns, 'link', 'set', 'lo', 'up', root=True)
-            start_relay(relay, ns, sock, ns_id)
+            start_relay(relay, ns, sock, ns_id, runtime_max=runtime_max)
             before = probe(ns, 'socks')
             print('PASS: existing protected gateway reached from disposable loopback', flush=True)
             run_unit(tun, ns, [BIN, 'run', '-c', f'/run/credentials/{tun}/tun.json'], [
@@ -270,7 +345,7 @@ def live(project, profile):
                 'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK',
                 'DevicePolicy=closed', 'DeviceAllow=/dev/net/tun rw',
                 'ProtectKernelTunables=yes', f'LoadCredential=tun.json:{path}',
-            ])
+            ], runtime_max=runtime_max)
             def ready():
                 require(unit_state(tun) == 'active', 'TUN worker exited: '+tun)
                 links = json.loads(result(IP, '-j', '-n', ns, 'addr', 'show', root=True))
@@ -293,8 +368,22 @@ def live(project, profile):
                 wait_data_plane(ns, tun, before)
                 verify_topology(ns, tun, mode, ns_id)
                 address = compare_paths(ns, before)
-                exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id,
-                                     mode, before, address)
+                if open_browser:
+                    # Reuse the already verified path, not the live profile HOME.
+                    cache = browser.private_directory(project/'data/cache',os.getuid())
+                    browser_home = Path(tempfile.mkdtemp(prefix='cf-tun-browser-',dir=cache))
+                    print('Temporary browser home:',browser_home,flush=True)
+                    subprocess.run([SUDO,'-v'],check=True)
+                    try:
+                        launch_browser(browser_unit,ns,ns_id,project,profile,
+                                       browser_home,state,audio)
+                    finally:
+                        cmd(SYSTEMCTL,'stop',browser_unit,root=True,check=False)
+                        require(unit_state(browser_unit) in ('inactive','failed',''),
+                                'Disposable Firefox cleanup failed')
+                else:
+                    exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id,
+                                         mode, before, address)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 failure = exc
                 worker_journal(*units)
@@ -316,6 +405,11 @@ def live(project, profile):
                 require(not result(IP, 'netns', 'pids', ns, root=True), 'Disposable processes remain: '+ns)
                 cmd(IP, 'netns', 'delete', ns, root=True)
                 print('PASS: disposable namespace removed', flush=True)
+                if browser_home is not None:
+                    browser.private_directory(browser_home,os.getuid())
+                    require(shutil.rmtree.avoids_symlink_attacks,'Safe temporary home cleanup unavailable')
+                    shutil.rmtree(browser_home)
+                    print('PASS: temporary Firefox home removed',flush=True)
 
 
 if __name__ == '__main__':
@@ -323,9 +417,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path, required=True)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--browser',action='store_true',help='launch disposable Firefox in tested TUN')
+    parser.add_argument('--browser-audio',action='store_true',help='explicitly allow host audio (including recording) for the temporary Firefox')
     args = parser.parse_args()
     try:
-        live(args.project.resolve(strict=True), args.profile)
+        require(not args.browser_audio or args.browser,'--browser-audio requires --browser')
+        live(args.project.resolve(strict=True), args.profile,args.browser,args.browser_audio)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
             print(exc.stderr.strip())

@@ -1,6 +1,8 @@
 """Pure policy and disposable route checks. No systemd, sockets or root."""
 import sys
 import subprocess
+import tempfile
+import os
 from contextlib import redirect_stdout
 from io import StringIO
 import unittest
@@ -9,6 +11,7 @@ from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent/'experiments/tun'))
 import policy
+import browser
 import live_probe
 import probe_network
 from dns_settings import PRESETS
@@ -226,6 +229,64 @@ class TunPolicy(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         live_probe.unit_state('missing.service')
+
+
+    def test_browser_uses_transparent_mode_and_selected_doh(self):
+        for dns in PRESETS.values():
+            for mode in ('dual','ipv4'):
+                prefs=browser.preferences(dns,mode,'en-US',Path('/tmp/test-browser'))
+                self.assertEqual(prefs['network.proxy.type'],0)
+                self.assertEqual(prefs['network.proxy.socks'],'')
+                self.assertEqual(prefs['network.trr.mode'],3)
+                self.assertEqual(prefs['network.trr.bootstrapAddr'],dns['ip'])
+                self.assertEqual(prefs['network.trr.uri'],
+                                 'https://'+dns['host']+dns['path'])
+                self.assertEqual(prefs['network.dns.disableIPv6'],mode=='ipv4')
+                self.assertFalse(prefs['network.http.http3.enable'])
+                self.assertFalse(prefs['media.peerconnection.enabled'])
+
+    def test_browser_launch_flags_match_isolation_and_audio_is_explicit(self):
+        project=Path('/fixture/project')
+        home=project/'data/cache/cf-tun-browser-fixture'
+        store=project/'data/flatpak'
+        for audio in (False,True):
+            args=browser.flatpak_args(project,home,store,'net:[2]','net:[1]',
+                                      ('Europe/Warsaw','en_US.UTF-8','en-US'),audio)
+            self.assertEqual(args[:4],['/usr/bin/python3','-I','-B',
+                                       str(project/'app/core/private-flatpak.py')])
+            for flag in ('--sandbox','--share=network','--unshare=ipc',
+                         '--no-session-bus','--no-a11y-bus','--nosocket=system-bus',
+                         '--nosocket=session-bus','--nosocket=x11','--socket=wayland',
+                         '--nofilesystem=host:reset','--die-with-parent',
+                         '--filesystem='+str(home)+':rw',
+                         '--env=PROBE_EXPECTED_NETNS=net:[2]',
+                         '--env=PROBE_HOST_NETNS=net:[1]'):
+                self.assertIn(flag,args)
+            self.assertIn('--socket=pulseaudio' if audio else '--nosocket=pulseaudio',args)
+            self.assertNotIn('--nosocket=pulseaudio' if audio else '--socket=pulseaudio',args)
+            self.assertNotIn('--device=all',args)
+            self.assertEqual(args[-3:-1],[browser.REF,'-c'])
+            self.assertIn('exec firefox --no-remote --new-instance --profile',args[-1])
+        subprocess.run(['/bin/sh','-n'],input=browser.PREFLIGHT,text=True,check=True)
+
+    def test_temporary_browser_home_created_without_existing_profile_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp)
+            browser.private_directory(home,os.getuid())
+            browser.prepare_home(home,PRESETS['Cloudflare'],'ipv4','en-US')
+            user_js=home/'firefox/user.js'
+            self.assertEqual(user_js.stat().st_mode & 0o777,0o600)
+            self.assertIn('user_pref("network.proxy.type", 0);',user_js.read_text())
+            self.assertIn('user_pref("network.trr.mode", 3);',user_js.read_text())
+            self.assertTrue((home/'Downloads').is_dir())
+            with self.assertRaises(FileExistsError):
+                browser.prepare_home(home,PRESETS['Cloudflare'],'ipv4','en-US')
+
+    def test_browser_settings_copy_only_desktop_fields(self):
+        raw='/private/old/home\n1103\nEurope/Warsaw\nen_US.UTF-8\nen-US\nproxy-id\nyes'
+        self.assertEqual(browser.profile_settings(raw),('Europe/Warsaw','en_US.UTF-8','en-US'))
+        with self.assertRaises(ValueError):
+            browser.profile_settings(raw.replace('en_US.UTF-8','invalid'))
 
 
 if __name__ == '__main__':
