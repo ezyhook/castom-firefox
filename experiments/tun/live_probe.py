@@ -119,6 +119,43 @@ def probe(ns, mode, *args):
                   '/usr/bin/python3', '-I', '-B', PROBE, mode, *args, root=True, timeout=30)
 
 
+def default_interface_event(journal, ifindex):
+    # The disposable worker has a unique unit name. Only its last monitor
+    # event may establish readiness; a later loss/change invalidates it.
+    events = [line for line in journal.splitlines()
+              if 'network: updated default interface ' in line
+              or 'network: missing default interface' in line]
+    if not events:
+        return None
+    if not re.search(r'network: updated default interface '+re.escape(TUN)
+                     +r', index '+str(ifindex)+r'(?:$|[, ])', events[-1]):
+        return None
+    return tuple(events)
+
+
+def wait_default_interface(unit, ifindex, seconds=15, quiet=2):
+    # Kernel routes can be present before sing-box's asynchronous interface
+    # monitor finishes resetting network transports. Wait for its own event
+    # and a quiet period before issuing the first DNS or TCP probe.
+    deadline = time.monotonic() + seconds
+    observed = None
+    stable_since = None
+    while time.monotonic() < deadline:
+        require(unit_state(unit) == 'active', 'TUN worker exited: '+unit)
+        journal = result('/usr/bin/journalctl', '-u', unit, '--no-pager',
+                         '-o', 'cat', root=True, timeout=5)
+        event = default_interface_event(journal, ifindex)
+        now = time.monotonic()
+        if event is None:
+            observed = stable_since = None
+        elif event != observed:
+            observed, stable_since = event, now
+        elif now - stable_since >= quiet:
+            return
+        time.sleep(.15)
+    raise ValueError('TUN default-interface monitor did not stabilize')
+
+
 def compare_paths(ns, before):
     address = probe(ns, 'dns')
     print('PASS: protected DoH returned an IPv4 destination: '+address, flush=True)
@@ -218,6 +255,19 @@ def live(project, profile):
             print('PASS: lo + tun0, verified addresses and default routes', flush=True)
             failure = None
             try:
+                link, = json.loads(result(IP, '-j', '-n', ns, 'link', 'show',
+                                          'dev', TUN, root=True))
+                ifindex = link['ifindex']
+                require(type(ifindex) is int and ifindex > 0, 'Invalid TUN ifindex')
+                wait_default_interface(tun, ifindex)
+                # Revalidate topology and worker identity after monitor debounce.
+                check_links(json.loads(result(IP, '-j', '-n', ns, 'addr', 'show',
+                                              root=True)), ready=True, mode=mode)
+                check_routes(*[json.loads(result(IP, '-j', family, '-n', ns,
+                                                'route', 'show', 'default', root=True))
+                               for family in ('-4', '-6')], mode)
+                verify_worker(tun, ns_id, net_admin=True)
+                print('PASS: sing-box default-interface monitor stabilized on tun0', flush=True)
                 compare_paths(ns, before)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 failure = exc

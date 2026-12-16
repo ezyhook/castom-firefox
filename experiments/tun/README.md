@@ -36,6 +36,11 @@ The test checks:
 
 - A normal SOCKS HTTPS request through the selected existing gateway.
 - Exactly lo + tun0, explicit addresses and default routes via tun0 only.
+- Wait for the worker's default-interface monitor to report the actual tun0
+  index and stay quiet for two seconds, then revalidate topology and worker
+  identity before DNS or TCP traffic. A missing/stale monitor event fails
+  the experiment. This journal-based barrier is experimental, not a
+  production readiness API.
 - UDP port 53 intercepted and resolved through the selected DoH endpoint.
 - Matched numeric-destination HTTPS controls: SOCKS5 with local address
   mapping and transparent TUN without a proxy option. Both preserve the same

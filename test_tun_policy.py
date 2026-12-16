@@ -138,5 +138,44 @@ class TunPolicy(unittest.TestCase):
                     ])
 
 
+    def test_monitor_requires_latest_event_for_exact_interface_and_index(self):
+        missing = 'ERROR[0000] network: missing default interface'
+        valid = 'INFO[0001] network: updated default interface tun0, index 2'
+        mismatch = 'INFO[0001] network: updated default interface tun0, index 23'
+        other = 'INFO[0002] network: updated default interface eth0, index 2'
+        self.assertIsNone(live_probe.default_interface_event(missing,2))
+        self.assertIsNone(live_probe.default_interface_event(mismatch,2))
+        self.assertIsNone(live_probe.default_interface_event(valid+'\n'+missing,2))
+        self.assertIsNone(live_probe.default_interface_event(valid+'\n'+other,2))
+        self.assertIsNotNone(live_probe.default_interface_event(missing+'\n'+valid,2))
+        self.assertIsNotNone(live_probe.default_interface_event(valid+', type other',2))
+
+    def test_monitor_waits_through_missing_and_later_route_changes(self):
+        missing = 'ERROR network: missing default interface'
+        valid = 'INFO network: updated default interface tun0, index 2'
+        logs = [missing, missing+'\n'+valid, missing+'\n'+valid,
+                missing+'\n'+valid+'\n'+missing,
+                missing+'\n'+valid+'\n'+missing+'\n'+valid]
+        logs += [logs[-1]]*2
+        # Simulated monotonic clock advances by 0.1s each call. 0.35s quiet
+        # requires observing more than one poll after the final update.
+        clock = iter(i/10 for i in range(100))
+        with patch.object(live_probe.time,'monotonic',side_effect=lambda: next(clock)), \
+                patch.object(live_probe.time,'sleep'), \
+                patch.object(live_probe,'unit_state',return_value='active'), \
+                patch.object(live_probe,'result',side_effect=logs) as journal:
+            live_probe.wait_default_interface('fixture.service',2,seconds=5,quiet=.35)
+        self.assertEqual(journal.call_count,7)
+
+    def test_monitor_timeout_is_failure_not_fallback(self):
+        clock = iter(i/10 for i in range(100))
+        with patch.object(live_probe.time,'monotonic',side_effect=lambda: next(clock)), \
+                patch.object(live_probe.time,'sleep'), \
+                patch.object(live_probe,'unit_state',return_value='active'), \
+                patch.object(live_probe,'result',return_value='network: missing default interface'):
+            with self.assertRaisesRegex(ValueError,'did not stabilize'):
+                live_probe.wait_default_interface('fixture.service',2,seconds=.6)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
