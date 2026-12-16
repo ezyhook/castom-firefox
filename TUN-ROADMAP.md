@@ -18,6 +18,11 @@ fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
 ## Stage 2 — TCP-only transparent TUN prototype
 
+The first development-only experiment is in [experiments/tun](experiments/tun/README.md).
+It reuses the active host gateway and adds a disposable TUN worker without
+modifying the installed application payload. Live desktop results and an
+architecture review are required before integrating the controller or Firefox.
+
 Keep the existing SOCKS mode as the default until acceptance. Prototype a
 controller-managed per-profile `lo + tun0` namespace, with no veth, physical
 interface, NAT, forwarding, or route into the host namespace. No host routing
