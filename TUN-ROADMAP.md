@@ -40,9 +40,19 @@ and UDP were rejected without TUN. Original session and cleanup passed.
 Stage 2C launches the installed private Flatpak Firefox in the disposable
 TUN namespace with an independent temporary HOME, SOCKS disabled, and
 Firefox TRR-only using the selected resolver and pinned bootstrap address.
-The TUN TCP/DoH policy and host BPF remain unchanged. Actual browser
-acceptance, native resolver integration for other applications, controller
-integration, external UDP delivery and Arch acceptance remain separate gates.
+The TUN TCP/DoH policy and host BPF remain unchanged.
+Ubuntu Stage 2C browser acceptance succeeded on 2026-12-16 at commit
+`863ec75581559928567f6d0c52ec536a81b61ea8`: 17 policy tests passed, active
+DNS/HTTPS readiness and numeric SOCKS/TUN exit-IP comparison passed, the
+actual unprivileged Firefox process was confirmed in the isolated TUN
+namespace, the browser displayed a DNS leak-test page reporting Cloudflare
+as the sole observed DNS provider, and the original managed session remained
+active. The transient browser timed out as designed and the namespace and
+temporary HOME were removed; IPv4/IPv6 TCP/UDP rejection without TUN passed.
+The screenshot is not an exhaustive leak audit and does not establish IPv6
+forwarding or ordinary UDP support. Native resolver integration for other
+applications, controller integration, external UDP delivery and Arch acceptance
+remain separate gates.
 
 Keep the existing SOCKS mode as the default until acceptance. Prototype a
 controller-managed per-profile `lo + tun0` namespace, with no veth, physical
@@ -68,6 +78,60 @@ non-DNS UDP, QUIC and WebRTC disabled. Verify compatible MTU, DNS interception,
 IPv4-only and dual policies, and readiness before Firefox starts.
 Prototype on a disposable namespace before integrating controller lifecycle,
 RPC, status, per-profile settings, backup/transfer, and update rollback.
+
+## Stage 2D — Controller-managed TUN mode (implementation pending)
+
+Use the successful Stage 2C as the baseline, not its temporary unit names,
+same-UID worker, or lifetime limits. Keep release RC4 and default behavior
+unchanged. Implement in the following order:
+
+1. **Profile and RPC contract.** Introduce a validated optional
+   `network_mode` field accepting only `socks` and `tun`. Absent means
+   `socks`; `ip_mode` (IPv4/dual), DNS, locale, timezone and audio remain
+   independent. Preserve the chosen mode through ordinary edits and
+   validated backup/restore. Change mode only while idle. The root RPC
+   accepts data, not commands, capabilities, paths, or arbitrary
+   sing-box configuration. Explicitly version the capability so an older
+   controller cannot silently treat an opt-in TUN request as SOCKS.
+2. **Trusted worker.** Factor the tested TUN policy and bounded active
+   DNS/HTTPS readiness into the root-trusted payload, not user-imported
+   experiment code. Use the existing verified shared sing-box executable.
+   The controller owns fixed `tun0` addresses and routing in the managed
+   namespace. Give the worker its own independent dynamic UID and private
+   mounts/PIDs, and only the narrowly scoped device and CAP_NET_ADMIN
+   permissions required inside that namespace. Keep the existing gateway
+   mount-alias protections and verify worker identity and capabilities;
+   never grant these capabilities to the host gateway or Firefox.
+   Limit worker sockets to loopback TCP and required netlink, disallow
+   alternate network namespaces, and confirm systemd egress filtering.
+3. **Lifecycle and fail-closed.** Add a named, token-owned `tun` component
+   to controller unit tracking, stale-session detection, idle checks,
+   cleanup, BPF/namespace audits and status. Expected active components
+   depend on network mode; the TUN component must be absent in SOCKS mode.
+   Keep the existing host gateway BPF attachments and fixed endpoint
+   unchanged. Start TUN only after protected gateway/relay readiness;
+   verify exact namespace, links, addresses, routes, worker and active
+   protected DNS/HTTPS before starting Firefox. Stop TUN before relays
+   and gateway, during failure or explicit network stop. Do not silently
+   restart in another mode. Unknown processes and unknown/stale unit
+   identities must block cleanup and editing, not be treated as idle.
+4. **Browser and management.** Generate mode-specific preferences:
+   SOCKS preserves current settings; TUN uses no browser proxy, selected
+   TRR-only resolver and numeric bootstrap, with QUIC and WebRTC disabled.
+   Match the validated controller mode with the sandbox preflight and
+   require precisely `lo` or `lo + tun0` respectively. Display per-profile
+   mode in the Manager and provide an idle-only opt-in selector. Leave
+   audio permissions explicit. Do not change global Flatpak overrides.
+5. **Updates and acceptance.** Update the signed/hashed package inventory
+   for all trusted sources. Candidate sing-box validation and rollback
+   must cover both modes before TUN is considered supported (do not
+   silently authorize a candidate from SOCKS-only proof). Run controller,
+   lifecycle, launcher, storage, backup, update, and installer regression
+   suites before asking the desktop user to upgrade. Verify actual TUN
+   browser launch, same external IP and intended DNS, both IP policies,
+   parallel SOCKS/TUN profiles, explicit stop, relay/TUN/gateway/resolver
+   failure, recovery, cleanup, reboot and rollback. Validate Ubuntu first,
+   then Arch; ordinary UDP stays disabled.
 
 ## Stage 3 — Endpoint relay simplification
 
