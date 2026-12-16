@@ -138,43 +138,94 @@ class TunPolicy(unittest.TestCase):
                     ])
 
 
-    def test_monitor_requires_latest_event_for_exact_interface_and_index(self):
-        missing = 'ERROR[0000] network: missing default interface'
-        valid = 'INFO[0001] network: updated default interface tun0, index 2'
-        mismatch = 'INFO[0001] network: updated default interface tun0, index 23'
-        other = 'INFO[0002] network: updated default interface eth0, index 2'
-        self.assertIsNone(live_probe.default_interface_event(missing,2))
-        self.assertIsNone(live_probe.default_interface_event(mismatch,2))
-        self.assertIsNone(live_probe.default_interface_event(valid+'\n'+missing,2))
-        self.assertIsNone(live_probe.default_interface_event(valid+'\n'+other,2))
-        self.assertIsNotNone(live_probe.default_interface_event(missing+'\n'+valid,2))
-        self.assertIsNotNone(live_probe.default_interface_event(valid+', type other',2))
+    def test_active_readiness_retries_only_until_real_success(self):
+        fail = subprocess.CalledProcessError(1,['probe'],stderr='startup reset')
+        with redirect_stdout(StringIO()), \
+                patch.object(live_probe.time,'sleep') as sleep, \
+                patch.object(live_probe,'unit_state',return_value='active'), \
+                patch.object(live_probe,'probe',side_effect=[fail,'8.8.8.8']) as probe:
+            live_probe.wait_data_plane('ns','fixture','8.8.8.8')
+        self.assertEqual(probe.call_args_list,[call('ns','ready')]*2)
+        sleep.assert_called_once_with(1)
 
-    def test_monitor_waits_through_missing_and_later_route_changes(self):
-        missing = 'ERROR network: missing default interface'
-        valid = 'INFO network: updated default interface tun0, index 2'
-        logs = [missing, missing+'\n'+valid, missing+'\n'+valid,
-                missing+'\n'+valid+'\n'+missing,
-                missing+'\n'+valid+'\n'+missing+'\n'+valid]
-        logs += [logs[-1]]*2
-        # Simulated monotonic clock advances by 0.1s each call. 0.35s quiet
-        # requires observing more than one poll after the final update.
-        clock = iter(i/10 for i in range(100))
-        with patch.object(live_probe.time,'monotonic',side_effect=lambda: next(clock)), \
+    def test_active_readiness_failure_is_bounded_and_exit_mismatch_is_fatal(self):
+        with redirect_stdout(StringIO()), \
                 patch.object(live_probe.time,'sleep'), \
                 patch.object(live_probe,'unit_state',return_value='active'), \
-                patch.object(live_probe,'result',side_effect=logs) as journal:
-            live_probe.wait_default_interface('fixture.service',2,seconds=5,quiet=.35)
-        self.assertEqual(journal.call_count,7)
+                patch.object(live_probe,'probe',side_effect=TimeoutError()) as probe:
+            with self.assertRaisesRegex(ValueError,'did not become ready'):
+                live_probe.wait_data_plane('ns','fixture','8.8.8.8')
+            self.assertEqual(probe.call_count,4)
+        with patch.object(live_probe,'unit_state',return_value='active'), \
+                patch.object(live_probe,'probe',return_value='9.9.9.9') as probe:
+            with self.assertRaisesRegex(ValueError,'exit IP differs'):
+                live_probe.wait_data_plane('ns','fixture','8.8.8.8')
+            probe.assert_called_once()
+        with patch.object(live_probe,'unit_state',return_value='failed'), \
+                patch.object(live_probe,'probe') as probe:
+            with self.assertRaisesRegex(ValueError,'worker exited'):
+                live_probe.wait_data_plane('ns','fixture','8.8.8.8')
+            probe.assert_not_called()
 
-    def test_monitor_timeout_is_failure_not_fallback(self):
-        clock = iter(i/10 for i in range(100))
-        with patch.object(live_probe.time,'monotonic',side_effect=lambda: next(clock)), \
-                patch.object(live_probe.time,'sleep'), \
-                patch.object(live_probe,'unit_state',return_value='active'), \
-                patch.object(live_probe,'result',return_value='network: missing default interface'):
-            with self.assertRaisesRegex(ValueError,'did not stabilize'):
-                live_probe.wait_default_interface('fixture.service',2,seconds=.6)
+    def test_readiness_uses_real_protected_dns_and_numeric_tls(self):
+        with patch.object(probe_network,'dns_address',return_value='104.26.12.205') as dns, \
+                patch.object(probe_network,'exit_ip',return_value='8.8.8.8') as https:
+            self.assertEqual(probe_network.readiness(),'8.8.8.8')
+        dns.assert_called_once_with(timeout=4)
+        https.assert_called_once_with('tun','104.26.12.205',max_time=8)
+
+    def test_offline_probe_rejects_success_http_or_completed_tls(self):
+        for rc, stdout, accepted in [(7,'000 0.000000',True),(28,'000 0.000000',True),
+                                      (56,'000 0.000000',True),(0,'200 0.1',False),
+                                      (56,'000 0.1',False),(22,'403 0.1',False),
+                                      (60,'000 0.000000',False),(56,'',False)]:
+            with self.subTest(rc=rc,stdout=stdout), patch.object(
+                    probe_network.subprocess,'run',
+                    return_value=subprocess.CompletedProcess([],rc,stdout,'')) as run:
+                if accepted:
+                    self.assertIn('PASS:',probe_network.offline('104.26.12.205'))
+                else:
+                    with self.assertRaises(ValueError):
+                        probe_network.offline('104.26.12.205')
+                argv=run.call_args.args[0]
+                self.assertEqual(argv[argv.index('--resolve')+1],
+                                 'api.ipify.org:443:104.26.12.205')
+                self.assertEqual(argv[argv.index('--proxy')+1],'')
+                self.assertNotIn('--insecure',argv)
+
+    def test_relay_fault_stops_only_disposable_relay_and_recovers(self):
+        with redirect_stdout(StringIO()), \
+                patch.object(live_probe,'cmd') as command, \
+                patch.object(live_probe,'unit_state',return_value='inactive'), \
+                patch.object(live_probe,'relay_listener',return_value=''), \
+                patch.object(live_probe,'verify_topology') as topology, \
+                patch.object(live_probe,'probe',side_effect=['PASS','8.8.8.8']) as probe, \
+                patch.object(live_probe,'start_relay') as start, \
+                patch.object(live_probe,'wait_data_plane') as ready:
+            live_probe.exercise_relay_fault('ns','tun','relay','restored','sock','net:[1]',
+                                            'dual','8.8.8.8','104.26.12.205')
+        command.assert_called_once_with(live_probe.SYSTEMCTL,'stop','relay',root=True)
+        self.assertEqual(topology.call_count,3)
+        self.assertEqual(probe.call_args_list,[call('ns','offline','104.26.12.205'),
+                                              call('ns','tun','104.26.12.205')])
+        start.assert_called_once_with('restored','ns','sock','net:[1]')
+        ready.assert_called_once_with('ns','tun','8.8.8.8')
+
+
+    def test_cleanup_can_confirm_missing_recovery_unit_but_not_unknown_state(self):
+        for rc, stdout, expected in [
+            (1,'LoadState=not-found\nActiveState=inactive\nMainPID=0\n','inactive'),
+            (1,'LoadState=not-found\nActiveState=active\nMainPID=4\n',None),
+            (0,'LoadState=loaded\nActiveState=failed\nMainPID=4\n',None),
+            (1,'',None),
+        ]:
+            with self.subTest(rc=rc,stdout=stdout), patch.object(live_probe,'cmd',
+                    return_value=subprocess.CompletedProcess([],rc,stdout,'')):
+                if expected:
+                    self.assertEqual(live_probe.unit_state('missing.service'),expected)
+                else:
+                    with self.assertRaises(ValueError):
+                        live_probe.unit_state('missing.service')
 
 
 if __name__ == '__main__':

@@ -40,7 +40,18 @@ def result(*args, **kwargs):
 
 
 def unit_state(unit):
-    return result(SYSTEMCTL, 'show', '-p', 'ActiveState', '--value', unit)
+    response = cmd(SYSTEMCTL, 'show', '-p', 'LoadState', '-p', 'ActiveState',
+                   '-p', 'MainPID', unit, check=False, timeout=5)
+    info = dict(line.split('=',1) for line in response.stdout.splitlines() if '=' in line)
+    require('ActiveState' in info and 'MainPID' in info
+            and (response.returncode == 0 or info.get('LoadState') == 'not-found'),
+            'Cannot inspect disposable unit: '+unit)
+    if info.get('LoadState') == 'not-found':
+        require(info['ActiveState'] == 'inactive' and info['MainPID'] == '0',
+                'Inconsistent missing disposable unit: '+unit)
+    if info['ActiveState'] in ('inactive','failed'):
+        require(info['MainPID'] == '0', 'Disposable unit still has a main PID: '+unit)
+    return info['ActiveState']
 
 
 def wait_for(predicate, seconds=15):
@@ -119,41 +130,49 @@ def probe(ns, mode, *args):
                   '/usr/bin/python3', '-I', '-B', PROBE, mode, *args, root=True, timeout=30)
 
 
-def default_interface_event(journal, ifindex):
-    # The disposable worker has a unique unit name. Only its last monitor
-    # event may establish readiness; a later loss/change invalidates it.
-    events = [line for line in journal.splitlines()
-              if 'network: updated default interface ' in line
-              or 'network: missing default interface' in line]
-    if not events:
-        return None
-    if not re.search(r'network: updated default interface '+re.escape(TUN)
-                     +r', index '+str(ifindex)+r'(?:$|[, ])', events[-1]):
-        return None
-    return tuple(events)
+def start_relay(unit, ns, sock, ns_id):
+    run_unit(unit, ns, [
+        '/usr/bin/socat', f'TCP4-LISTEN:{SOCKS_PORT},bind=127.0.0.1,reuseaddr,fork',
+        f'UNIX-CONNECT:{sock}',
+    ], ['CapabilityBoundingSet=', 'RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'])
+    wait_for(lambda: bool(relay_listener(ns)))
+    verify_worker(unit, ns_id)
 
 
-def wait_default_interface(unit, ifindex, seconds=15, quiet=2):
-    # Kernel routes can be present before sing-box's asynchronous interface
-    # monitor finishes resetting network transports. Wait for its own event
-    # and a quiet period before issuing the first DNS or TCP probe.
-    deadline = time.monotonic() + seconds
-    observed = None
-    stable_since = None
-    while time.monotonic() < deadline:
-        require(unit_state(unit) == 'active', 'TUN worker exited: '+unit)
-        journal = result('/usr/bin/journalctl', '-u', unit, '--no-pager',
-                         '-o', 'cat', root=True, timeout=5)
-        event = default_interface_event(journal, ifindex)
-        now = time.monotonic()
-        if event is None:
-            observed = stable_since = None
-        elif event != observed:
-            observed, stable_since = event, now
-        elif now - stable_since >= quiet:
+def relay_listener(ns):
+    return result(IP, 'netns', 'exec', ns, '/usr/bin/ss',
+                  '-H', '-ltn', 'sport = :1080', root=True)
+
+
+def verify_topology(ns, tun, mode, ns_id):
+    require(unit_state(tun) == 'active', 'TUN worker exited: '+tun)
+    check_links(json.loads(result(IP, '-j', '-n', ns, 'addr', 'show',
+                                  root=True)), ready=True, mode=mode)
+    check_routes(*[json.loads(result(IP, '-j', family, '-n', ns,
+                                    'route', 'show', 'default', root=True))
+                   for family in ('-4', '-6')], mode)
+    verify_worker(tun, ns_id, net_admin=True)
+
+
+def wait_data_plane(ns, tun, before, attempts=4):
+    # The first exchange can race the asynchronous interface monitor. A
+    # real protected DNS + HTTPS exchange, not journal parsing, is required.
+    require(type(attempts) is int and 1 <= attempts <= 4, 'Invalid readiness attempts')
+    for attempt in range(1, attempts+1):
+        require(unit_state(tun) == 'active', 'TUN worker exited: '+tun)
+        try:
+            actual = probe(ns, 'ready')
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f'RETRY: TUN data plane not ready ({attempt}/{attempts})', flush=True)
+            if attempt == attempts:
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                    print(exc.stderr.strip(), flush=True)
+                raise ValueError('TUN data plane did not become ready') from exc
+            time.sleep(1)
+        else:
+            require(actual == before, 'TUN readiness exit IP differs from SOCKS control')
+            print(f'PASS: active protected DNS + HTTPS readiness ({attempt}/{attempts})', flush=True)
             return
-        time.sleep(.15)
-    raise ValueError('TUN default-interface monitor did not stabilize')
 
 
 def compare_paths(ns, before):
@@ -181,6 +200,25 @@ def compare_paths(ns, before):
     require(results['tun'] == results['socks-ip'] == before,
             'Exit IP changed; check whether the proxy rotates')
     print('PASS: protected DoH and transparent HTTPS match both SOCKS exit IPs', flush=True)
+    return address
+
+
+def exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id, mode, before, address):
+    # Fault injection affects only the disposable loopback relay.
+    cmd(SYSTEMCTL, 'stop', relay, root=True)
+    require(unit_state(relay) in ('inactive','failed','')
+            and not relay_listener(ns), 'Disposable relay still listening')
+    verify_topology(ns, tun, mode, ns_id)
+    print(probe(ns, 'offline', address), flush=True)
+    verify_topology(ns, tun, mode, ns_id)
+    # Restore with a fresh unit name, then test TUN loss independently with
+    # a working disposable relay.
+    start_relay(recovered, ns, sock, ns_id)
+    wait_data_plane(ns, tun, before)
+    verify_topology(ns, tun, mode, ns_id)
+    require(probe(ns, 'tun', address) == before,
+            'Transparent HTTPS did not recover through the same exit IP')
+    print('PASS: transparent HTTPS recovered after relay restoration', flush=True)
 
 
 def worker_journal(*units):
@@ -204,6 +242,8 @@ def live(project, profile):
     suffix = secrets.token_hex(6)
     ns = 'cf-tun-probe-' + suffix
     relay, tun = ns+'-relay.service', ns+'-worker.service'
+    recovered = ns+'-relay-recovery.service'
+    units = (tun, recovered, relay)
     created = False
     print('Disposable namespace:', ns, flush=True)
     subprocess.run([SUDO, '-v'], check=True)
@@ -222,13 +262,7 @@ def live(project, profile):
                     and ns_id != os.readlink('/proc/self/ns/net'), 'Host namespace refused')
             check_links(json.loads(result(IP, '-j', '-n', ns, 'link', 'show', root=True)))
             cmd(IP, '-n', ns, 'link', 'set', 'lo', 'up', root=True)
-            run_unit(relay, ns, [
-                '/usr/bin/socat', f'TCP4-LISTEN:{SOCKS_PORT},bind=127.0.0.1,reuseaddr,fork',
-                f'UNIX-CONNECT:{sock}',
-            ], ['CapabilityBoundingSet=', 'RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'])
-            wait_for(lambda: bool(result(IP, 'netns', 'exec', ns, '/usr/bin/ss',
-                                          '-H', '-ltn', 'sport = :1080', root=True)))
-            verify_worker(relay, ns_id)
+            start_relay(relay, ns, sock, ns_id)
             before = probe(ns, 'socks')
             print('PASS: existing protected gateway reached from disposable loopback', flush=True)
             run_unit(tun, ns, [BIN, 'run', '-c', f'/run/credentials/{tun}/tun.json'], [
@@ -255,23 +289,15 @@ def live(project, profile):
             print('PASS: lo + tun0, verified addresses and default routes', flush=True)
             failure = None
             try:
-                link, = json.loads(result(IP, '-j', '-n', ns, 'link', 'show',
-                                          'dev', TUN, root=True))
-                ifindex = link['ifindex']
-                require(type(ifindex) is int and ifindex > 0, 'Invalid TUN ifindex')
-                wait_default_interface(tun, ifindex)
-                # Revalidate topology and worker identity after monitor debounce.
-                check_links(json.loads(result(IP, '-j', '-n', ns, 'addr', 'show',
-                                              root=True)), ready=True, mode=mode)
-                check_routes(*[json.loads(result(IP, '-j', family, '-n', ns,
-                                                'route', 'show', 'default', root=True))
-                               for family in ('-4', '-6')], mode)
-                verify_worker(tun, ns_id, net_admin=True)
-                print('PASS: sing-box default-interface monitor stabilized on tun0', flush=True)
-                compare_paths(ns, before)
+                verify_topology(ns, tun, mode, ns_id)
+                wait_data_plane(ns, tun, before)
+                verify_topology(ns, tun, mode, ns_id)
+                address = compare_paths(ns, before)
+                exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id,
+                                     mode, before, address)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 failure = exc
-                worker_journal(tun, relay)
+                worker_journal(*units)
             # Verify fail-closed even when the transparent HTTPS test fails.
             cmd(SYSTEMCTL, 'stop', tun, root=True)
             wait_for(lambda: {link['ifname'] for link in json.loads(
@@ -283,9 +309,9 @@ def live(project, profile):
                 raise failure
         finally:
             if created:
-                for unit in (tun, relay):
+                for unit in units:
                     cmd(SYSTEMCTL, 'stop', unit, root=True, check=False)
-                for unit in (tun, relay):
+                for unit in units:
                     require(unit_state(unit) in ('inactive','failed',''), 'Worker cleanup failed: '+unit)
                 require(not result(IP, 'netns', 'pids', ns, root=True), 'Disposable processes remain: '+ns)
                 cmd(IP, 'netns', 'delete', ns, root=True)

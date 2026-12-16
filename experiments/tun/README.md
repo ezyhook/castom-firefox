@@ -36,20 +36,24 @@ The test checks:
 
 - A normal SOCKS HTTPS request through the selected existing gateway.
 - Exactly lo + tun0, explicit addresses and default routes via tun0 only.
-- Wait for the worker's default-interface monitor to report the actual tun0
-  index and stay quiet for two seconds, then revalidate topology and worker
-  identity before DNS or TCP traffic. A missing/stale monitor event fails
-  the experiment. This journal-based barrier is experimental, not a
-  production readiness API.
+- Require actual protected DNS + certificate-validated transparent HTTPS
+  readiness with the same exit IP as the SOCKS control. At most four bounded
+  attempts tolerate the asynchronous route-monitor startup reset; exit-IP
+  mismatch or an exited worker is an immediate failure. Revalidate topology
+  and worker identity before and after the exchange. No journal parsing
+  authorizes readiness.
 - UDP port 53 intercepted and resolved through the selected DoH endpoint.
 - Matched numeric-destination HTTPS controls: SOCKS5 with local address
   mapping and transparent TUN without a proxy option. Both preserve the same
   URL/TLS hostname and normal certificate validation; no host DNS lookup.
 - Comparison of all three proxy exit IPs (no exit IP is printed); rotating
   proxies may fail. The public test server address is printed separately.
-- Rejection of direct IPv4/IPv6 TCP after the test tunnel is stopped, even
-  if the HTTPS comparison fails.
-- On a failed comparison, recent journals of the disposable workers are
+- Stop only the disposable relay while tun0 remains up; require the
+  same numeric HTTPS request to fail before TLS completion or HTTP response.
+  Restore the disposable relay under a new unit name and verify recovery.
+- Rejection of direct IPv4/IPv6 TCP and UDP after the test tunnel is stopped,
+  even if the HTTPS comparison fails.
+- On a failed readiness, comparison or relay fault test, recent journals of the disposable workers are
   printed before cleanup; existing gateway journals and credentials are
   not read. A failed comparison remains a failed test.
 - Removal of the temporary workers and the disposable namespace. Existing
@@ -64,6 +68,6 @@ Do not infer absence of all leaks from a successful probe.
 The namespace name is printed before any changes. If cleanup is interrupted
 and the namespace is still listed, inspect the exact printed name with
 `ip netns list`, `sudo ip netns pids NAME` and the journals of
-`NAME-worker.service` / `NAME-relay.service`. Stop only these two exact
-temporary units, confirm no processes remain, then delete only that
+`NAME-worker.service` / `NAME-relay.service` / `NAME-relay-recovery.service`.
+Stop only these exact temporary units, confirm no processes remain, then delete only that
 disposable namespace. Never delete a managed browser namespace.

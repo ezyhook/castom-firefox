@@ -23,6 +23,17 @@ It reuses the active host gateway and adds a disposable TUN worker without
 modifying the installed application payload. Live desktop results and an
 architecture review are required before integrating the controller or Firefox.
 
+Ubuntu acceptance of the initial disposable TCP-only experiment succeeded
+on 2026-12-16 at commit `031cc6675c650476ab91500afefae81c416f4aff`.
+The supplied live log reports exact interfaces/routes, protected DoH, both
+numeric HTTPS paths with identical exit IPs, TCP rejection after TUN loss,
+unchanged original session, and cleanup. The earlier failed starts exposed
+an asynchronous default-interface monitor reset.
+Stage 2B replaces the temporary journal readiness barrier with bounded
+data-plane checks and exercises loss and restoration of the disposable relay.
+Stage 2B live acceptance, actual Firefox TUN launch, external UDP delivery,
+and Arch acceptance remain separate gates.
+
 Keep the existing SOCKS mode as the default until acceptance. Prototype a
 controller-managed per-profile `lo + tun0` namespace, with no veth, physical
 interface, NAT, forwarding, or route into the host namespace. No host routing
