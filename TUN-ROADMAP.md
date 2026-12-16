@@ -93,15 +93,20 @@ unchanged. Implement in the following order:
    accepts data, not commands, capabilities, paths, or arbitrary
    sing-box configuration. Explicitly version the capability so an older
    controller cannot silently treat an opt-in TUN request as SOCKS.
-   Candidate data contract: [experiments/tun/contract.py](experiments/tun/contract.py)
-   and [test_tun_contract.py](test_tun_contract.py) specify default/explicit
-   modes, idle-verified mode edits, `network_contract: 1` with
-   `network_modes: ["socks", "tun"]`, the start-RPC extension, service ordering,
-   active-status consistency, and network preference resets. The candidate
-   lives outside the installed payload. No controller advertises this
-   capability yet; actual persistence, backup/restore, RPC integration,
-   worker ownership and the running browser launcher are still pending.
-   Run the candidate's pure tests before integrating it.
+   The initial candidate contract passed all 11 pure tests, 17 TUN
+   regression tests and source review on Ubuntu at commit
+   `475ca7019fc2066821da326742151d506c8a7ea6`. The next candidate moves the
+   contract into [payload/app/core/network_mode.py](payload/app/core/network_mode.py)
+   and wires layout-2 profile creation, validated idle edits, inspection,
+   managed Firefox preferences, and the client launch gate. Legacy absent
+   mode preserves byte-identical SOCKS preferences. Switching back from
+   TUN retains explicit SOCKS in order to reset old Firefox TRR settings.
+   The controller does not yet advertise the capability; both the client
+   and existing loopback-only launcher reject TUN. The source-stage tests
+   in [test_profile_network_mode.py](test_profile_network_mode.py) cover
+   persisted mode, legacy launch rejection and encrypted restore/rollback.
+   Run them before integrating trusted worker code. No installation or
+   controller changes are required for these tests.
 2. **Trusted worker.** Factor the tested TUN policy and bounded active
    DNS/HTTPS readiness into the root-trusted payload, not user-imported
    experiment code. Use the existing verified shared sing-box executable.

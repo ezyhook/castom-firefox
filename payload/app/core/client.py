@@ -10,6 +10,7 @@ import manage as m
 from rpc import call
 from proxies import Catalogue
 from endpoint import prepare
+from network_mode import start_fields
 
 
 def runtime(name):
@@ -21,12 +22,18 @@ def runtime(name):
 
 def start(name):
     m.patched()
-    if call('ping').get('version')!='5.5': raise ValueError('Install v5.5 controller first')
+    ping = call('ping')
+    if ping.get('version')!='5.5': raise ValueError('Install v5.5 controller first')
     path = runtime(name)
     with m.lock(path/'session.lock'):
         with m.lock(path/'network.lock'):
             m.idle(name)
             profile = b.read_profile(name)
+            extension = start_fields(profile, ping)
+            # Even an advertised future capability is insufficient until the
+            # matching launcher and trusted lifecycle are part of this build.
+            if extension:
+                raise ValueError('TUN browser launcher not available yet')
             result = b.run(['/usr/bin/python3', b.HERE/'profile.py', 'prefs', name])
             if result.returncode:
                 raise ValueError(result.stderr.strip() or result.stdout.strip())

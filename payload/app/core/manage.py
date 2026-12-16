@@ -173,7 +173,8 @@ def edit(m, args):
     if not policy and 'dns' in old:
         policy={'dns':old['dns'],'ip_mode':old['ip_mode']}
     c = dict(name=args.name, timezone=args.timezone, locale=args.locale,
-             browser_language=args.language, gateway_port=args.port, proxy_id=args.proxy, **policy, **m.audio_args(args, old))
+             browser_language=args.language, gateway_port=args.port, proxy_id=args.proxy, **policy, **m.audio_args(args, old),
+             **m.mode_args(args, old, verify_idle=lambda: idle(args.name)))
     replace_config(m,path,old,c)
 
 def replace_config(m,path,old,c):
@@ -235,6 +236,7 @@ def main():
         p.add_argument('--port',required=True,type=int)
         p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
         p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
+        p.add_argument('--network-mode', choices=('socks','tun'))
     legacy=subs.add_parser('legacy')
     legacy.add_argument('name')
     legacy.add_argument('--upstream',type=int,choices=(1096,1099),required=True)
@@ -252,7 +254,7 @@ def main():
     directory(ROOT)
     with exclusive(name), Catalogue().locked():
         if args.action == 'create':
-            c = dict(name=name,timezone=args.timezone,locale=args.locale,browser_language=args.language,gateway_port=args.port,proxy_id=args.proxy, **m.policy_args(args), **m.audio_args(args))
+            c = dict(name=name,timezone=args.timezone,locale=args.locale,browser_language=args.language,gateway_port=args.port,proxy_id=args.proxy, **m.policy_args(args), **m.audio_args(args), **m.mode_args(args))
             validate_target(m,c)
             m.create(args)
             return
@@ -269,15 +271,17 @@ def maintenance(m,args,name):
     elif args.action=='v54':
         path=ROOT/name
         old=verified_files(m,path,name)
+        require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None)
         replace_config(m,path,old,c)
     elif args.action=='legacy':
         path=ROOT/name
         old=verified_files(m,path,name)
+        require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
         c.pop('proxy_id',None)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None)
         c['upstream_port']=args.upstream
         replace_config(m,path,old,c)
     else:

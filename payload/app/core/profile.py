@@ -12,6 +12,7 @@ from pathlib import Path
 from project_paths import ActivePaths, LEGACY_EDIT_MARKER
 from zoneinfo import ZoneInfo
 from dns_settings import settings
+import network_mode as net
 
 HERE = Path(__file__).resolve().parent
 PATHS = ActivePaths(HERE.parent.parent)
@@ -37,8 +38,12 @@ def normalized_locale(value):
 
 def validate(c, name):
     base={'name','timezone','locale','browser_language','gateway_port'}
-    require(type(c) is dict and set(c)-{'audio'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c) is dict and set(c)-{'audio','network_mode'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
     require(type(c.get('audio', False)) is bool, 'Invalid audio permission')
+    net.network_mode(c)
+    if 'network_mode' in c:
+        require(PATHS.version == 2 and 'proxy_id' in c,
+                'Explicit network mode requires a layout-2 catalogue profile')
     settings(c)
     require(c['name'] == name_check(name), 'Profile name mismatch')
     require(isinstance(c['timezone'], str) and re.fullmatch(r'[A-Za-z0-9_+/-]+', c['timezone']), 'Invalid timezone')
@@ -134,6 +139,10 @@ def preferences(c, home):
         'datareporting.healthreport.uploadEnabled': False,
         'toolkit.telemetry.enabled': False,
     }
+    # Keep byte-identical user.js for legacy profiles (including old backups).
+    # Explicit modes always emit the complete switch-reset overlay.
+    if 'network_mode' in c:
+        prefs.update(net.network_preferences(c))
     return '// Managed by castom_firefox v4. Do not edit directly.\n' + ''.join(
         f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k,v in prefs.items())
 
@@ -157,9 +166,21 @@ def audio_args(args, old=None):
     return {'audio': True} if enabled else {}
 
 
+def mode_args(args, old=None, *, verify_idle=None):
+    requested = getattr(args, 'network_mode', None)
+    if old is None:
+        if requested is None or net.validate_mode(requested) == 'socks':
+            return {}
+        return {'network_mode': 'tun'}
+    if requested is not None and verify_idle is None:
+        raise ValueError('Mode edit requires an idle check')
+    updated = net.edit_mode(old, requested, verify_idle=verify_idle)
+    return {key: updated[key] for key in ('network_mode',) if key in updated}
+
+
 def create(args):
     c = validate({'name':args.name, 'timezone':args.timezone, 'locale':args.locale,
-                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args)}, args.name)
+                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args), **mode_args(args)}, args.name)
     installed = subprocess.check_output(['locale','-a'], text=True).splitlines()
     require(normalized_locale(c['locale']) in {normalized_locale(x) for x in installed}, 'Requested locale missing on host')
     ROOT.mkdir(mode=0o700, exist_ok=True)
@@ -201,6 +222,7 @@ def main():
     p.add_argument('--proxy', required=True)
     p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
     p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument('--network-mode', choices=net.NETWORK_MODES)
     for action in ('read','prefs','inspect'):
         subs.add_parser(action).add_argument('name')
     subs.add_parser('list')
@@ -216,6 +238,9 @@ def main():
         if args.command == 'inspect':
             print(json.dumps({'home':str(home),'config':c}))
         elif args.command == 'read':
+            # The existing shell launcher is loopback-only. Do not let a
+            # stored TUN profile launch through it until preflight is extended.
+            require(net.network_mode(c) == 'socks', 'TUN browser launcher not available yet')
             require('\n' not in str(home), 'Invalid HOME path')
             print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), 'yes' if c.get('audio',False) else 'no', sep='\n')
         else:

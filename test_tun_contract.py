@@ -53,7 +53,8 @@ class TunContract(unittest.TestCase):
         self.assertEqual(contract.edit_mode(tun, None, verify_idle=idle), tun)
         self.assertEqual(contract.edit_mode(tun, 'tun', verify_idle=idle), tun)
         idle.assert_not_called()
-        self.assertEqual(contract.edit_mode(tun, 'socks', verify_idle=idle), original)
+        self.assertEqual(contract.edit_mode(tun, 'socks', verify_idle=idle),
+                         dict(original, network_mode='socks'))
         idle.assert_called_once_with()
 
     def test_idle_failure_and_invalid_mode_never_modify_original(self):
