@@ -6,6 +6,38 @@ Do not declare a new stable release before desktop acceptance. The reference
 design is Castom Apps 0.2.0: an isolated loopback + TUN namespace and a
 fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
+## Tracking and current status
+
+**Tracking issue:** [#3 — Development roadmap and release acceptance](https://github.com/ezyhook/castom-firefox/issues/3).
+
+**Last evidence review:** 2026-12-17. This is the versioned development plan;
+the issue is the visible progress checklist. Read both before continuing work.
+Keep completed evidence with the exact revision and test platform. Mark only the
+specific acceptance gate that was exercised; a source test, live desktop test
+and exact-artifact acceptance are different results. Record failed or unavailable
+checks, scope decisions and the next step. Update the issue and this file after
+each implementation milestone or maintainer acceptance report. Keep the issue
+open until all required gates pass or the maintainer explicitly revises scope.
+
+| Stage | Status on 2026-12-17 | Remaining acceptance |
+| --- | --- | --- |
+| RC4 baseline | Published candidate; preserved | Do not modify the published RC4 tag |
+| 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
+| 2A–C — Disposable TCP TUN | Ubuntu prototype accepted | No general UDP or IPv6 forwarding claim |
+| 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
+| 2D.5–7 — Managed TCP TUN | Ubuntu launch, readiness retry and TUN loss accepted | Close/relaunch, cleanup, other fault paths, independent profiles, both IP policies, update/rollback, reboot |
+| 3 — Relay evaluation | Next design task | Decide on UDP transport; avoid unnecessary relay replacement |
+| 4 — Optional UDP | Not implemented | Disposable proof, actual bidirectional delivery, endpoint confinement and managed integration |
+| 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
+| 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
+
+**Immediate next action:** finish the managed TUN close/relaunch and resource
+cleanup test, then evaluate the protected UDP transport and implement a disposable
+UDP proof. Complete the remaining TCP TUN lifecycle checks before declaring TUN
+supported. Do not change the default SOCKS mode or permit ordinary host UDP as
+a shortcut. Stage 3 design evaluation does not require replacing the current
+relay; defer unrelated refactoring unless the evidence justifies it.
+
 ## Stage 1 — Audio (independent of TUN)
 
 - Explicit per-profile opt-in with a visible recording-access warning.
@@ -220,8 +252,48 @@ return a diagnostic on stderr and a nonzero exit without a traceback. It
 keeps the existing retry limit, identity checks and fatal exit-IP mismatch;
 failed readiness still prevents browser launch. The regression explicitly
 injects a DNS socket timeout and tests the actual CLI failure exit.
-Live fail-closed, cleanup, concurrency and update/rollback acceptance are
-still required.
+### Stage 2D.6 — Readiness failure handling
+
+On 2026-12-17 the maintainer upgraded the Ubuntu installation to
+`527c50feaf9cb5255de0f1afc56e3fad854302eb`. The 15 trusted-TUN tests passed,
+the installer retained user data and the active controller identified the
+readiness revision. The actual journal logged the first readiness DNS timeout
+as a failed attempt and the resulting managed profile nevertheless had all
+five services active. The diagnostic and bounded retry worked on the host.
+
+### Stage 2D.7 — Managed TUN loss and fail-closed
+
+On 2026-12-17 the maintainer stopped only the active profile's token-owned
+TUN unit on the same revision. The supplied terminal log reported:
+
+- Verified managed TUN session before the fault.
+- Automatic gateway shutdown without a status RPC; all four network
+  services became inactive.
+- Firefox remained running but internet access was lost, as observed by
+  the maintainer.
+- The namespace contained only loopback after the TUN worker stopped.
+- All six direct unprivileged TCP/UDP probes (IPv4 and IPv6, TCP/443,
+  UDP/53 and UDP/443) were rejected.
+- The main controller remained active.
+
+This establishes fail-closed behavior for the tested managed TUN service
+loss. It does not establish all fault cases, ordinary UDP forwarding or a
+complete leak audit. The raw local test logs remain with the maintainer;
+this summary omits private host and proxy details.
+
+Still open on the managed path:
+
+- [ ] Close the offline browser, verify the namespace and generation resources
+  disappear, relaunch the same profile and verify protected data-plane readiness.
+- [ ] Explicit network stop, managed relay/gateway/upstream/DoH loss and
+  recovery, including negative readiness (no Firefox launch).
+- [ ] IPv4-only and successful IPv6 data delivery with a compatible upstream;
+  validate both DNS policies.
+- [ ] Simultaneous independent SOCKS/TUN profiles and separate settings;
+  audio disabled/enabled and backup/restore regression on the candidate.
+- [ ] Reboot and stale session recovery; protected runtime update and rollback
+  with real dual-mode candidate proof, plus component and app maintenance.
+- [ ] Complete platform and exact-artifact acceptance (Stage 6).
 
 ## Stage 3 — Endpoint relay simplification
 
@@ -250,6 +322,24 @@ from HTTP/2 fallback and STUN/TURN/WebRTC using controlled endpoints. Review
 ICE candidates, local address disclosure and real exit IP. Microphone and
 camera require separate review; audio permission does not imply consent to
 recording at a website.
+
+## Stage 6 — Release and platform acceptance
+
+- [ ] Review the final change set and security boundary; run all source tests,
+  review skips, source integrity, dependency and licence checks.
+- [ ] Build a candidate from a clean commit, verify the package allowlist and
+  deterministic archive/checksums. Do not overwrite the published RC4 release.
+- [ ] Complete [RELEASE-ACCEPTANCE.md](RELEASE-ACCEPTANCE.md) and the additional
+  TUN/UDP cases on the exact candidate archive on Ubuntu/GNOME/Wayland.
+- [ ] Repeat the relevant checks on Arch/Hyprland/Wayland before declaring it
+  supported; otherwise clearly keep Arch experimental.
+- [ ] Confirm documentation, default permissions/modes and update/rollback
+  behavior match the accepted implementation; record deferred features.
+- [ ] Follow [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md), attach the exact
+  acceptance record and verify release notes/tag/checksums before publication.
+
+A candidate stays a pre-release if any required release gate is missing.
+A verified Ubuntu development checkout is not an accepted release artifact.
 
 ## Acceptance
 

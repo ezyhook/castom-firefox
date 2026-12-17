@@ -18,6 +18,9 @@ revisions. Automatic RC2/RC3 migration is outside this release's scope.
 [Release checklist](RELEASE-CHECKLIST.md) · [Desktop acceptance](RELEASE-ACCEPTANCE.md) ·
 [License](LICENSE) · [License scope](LICENSE-STATUS.md)
 
+[Development roadmap (audio, TUN, UDP)](https://github.com/ezyhook/castom-firefox/blob/develop/tun-network/TUN-ROADMAP.md) ·
+[Progress tracker #3](https://github.com/ezyhook/castom-firefox/issues/3)
+
 ## Install
 
 Keep the source checkout or extracted installer separate from the deployed
