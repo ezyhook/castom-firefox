@@ -502,6 +502,17 @@ General UDP remains disabled.
   upstream protocol tests, ten earlier UDP lab tests, sixteen trusted TUN
   tests; source review ready. This execution environment has not exercised
   the actual host BPF attachment, sing-box namespace or remote STUN path.
+- [x] First Ubuntu attempt (2026-12-17, `5cfba3d`): eight tests passed
+  and the original profile was active, then the protected DoH JSON question
+  check failed before any disposable namespace, service, or BPF pin was
+  created. This was not a data-plane or BPF failure. The exact JSON
+  representation was not captured.
+- [x] Parser correction: compare canonical ASCII DNS names (case-insensitive,
+  optional single trailing root dot) and exact question type A, allowing
+  unrelated JSON fields. Accept only public IPv4 A records on the verified
+  question's bounded, unambiguous CNAME chain; reject private, unrelated,
+  malformed or ambiguous answers. Ten external-lab tests and the existing
+  35 UDP/trusted-TUN tests passed; the live retry remains pending.
 - [ ] Ubuntu live: verify the actual fixed-endpoint BPF proof, two real
   STUN round trips with correct IP, failure on temporary host relay loss
   while identical numeric upstream control still works, recovery after

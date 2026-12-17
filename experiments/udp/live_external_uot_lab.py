@@ -37,19 +37,61 @@ def socks_get(port, url, *args):
                   *args,url,timeout=25)
 
 
+def dns_name(value):
+    # JSON DoH providers can render the same DNS name with or without a
+    # final root dot, and DNS ASCII labels compare case-insensitively.
+    require(type(value) is str and value.isascii(), 'Invalid DNS name')
+    name=(value[:-1] if value.endswith('.') else value).lower()
+    require(0 < len(name) <= 253 and all(
+        re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+        for label in name.split('.')), 'Invalid DNS name')
+    return name
+
+
 def stun_target(data):
-    require(type(data) is dict and data.get('Status')==0 and data.get('TC') is False,
+    require(type(data) is dict and type(data.get('Status')) is int
+            and data['Status']==0 and data.get('TC') is False,
             'Invalid protected DNS result')
-    require(data.get('Question')==[{'name':STUN_HOST+'.','type':1}],
-            'Unexpected STUN DNS question')
-    answers = data.get('Answer')
-    require(type(answers) is list,'Missing STUN DNS answers')
+    question=data.get('Question')
+    require(type(question) is list and len(question)==1 and type(question[0]) is dict,
+            'Unexpected STUN DNS question shape')
+    qname=dns_name(question[0].get('name'))
+    qtype=question[0].get('type')
+    require(qname==STUN_HOST and type(qtype) is int and qtype==1,
+            f'Unexpected STUN DNS question: name={qname}, type={qtype if type(qtype) is int else "non-integer"}')
+    answers=data.get('Answer')
+    require(type(answers) is list and 0<len(answers)<=64,'Missing or excessive STUN DNS answers')
+    records={}
     for item in answers:
-        if item.get('type')==1 and item.get('name')==STUN_HOST+'.':
-            address=public_address(item['data'])
+        require(type(item) is dict and type(item.get('type')) is int,'Malformed DNS answer')
+        if item['type'] not in (1,5):
+            continue
+        owner=dns_name(item.get('name'))
+        records.setdefault(owner,[]).append(item)
+    # Accept only A records reached from the exact question, along a
+    # bounded unambiguous CNAME chain. Never use an unrelated A record,
+    # additional-section address, private target, or host resolver.
+    owner=qname
+    seen=set()
+    for _ in range(9):
+        require(owner not in seen,'STUN DNS CNAME loop')
+        seen.add(owner)
+        rr=records.get(owner,[])
+        aliases=[dns_name(item.get('data')) for item in rr if item['type']==5]
+        addresses=[item.get('data') for item in rr if item['type']==1]
+        if aliases:
+            require(len(set(aliases))==1 and not addresses,'Ambiguous STUN DNS CNAME')
+            owner=aliases[0]
+            continue
+        require(addresses,'No public IPv4 STUN DNS answer on verified chain')
+        validated=[]
+        for value in addresses:
+            require(type(value) is str,'Malformed STUN DNS address')
+            address=public_address(value)
             require(address.version==4,'Expected IPv4 DNS answer')
-            return str(address)
-    raise ValueError('No direct public IPv4 STUN DNS answer')
+            validated.append(str(address))
+        return validated[0]
+    raise ValueError('STUN DNS CNAME chain too long')
 
 
 def config(role,target):

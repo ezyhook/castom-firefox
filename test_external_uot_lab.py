@@ -43,6 +43,31 @@ class ExternalUdp(unittest.TestCase):
             self.assertIn('--noproxy',argv)
             self.assertNotIn('--insecure',argv)
 
+    def test_doh_question_and_owner_root_dot_case_and_extra_fields(self):
+        for question,owner in (('stun.cloudflare.com','stun.cloudflare.com.'),
+                               ('STUN.CLOUDFLARE.COM.','STUN.Cloudflare.COM'),
+                               ('stun.cloudflare.com.','stun.cloudflare.com')):
+            data={'Status':0,'TC':False,'Question':[{'name':question,'type':1,'class':1}],
+                  'Answer':[{'name':owner,'type':1,'data':'8.8.8.8','TTL':60}]}
+            self.assertEqual(E.stun_target(data),'8.8.8.8')
+        for q in ({'name':'other.example','type':1},
+                  {'name':'stun.cloudflare.com..','type':1},
+                  {'name':'stun.cloudflare.com','type':28},
+                  {'name':'stun.cloudflare.com','type':True}):
+            with self.assertRaises(ValueError):
+                E.stun_target(dict(data,Question=[q]))
+
+    def test_doh_cname_only_reachable_public_a(self):
+        q={'Status':0,'TC':False,'Question':[{'name':E.STUN_HOST,'type':1}]}
+        alias={'name':E.STUN_HOST+'.','type':5,'data':'stun.example.net.'}
+        other={'name':'other.example.net.','type':1,'data':'1.1.1.1'}
+        dest={'name':'STUN.EXAMPLE.NET','type':1,'data':'8.8.8.8'}
+        self.assertEqual(E.stun_target(dict(q,Answer=[other,alias,dest])),'8.8.8.8')
+        for rr in ([other,alias], [alias,dict(alias,data='other.example.net'),dest,other],
+                   [alias,dict(dest,type=5,data=E.STUN_HOST)], [alias,dict(dest,data='127.0.0.1')],
+                   [alias,dest,dict(dest,data='192.168.1.1')], [alias,dict(dest,name=E.STUN_HOST)]):
+            with self.assertRaises(ValueError):E.stun_target(dict(q,Answer=rr))
+
     def test_bpf_exact_hooks_and_systemd_filters(self):
         ids={p:100+i for i,p in enumerate(E.HOOKS)}
         rows=[f'{ids[p]} {hook} {p}' for p,(_,hook) in E.HOOKS.items()]

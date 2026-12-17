@@ -174,6 +174,12 @@ filter and its recorded SHA-256, bpffs, bpftool, socat, systemd, and sudo.
 It uses only a single public IPv4 STUN destination on UDP 3478, with the
 numeric destination resolved by HTTPS DoH through the same selected SOCKS
 listener. It verifies the exact destination by direct UoT before the test.
+The first live attempt failed before allocating resources because the
+JSON question check required an exact dictionary and trailing root dot.
+The corrected parser compares canonical DNS names and exact A question
+type, follows only a bounded unambiguous CNAME chain in the authenticated
+HTTPS response, and rejects non-public or unrelated A addresses. It does
+not fall back to host DNS.
 
 ```sh
 python3 -B test_external_uot_lab.py
