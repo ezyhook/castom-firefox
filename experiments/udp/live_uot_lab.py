@@ -175,10 +175,13 @@ class Lab:
                 int(info['CapEff'],16)==cap and int(info['CapBnd'],16)==cap and
                 info['NoNewPrivs'].strip()=='1', 'Unexpected lab worker privileges')
 
-    def proxy(self, role):
-        name = self.prefix+'-'+role+'.service'
-        return self.service(role, role, [BIN, 'run', '-c', '/run/credentials/'+name+'/config.json'],
-                            tun=role=='client', allow_receiver=role=='receiver',
+    def proxy(self, role, *, native_tail=False, label=None):
+        label = label or role
+        name = self.prefix+'-'+label+'.service'
+        namespace_role = 'receiver' if role == 'native' else role
+        real_udp = role == 'native' or (role == 'receiver' and not native_tail)
+        return self.service(namespace_role, label, [BIN, 'run', '-c', '/run/credentials/'+name+'/config.json'],
+                            tun=role=='client', allow_receiver=real_udp,
                             credentials=(('config.json',self.configs[role]),))
 
     def listener(self, role, port, udp=False):
@@ -247,17 +250,39 @@ class Lab:
         print('PASS: all disposable services, namespaces and credentials removed', flush=True)
 
 
-def live(project):
+def check_original(project, profile, expected=None):
+    if profile is None:
+        return None
+    require(re.fullmatch(r'[a-z][a-z0-9-]{0,19}', profile) and profile != 'test',
+            'Invalid managed profile name')
+    state = json.loads(output(project/'castom-firefox', 'status', profile, timeout=150))
+    require(state.get('namespace') == 'castom-firefox4-'+profile and
+            state.get('managed') is True and state.get('browser_present') is True and
+            state.get('network_mode') == 'tun' and state.get('bpf') and
+            all(state.get('services', {}).get(p) == 'active'
+                for p in ('dns','relay-host','relay-netns','tun','browser')),
+            'Selected managed TUN profile is not fully active')
+    identity = (state.get('gateway_uid'),state.get('tun_uid'))
+    require(all(type(uid) is int and uid > 0 for uid in identity) and
+            identity[0] != identity[1] and (expected is None or identity == expected),
+            'Managed worker identity changed')
+    return identity
+
+
+def live(project, *, native_tail=False, profile=None):
     require(os.getuid()!=0, 'Run as desktop user')
     digest = verified_binary(project)
+    original = check_original(project, profile)
+    if original is not None:
+        print('PASS: existing managed TUN profile active before lab', flush=True)
     lab = Lab()
     print('Disposable UDP lab:', lab.prefix, flush=True)
     subprocess.run([SUDO,'-v'], check=True)
     with tempfile.TemporaryDirectory(prefix='cf-udp-config-') as tmp:
         tmp = Path(tmp)
-        for role in ROLES:
+        for role in ROLES + (('native',) if native_tail else ()):
             path = tmp/(role+'.json')
-            path.write_text(json.dumps(udp_policy.config(role)))
+            path.write_text(json.dumps(udp_policy.config(role,native_tail=native_tail)))
             path.chmod(0o600)
             run(BIN, 'check', '-c', path)
             lab.configs[role] = path
@@ -282,7 +307,12 @@ def live(project):
                 for port in (udp_policy.ECHO_PORT,udp_policy.DENIED_PORT):
                     lab.expect('receiver','reply',target,port,attempts=4)
             print('PASS: controlled IPv4/IPv6 receivers and negative-control port verified',flush=True)
-            lab.proxy('receiver')
+            native = None
+            if native_tail:
+                native = lab.proxy('native',native_tail=True)
+                wait(lambda: lab.listener('receiver',udp_policy.NATIVE_PORT))
+                print('PASS: isolated native SOCKS5 peer ready',flush=True)
+            lab.proxy('receiver',native_tail=native_tail)
             wait(lambda: lab.listener('receiver',udp_policy.IN_PORT))
             outbound = lab.bridge('gateway','receiver','upstream')
             lab.proxy('gateway')
@@ -303,7 +333,8 @@ def live(project):
             print('PASS: three isolated namespaces; only client has TUN default routes',flush=True)
             for target in udp_policy.TARGETS:
                 lab.expect('client','reply',target,udp_policy.ECHO_PORT,attempts=4)
-                print('PASS: two UDP datagrams round-trip through both UoT hops: '+target,flush=True)
+                print('PASS: two UDP datagrams round-trip through both UoT hops'+
+                      (' and native SOCKS5 tail: ' if native_tail else ': ')+target,flush=True)
             lab.expect('client','blocked',udp_policy.TARGETS[0],udp_policy.DENIED_PORT)
             print('PASS: wrong UDP destination port rejected although receiver is listening',flush=True)
             lab.stop(outbound)
@@ -317,6 +348,20 @@ def live(project):
             for target in udp_policy.TARGETS:
                 lab.expect('client','reply',target,udp_policy.ECHO_PORT,attempts=4)
             print('PASS: UDP recovered through restored bridge',flush=True)
+            if native_tail:
+                lab.stop(native)
+                require(not lab.listener('receiver',udp_policy.NATIVE_PORT),
+                        'Stopped native SOCKS5 peer still listening')
+                lab.topology('client',tun=True)
+                for target in udp_policy.TARGETS:
+                    lab.expect('receiver','reply',target,udp_policy.ECHO_PORT)
+                    lab.expect('client','blocked',target,udp_policy.ECHO_PORT)
+                print('PASS: UDP blocked when native SOCKS5 peer stops',flush=True)
+                lab.proxy('native',native_tail=True,label='native-retry')
+                wait(lambda: lab.listener('receiver',udp_policy.NATIVE_PORT))
+                for target in udp_policy.TARGETS:
+                    lab.expect('client','reply',target,udp_policy.ECHO_PORT,attempts=4)
+                print('PASS: UDP recovered through restored native SOCKS5 peer',flush=True)
             lab.stop(tun)
             lab.topology('client')
             for target in udp_policy.TARGETS:
@@ -331,15 +376,20 @@ def live(project):
         finally:
             lab.cleanup()
     require(verified_binary(project)==digest,'Managed sing-box changed during lab')
+    if original is not None:
+        check_original(project, profile, original)
+        print('PASS: original managed TUN session remains active', flush=True)
     print('PASS: same protected binary; no managed profile modified',flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project',type=Path,required=True)
+    parser.add_argument('--native-tail',action='store_true',help='Test a native SOCKS5 adapter inside the isolated receiver')
+    parser.add_argument('--profile',help='Verify an existing managed TUN profile remains active throughout the lab')
     args = parser.parse_args()
     try:
-        live(args.project.resolve(strict=True))
+        live(args.project.resolve(strict=True),native_tail=args.native_tail,profile=args.profile)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
             print(exc.stderr.strip()[-1800:], file=sys.stderr)

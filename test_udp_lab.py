@@ -46,6 +46,52 @@ class UdpLab(unittest.TestCase):
         self.assertEqual(policy.ECHO_PORT,packet.PORT)
         self.assertEqual(policy.DENIED_PORT,packet.DENIED_PORT)
 
+    def test_native_tail_is_explicit_and_never_direct_on_adapter(self):
+        for role in ('client','gateway'):
+            self.assertEqual(policy.config(role,native_tail=True),policy.config(role))
+        adapter = policy.config('receiver',native_tail=True)
+        self.assertEqual(adapter['outbounds'],[{
+            'type':'socks','tag':'protected','server':'127.0.0.1',
+            'server_port':policy.NATIVE_PORT,'version':'5','network':'udp',
+            'udp_over_tcp':False,
+        }])
+        self.assertEqual(adapter['inbounds'][0]['listen_port'],policy.IN_PORT)
+        actual = policy.config('native',native_tail=True)
+        self.assertEqual(actual['inbounds'][0]['listen_port'],policy.NATIVE_PORT)
+        self.assertEqual(actual['inbounds'][0]['listen'],'127.0.0.1')
+        self.assertEqual(actual['outbounds'],[{'type':'direct','tag':'protected'}])
+        self.assertEqual(adapter['route'],actual['route'])
+        with self.assertRaises(ValueError):
+            policy.config('native')
+        with self.assertRaises(ValueError):
+            policy.config('receiver',native_tail='true')
+
+    def test_native_peer_and_adapter_have_different_socket_policies(self):
+        l=lab.Lab()
+        l.configs={'receiver':Path('/tmp/receiver.json'),'native':Path('/tmp/native.json')}
+        with patch.object(l,'service') as service:
+            l.proxy('receiver',native_tail=True)
+            self.assertFalse(service.call_args.kwargs['allow_receiver'])
+            l.proxy('native',native_tail=True,label='native-retry')
+            self.assertEqual(service.call_args.args[0:2],('receiver','native-retry'))
+            self.assertTrue(service.call_args.kwargs['allow_receiver'])
+
+    def test_original_profile_guard_requires_verified_tun_and_same_identities(self):
+        state={'namespace':'castom-firefox4-demo','managed':True,'browser_present':True,
+               'network_mode':'tun','bpf':'verified','gateway_uid':62001,'tun_uid':62002,
+               'services':{k:'active' for k in ('dns','relay-host','relay-netns','tun','browser')}}
+        with patch.object(lab,'output',return_value=json.dumps(state)):
+            self.assertEqual(lab.check_original(Path('/tmp/project'),'demo'),(62001,62002))
+            with self.assertRaisesRegex(ValueError,'identity changed'):
+                lab.check_original(Path('/tmp/project'),'demo',(62001,62003))
+        state['services']['dns']='inactive'
+        with patch.object(lab,'output',return_value=json.dumps(state)):
+            with self.assertRaisesRegex(ValueError,'not fully active'):
+                lab.check_original(Path('/tmp/project'),'demo')
+        with patch.object(lab,'output') as output:
+            self.assertIsNone(lab.check_original(Path('/tmp/project'),None))
+            output.assert_not_called()
+
     def test_packet_roundtrip_uses_two_distinct_payloads(self):
         mock=MagicMock()
         sock=mock.return_value.__enter__.return_value

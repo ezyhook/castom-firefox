@@ -10,6 +10,7 @@ ECHO_PORT = 19042
 DENIED_PORT = ECHO_PORT + 1
 IN_PORT = 1080
 OUT_PORT = 1081
+NATIVE_PORT = 1082
 
 
 def uot_outbound():
@@ -20,24 +21,35 @@ def uot_outbound():
     }
 
 
-def config(role):
-    """Three separate instances; only receiver may create a real UDP socket."""
+def config(role, *, native_tail=False):
+    """Use a controlled native SOCKS5 tail only inside the receiver namespace."""
+    if type(native_tail) is not bool or (role == 'native' and not native_tail):
+        raise ValueError('Native tail must be explicitly selected')
     if role == 'client':
         inbound = {
             'type': 'tun', 'tag': 'lab-in', 'interface_name': TUN,
             'address': deepcopy(TUN_ADDRESSES), 'mtu': 1400,
             'stack': 'gvisor', 'auto_route': False, 'dns_mode': 'disabled',
         }
-    elif role in ('gateway', 'receiver'):
+    elif role in ('gateway', 'receiver', 'native'):
         inbound = {
             'type': 'socks', 'tag': 'lab-in', 'listen': '127.0.0.1',
-            'listen_port': IN_PORT,
+            'listen_port': NATIVE_PORT if role == 'native' else IN_PORT,
         }
     else:
         raise ValueError('Unknown lab role')
-    outbound = uot_outbound() if role != 'receiver' else {
-        'type': 'direct', 'tag': 'protected',
-    }
+    if role in ('client', 'gateway'):
+        outbound = uot_outbound()
+    elif role == 'receiver' and native_tail:
+        # Keep UoT on the cross-namespace stream. The adapter alone creates
+        # a native SOCKS5 association to the isolated local test peer.
+        outbound = {
+            'type': 'socks', 'tag': 'protected', 'server': '127.0.0.1',
+            'server_port': NATIVE_PORT, 'version': '5', 'network': 'udp',
+            'udp_over_tcp': False,
+        }
+    else:
+        outbound = {'type': 'direct', 'tag': 'protected'}
     return {
         'log': {'level': 'info'},
         'inbounds': [inbound],

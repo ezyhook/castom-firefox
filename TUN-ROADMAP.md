@@ -27,16 +27,18 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–7 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup and relaunch accepted | Other fault paths, independent profiles, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stage 4A laboratory implemented; source tests passed | Live lab, actual upstream capability and external delivery, managed integration |
+| 4 — Optional UDP | Stage 4A live lab accepted on Ubuntu; native SOCKS5 tail candidate | Native-tail live acceptance, actual upstream capability and external delivery, managed integration |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** run Stage 4A's disposable UoT lab on Ubuntu with the
-installed trusted binary; confirm real datagram delivery, interruption, recovery
-and cleanup. Then test the explicitly selected compatible upstream and controlled
-external endpoint before managing UDP in a browser profile. Complete remaining
-TCP TUN lifecycle checks before declaring TUN supported. Keep the default SOCKS
-mode and all host UDP denial hooks. Defer unrelated relay refactoring.
+**Immediate next action:** identify the exact installed wireproxy-awg build and
+its SOCKS5 dependency without opening an association; confirm the isolated
+native SOCKS5 tail candidate on Ubuntu. Also inspect the existing managed
+profile's state and journal timeline because the current network unit timestamps
+were empty. Once a compatible safe upstream is confirmed, test protected
+external UDP delivery before managing UDP in a browser profile. Complete the
+remaining TCP TUN lifecycle checks before declaring TUN supported. Keep the
+default SOCKS mode and all host UDP denial hooks.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -329,7 +331,7 @@ Keep UDP opt-in and perform real capability and data-path tests. Reject
 unsupported combinations in the manager before launch. New protocol, endpoint
 and lifecycle rules require a separate security review.
 
-### Stage 4A — Disposable UoT lab (source ready; live acceptance pending)
+### Stage 4A — Disposable UoT lab (Ubuntu live accepted)
 
 See [experiments/udp/README.md](experiments/udp/README.md). Three temporary
 network namespaces simulate the client TUN, intermediate gateway and upstream
@@ -344,18 +346,61 @@ TUN and cleanup. The installed controller, payload and BPF filter remain
 unchanged. No real upstream credential or external UDP endpoint is used.
 
 Seven new lab tests and the existing 15 trusted-TUN and 17 disposable-TUN
-tests passed in the source workspace on 2026-12-17. Live sing-box parser and
-namespace/data-plane validation are still required on the desktop.
+tests passed in the source workspace on 2026-12-17. The operator then ran the
+live lab on Ubuntu at `2c8cb23469c039f39177a36c3019abcb8c373be6`: all seven
+unit tests passed; the installed binary passed its parser check and the lab
+reported two distinct datagram round trips through both UoT hops for IPv4
+and IPv6, wrong-port rejection against a live receiver, failure and recovery
+of the upstream stream relay, no UDP without TUN, and removal of every
+disposable resource. The protected binary remained unchanged.
 
-- [ ] Ubuntu live isolated UoT lab: controlled IPv4 and IPv6 delivery, deny
+- [x] Ubuntu live isolated UoT lab: controlled IPv4 and IPv6 delivery, deny
   wrong port, interruption, recovery, cleanup.
-- [ ] Determine the actual selected upstream protocol and UoT support;
-  prove bidirectional delivery to a controlled external receiver through
-  the unchanged fixed TCP endpoint. If unsupported, leave UDP disabled.
+- [ ] Determine the actual selected upstream protocol and exact supported
+  UDP transport; prove bidirectional delivery to a controlled external
+  receiver with endpoint confinement. If unsupported, leave UDP disabled.
 - [ ] Implement separate explicit profile opt-in only after the external
   proof; keep gateway BPF, selected DNS, IP mode and TCP-only default.
 - [ ] Cover candidate/runtime update, faults, rollback, profile concurrency
   and desktop acceptance for any new authorized transport.
+
+### Stage 4B.1 — Native SOCKS5 tail candidate and upstream selection
+
+The operator identified the existing local SOCKS5 process as wireproxy-awg
+(2026-12-17). The precise fork, version and dependency versions are still
+unknown. Do not equate SOCKS5 with UoT support. Some wireproxy-awg versions
+support native UDP ASSOCIATE; the public artem-russkikh fork's go.mod reviewed
+on this date lists things-go/go-socks5 v0.0.5. An upstream
+[security report](https://github.com/windtf/wireproxy/issues/199) describes
+a wildcard UDP bind in this dependency version; the
+[go-socks5 v0.1.0 release](https://github.com/things-go/go-socks5/releases/tag/v0.1.0)
+includes a bind-address change. This is a risk to verify, not a finding
+about the user's unknown local executable. Do not issue UDP ASSOCIATE to
+the existing host listener until its actual safe binding behavior is
+established. Do not log or request any VPN or proxy credentials.
+
+The disposable lab now also has an explicit `--native-tail` variant. Both
+cross-namespace links stay UoT; in the receiver namespace a separate
+loopback-only adapter converts UoT to native SOCKS5 UDP ASSOCIATE toward a
+controlled local proxy. Only the controlled native proxy can reach the
+echo addresses. This exercises an alternative for a native SOCKS5 upstream
+without touching the real wireproxy service or opening host UDP. The native
+proxy is stopped and relaunched in addition to the earlier bridge tests.
+An optional `--profile` confirms that the selected managed TUN session
+remains active and its worker UIDs unchanged before and after the lab.
+All ten UDP source tests and the 32 existing TUN tests pass; the new live
+native-tail test is pending. This does not authorize an adapter in the host
+namespace: the negotiated UDP endpoint and socket ownership must be
+explicitly verified and kernel-confined before such integration.
+
+- [ ] Identify actual wireproxy build and dependency; choose UoT-capable
+  upstream or explicitly approved, safely confined native UDP ASSOCIATE.
+- [ ] Live isolated native-tail delivery/fault/recovery and unchanged
+  managed TUN session.
+- [ ] Real upstream/controlled external UDP proof; preserve fixed TCP
+  egress of the current gateway, no arbitrary host UDP relay.
+- [ ] Separate security review for dynamic native UDP relay endpoint
+  authorization (including bind address and lifetime).
 
 ### Startup performance follow-up
 
@@ -370,6 +415,10 @@ contribution of each phase has not yet been measured.
 
 - [ ] Record monotonic systemd unit start times and, where needed, explicit
   readiness phase timings on the real host without logging proxy secrets.
+  The first requested systemctl timestamp snapshot showed empty fields for
+  all four network units and a browser timestamp. Inspect exact-generation
+  unit journals and current status first; the output alone does not establish
+  when or why networking stopped.
 - [ ] Investigate the initial default-route/interface-monitor convergence
   and repeated verification cost; optimize only measured bottlenecks.
 - [ ] Re-run fail-closed, readiness including exit-IP mismatch and real

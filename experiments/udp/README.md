@@ -78,3 +78,35 @@ supports UoT or that real Internet UDP is usable. Before integrating this
 policy in the trusted controller, test the explicitly selected compatible
 upstream and external controlled datagram receiver without relaxing host
 BPF. General UDP, native UDP ASSOCIATE, QUIC/HTTP3 and WebRTC remain disabled.
+
+## Stage 4B.1: optional native SOCKS5 tail
+
+The first UoT-only lab passed on Ubuntu at revision
+`2c8cb23469c039f39177a36c3019abcb8c373be6`. The user subsequently identified
+the existing upstream as wireproxy-awg; its exact build and UoT/native UDP
+support are not yet established. Do not send UDP ASSOCIATE to the user's
+actual upstream until its UDP listener confinement is reviewed (see the
+[upstream dependency report](https://github.com/windtf/wireproxy/issues/199)).
+
+The new lab option adds one controlled native SOCKS5 server inside the
+existing disposable receiver namespace. The original receiver becomes a
+loopback-only UoT-to-native SOCKS5 adapter. The added server alone reaches
+the two isolated echo destinations. It also exercises stopping and restarting
+that native peer, without changing either cross-namespace UoT relay.
+
+```sh
+python3 -B test_udp_lab.py
+sudo -v
+python3 -B experiments/udp/live_uot_lab.py \
+    --project "$HOME/main/castom_firefox/rc4" --native-tail \
+    --profile release-test
+```
+
+The optional profile guard requires the existing managed TUN profile's five
+services to be active before and after the test with unchanged gateway and
+worker UIDs. Omit the option if all managed profiles are intentionally closed.
+The first lab did not inspect concurrent managed profile state. No native
+SOCKS5 association is made to any host listener by this new test; the local
+native proxy and actual UDP sockets are confined to the same disposable
+receiver namespace. A successful lab is not authorization for a host-side
+adapter or evidence of external Internet UDP through wireproxy.
