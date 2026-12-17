@@ -33,6 +33,8 @@ open until all required gates pass or the maintainer explicitly revises scope.
 
 **Immediate next action** — Keep the relaunched `udp-test` and the existing
 TCP-only `release-test` running. From the updated development checkout,
+including the namespace permission fix
+[5fdb45c](https://github.com/ezyhook/castom-firefox/commit/5fdb45c3a058e58c2f2c67e0f857e0980a50d405),
 run the following as the desktop user against the existing installation.
 
 ```bash
@@ -615,6 +617,15 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
 - [ ] Ubuntu post-relaunch delivery. Verify fresh protected DNS and
   matching SOCKS/TUN HTTPS results for each profile and two real UoT
   STUN responses matching the UDP profile's current HTTPS exit.
+  The maintainer's 2026-12-18 attempt with checkout `3811122` stopped
+  before the first network probe because the desktop user could not
+  stat the protected namespace path. No fresh transport result was obtained.
+- [x] Development check permission fix (2026-12-18,
+  [5fdb45c](https://github.com/ezyhook/castom-firefox/commit/5fdb45c3a058e58c2f2c67e0f857e0980a50d405)).
+  Read the namespace inode with `sudo -n stat` and validate its value.
+  Network probes still run as the desktop user with capabilities removed.
+  Reproduced the reported permission error in a targeted regression,
+  then all ten managed UDP tests passed. The host rerun remains pending.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
   refusal, public/private/IPv6 policy and other fault paths (worker,
   namespace relay and gateway).
