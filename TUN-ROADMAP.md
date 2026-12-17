@@ -208,6 +208,21 @@ trusted pins have been updated together. Install this development revision
 only for the Ubuntu acceptance run, with all managed sessions closed.
 Ordinary UDP, HTTP/3 and WebRTC remain disabled.
 
+Ubuntu 26.04 managed desktop acceptance at
+`0afa6de2dc0472a2227f43e8e0ee21814a6ea59c` confirmed successful
+application/controller upgrade, the advertised contract, a running dual TUN
+profile with five active services and separate dynamic gateway/worker UIDs,
+and a browser DNS test showing the selected Cloudflare provider. The
+readiness child encountered a DNS timeout during startup: the parent
+retried successfully, but the uncaught child exception triggered the
+desktop crash reporter. The follow-up fixes expected probe failures to
+return a diagnostic on stderr and a nonzero exit without a traceback. It
+keeps the existing retry limit, identity checks and fatal exit-IP mismatch;
+failed readiness still prevents browser launch. The regression explicitly
+injects a DNS socket timeout and tests the actual CLI failure exit.
+Live fail-closed, cleanup, concurrency and update/rollback acceptance are
+still required.
+
 ## Stage 3 — Endpoint relay simplification
 
 Evaluate descriptor passing against current Unix-socket relays. Keep host

@@ -981,6 +981,20 @@ def tun_readiness_probe(expected_net):
     return answers
 
 
+def tun_readiness_main(expected_net):
+    # This subprocess is deliberately retried by the privileged parent.
+    # An expected network failure is a nonzero exit, not an uncaught Python
+    # exception (which desktop crash reporters can mistake for a broker crash).
+    try:
+        answer=tun_readiness_probe(expected_net)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+        detail=' '.join(str(exc).split())[:500]
+        print(f'ERROR: TUN readiness: {type(exc).__name__}: {detail}',file=sys.stderr,flush=True)
+        return 1
+    print(json.dumps(answer,sort_keys=True),flush=True)
+    return 0
+
+
 def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, attempts=4):
     require(type(uid) is int and uid>0 and type(gid) is int and gid>0
             and type(attempts) is int and 1<=attempts<=4,'Invalid TUN readiness request')
@@ -1000,6 +1014,8 @@ def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, at
             control=str(ipaddress.IPv4Address(pair['socks']))
             actual=str(ipaddress.IPv4Address(pair['tun']))
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            detail=' '.join(str(exc).split())[:500]
+            print(f'TUN readiness attempt {attempt+1}/{attempts} failed: {detail}',file=sys.stderr,flush=True)
             if attempt+1==attempts:raise ValueError('Protected TUN readiness failed') from exc
             time.sleep(1)
             continue
@@ -1508,7 +1524,7 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--tun-readiness':
-        print(json.dumps(tun_readiness_probe(sys.argv[2]),sort_keys=True))
+        raise SystemExit(tun_readiness_main(sys.argv[2]))
     else:
         require(len(sys.argv)==1,'Unexpected controller arguments')
         main()

@@ -1,8 +1,13 @@
 """Trusted TUN policy and readiness; portable, no privileged side effects."""
+import contextlib
 import hashlib
+import io
 import json
+import shutil
 import stat
 import struct
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -198,6 +203,56 @@ class TrustedTun(unittest.TestCase):
                     D.tun_readiness_probe(net)
                 dns.assert_not_called()
 
+    def test_readiness_child_reports_expected_failures_without_traceback(self):
+        for error in (TimeoutError('timed out'),OSError('unreachable'),
+                      ValueError('invalid reply'),RuntimeError('curl: failed'),
+                      subprocess.TimeoutExpired(['curl'],8)):
+            with self.subTest(error=type(error).__name__), \
+                 patch.object(D,'tun_readiness_probe',side_effect=error), \
+                 contextlib.redirect_stdout(io.StringIO()) as out, \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(D.tun_readiness_main('net:[789]'),1)
+                self.assertEqual(out.getvalue(),'')
+                self.assertIn(type(error).__name__,err.getvalue())
+                self.assertNotIn('Traceback',err.getvalue())
+        with patch.object(D,'tun_readiness_probe',return_value={'socks':'8.8.8.8','tun':'8.8.8.8'}), \
+             contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(D.tun_readiness_main('net:[789]'),0)
+            self.assertEqual(json.loads(out.getvalue()),{'socks':'8.8.8.8','tun':'8.8.8.8'})
+            self.assertEqual(err.getvalue(),'')
+
+    def test_readiness_child_handles_dns_socket_timeout_before_https(self):
+        net='net:[789]'
+        status='\n'.join(k+': 0000' for k in ('CapEff','CapPrm','CapBnd','CapInh','CapAmb'))+'\nNoNewPrivs: 1\n'
+        with patch.object(D.os,'getuid',return_value=1000), \
+             patch.object(D.os,'readlink',return_value=net), \
+             patch.object(D.Path,'read_text',return_value=status), \
+             patch.object(D.socket,'socket') as factory, \
+             patch.object(D,'cmd') as command, \
+             contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            sock=factory.return_value.__enter__.return_value
+            sock.recv.side_effect=TimeoutError('timed out')
+            self.assertEqual(D.tun_readiness_main(net),1)
+            sock.connect.assert_called_once_with((D.TUN_DNS,53))
+            command.assert_not_called()
+            self.assertEqual(out.getvalue(),'')
+            self.assertIn('TimeoutError: timed out',err.getvalue())
+            self.assertNotIn('Traceback',err.getvalue())
+
+    def test_readiness_child_cli_rejects_invalid_namespace_cleanly(self):
+        # Exercise the actual __main__ dispatch in an independent process.
+        for name in ('daemon.py','dns_settings.py'):
+            shutil.copyfile(runtime_stage.source(name),self.runs/name)
+        result=subprocess.run([sys.executable,'-I','-B',str(self.runs/'daemon.py'),
+                               '--tun-readiness','not-a-namespace'],
+                              capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(result.stdout,'')
+        self.assertIn('Unexpected TUN probe identity',result.stderr)
+        self.assertNotIn('Traceback',result.stderr)
+
     def test_bounded_parent_readiness_and_fatal_mismatch(self):
         net='net:[789]'
         good=SimpleNamespace(stdout=json.dumps(dict(socks='8.8.8.8',tun='8.8.8.8')))
@@ -291,7 +346,10 @@ class TrustedTun(unittest.TestCase):
             'e26f47213c98e24d1dc41753a458d8574ae9601feb3d8b8aa5fb62200cc3bfb3'})
         self.assertIn(old,setup.cache_repair_pins())
         self.assertEqual(setup.runtime_revision({'sources':old}),'rc4-cache-current')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1')
+        managed=dict(setup.RUNTIME_PINS,**{'daemon.py':'d0ac63b771fc9e56118fdbf51f1f14e835db8f08764f30249feb9c745a1d6a55'})
+        self.assertIn(managed,setup.cache_repair_pins())
+        self.assertEqual(setup.runtime_revision({'sources':managed}),'tun-managed-v1')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-readiness')
         primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})
         self.assertEqual(setup.runtime_revision({'sources':primitives}),'tun-worker-primitives')
 
