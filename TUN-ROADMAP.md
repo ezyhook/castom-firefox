@@ -27,23 +27,26 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup and concurrent TCP-only profile evidenced on Ubuntu | Relaunch with fresh UDP/HTTPS delivery, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup, relaunch state and concurrent TCP-only profile evidenced on Ubuntu | Fresh UDP/HTTPS delivery after relaunch, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** The maintainer's 2026-12-18 follow-up confirms
-automatic managed UDP cleanup after the isolated host-relay loss: `idle
-udp-test` passed, the named namespace, run directory and BPF pin directory
-were absent, and the inactive/unmanaged status had no PIDs. The independent
-`release-test` TUN profile remained active and managed with BPF attachments.
-This report does not include a new HTTPS or UDP delivery probe, and it does
-not independently re-attest the installed commit. Next relaunch `udp-test`,
-validate its exact managed UDP contract, fresh protected HTTPS and two real
-UoT STUN replies against the current HTTPS exit, then recheck the independent
-TCP-only control. Run remaining faults and browser-side DNS/browsing as
-separate acceptance gates. Matching exits are not proof of the upstream's
-VPN route. Keep HTTP/3 and WebRTC disabled, published RC4 unchanged and
-SOCKS/TCP-only the default.
+**Immediate next action** — Keep the relaunched `udp-test` and the existing
+TCP-only `release-test` running. From the updated development checkout,
+run the following as the desktop user against the existing installation.
+
+```bash
+sudo -v &&
+python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test
+```
+
+The check uses the installed controller's unprivileged network probes. It
+compares fresh SOCKS and transparent TUN HTTPS exits within each profile,
+checks two real STUN replies only on the opted-in profile, and rechecks
+both sessions. It prints no exit addresses. Leave the installation and
+profiles unchanged during the check. Browser DNS/browsing, upstream VPN
+selection and the other fault paths each require separate evidence.
+Keep HTTP/3 and WebRTC disabled and SOCKS/TCP-only the default.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -595,9 +598,23 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   Concurrent `release-test` remained managed with all five services
   active and BPF hooks reported. No protected HTTPS probe was supplied
   after this cleanup, and the installed commit was not re-attested.
-- [ ] Ubuntu relaunch: start the same UDP profile and independently verify
-  current protected HTTPS, two distinct real UoT STUN responses matching
-  the HTTPS exit and unaffected concurrent TCP-only control.
+- [x] Ubuntu relaunch state (maintainer report, 2026-12-18, following
+  the `ae1fab7` installation, revision not independently rechecked).
+  Both profiles were managed with browsers present, all five services
+  active and BPF output present. The relaunched `udp-test` reported TUN,
+  UoT v2, distinct gateway and worker UIDs and `udp_verified_at_start=true`.
+  Concurrent `release-test` retained TUN with UDP off.
+- [x] Development tooling and Manager fix (2026-12-18,
+  [34f45c8](https://github.com/ezyhook/castom-firefox/commit/34f45c8e357d2fc9e7fc9cfb84b573aa0ecb2613)).
+  Added the paired check above. Reproduced the Manager rejecting the
+  controller's successful SOCKS and TUN trial. Layout 2 now requires the
+  current reply with a valid IPv4 address. The legacy gateway-only reply
+  is confined to layout 1. The source suite completed all 35 current
+  suites with 306 tests passing and seven root simulations skipped.
+  Source integrity review passed. Live activation and rollback remain open.
+- [ ] Ubuntu post-relaunch delivery. Verify fresh protected DNS and
+  matching SOCKS/TUN HTTPS results for each profile and two real UoT
+  STUN responses matching the UDP profile's current HTTPS exit.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
   refusal, public/private/IPv6 policy and other fault paths (worker,
   namespace relay and gateway).
