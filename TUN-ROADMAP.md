@@ -27,22 +27,22 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed UoT v2 source candidate | Confirm intended upstream route; managed profile live/fault/cleanup/update acceptance, external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C installed and managed UDP startup proven on Ubuntu | Confirm intended upstream route; repeat live probe, managed fault/cleanup/update acceptance, external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** Stage 4B.2b real external TUN/UoT lab passed
-on Ubuntu using the sing-box loopback listener on port 1099. Stage 4C
-adds explicitly opted-in managed public IPv4 UDP via UoT v2. First run
-the source tests and upgrade the development installation while both
-existing profiles are idle. Create a separate test profile selecting
-the verified SOCKS5 listener, TUN mode and UDP over TCP v2. Confirm
-the intended upstream outbound separately; matching IPs alone are not
-proof of its protected route. Verify startup proof, real managed UDP,
-failure and cleanup before widening scope. Do not enable HTTP/3 or
-WebRTC yet. Keep published RC4 unchanged and default SOCKS/TCP-only
-behavior. Native association on the identified old wireproxy dependency
-remains excluded.
+**Immediate next action:** Stage 4C candidate `ae1fab7` installed
+successfully on Ubuntu; all 17 targeted tests passed. A separate IPv4
+managed TUN/UoT profile with SOCKS5 listener on port 1099 launched and
+reported all five services active and `udp_verified_at_start: true`.
+Repeat protected DoH, numeric HTTPS parity and both STUN transactions in
+the running namespace without privileges; measure startup. Then cover
+managed negative controls, fault/shutdown, cleanup and concurrent
+TCP-only profile. Confirm the intended upstream outbound separately;
+matching IPs alone are not proof of its protected route. Do not enable
+HTTP/3 or WebRTC yet. Keep published RC4 unchanged and default
+SOCKS/TCP-only behavior. Native association on the identified old
+wireproxy dependency remains excluded.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -548,10 +548,22 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   downgrades. Manager reports verification at start, not continuous UDP
   liveness. Source regressions include policy/contract, STUN and DNS parsing,
   worker order, profile edits and launch gates.
-- [ ] Ubuntu: install exact development candidate; create separate
-  UDP-enabled test profile through Manager using port 1099; verify all five
-  services, UDP proof and Firefox HTTPS/DNS. Repeat actual UDP probe in
-  the managed namespace without privileges; measure startup.
+- [x] Ubuntu installation and managed launch (2026-12-17,
+  [ae1fab7](https://github.com/${repo}/commit/ae1fab754fd929592cb183448cd6d555aeeae26e)):
+  eight managed UDP tests, six managed TUN tests and three profile-mode
+  tests passed. Installer retained user data and activated/enabled
+  `tun-managed-v1-udp` with UDP contract 1. The separate IPv4 UDP
+  profile subsequently reported a live browser, all five services active,
+  distinct gateway/worker UIDs, the four custom BPF socket hooks plus
+  the systemd filters, and `network_mode=tun`, `udp_mode=uot-v2`,
+  `udp_verified_at_start=true`. The latter attests successful startup
+  protected DNS, HTTPS parity and two matching STUN transactions according
+  to the pinned controller's startup gate. No endpoint IPs or credentials
+  are recorded. Independent post-start delivery and browser-site/DNS
+  acceptance remain outstanding.
+- [ ] Ubuntu: repeat actual UDP and numeric HTTPS probes in the running
+  managed namespace without privileges; verify Firefox browsing and DNS,
+  and record startup timings.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
   refusal, public/private/IPv6 policy, fail-closed on worker/relay/gateway
   failure, independent simultaneous TCP-only profile, cleanup, relaunch.
