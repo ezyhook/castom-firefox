@@ -179,14 +179,64 @@ class MountAliases(unittest.TestCase):
         guest = table()
         changed = table('2 1 8:2 / /other rw - ext4 /dev/data rw')
         roots = {Path('/home/alice')}
-        with patch.object(D.os, 'readlink', side_effect=['mnt:[2]', 'mnt:[1]', 'mnt:[2]']), \
+        reads = ['mnt:[2]', 'mnt:[1]', 'mnt:[2]'] + ['mnt:[2]','mnt:[2]'] * (D.MOUNT_AUDIT_ATTEMPTS-1)
+        with patch.object(D.os, 'readlink', side_effect=reads), \
              patch.object(D, 'protected_roots', return_value=roots), \
-             patch.object(D, 'mount_table', side_effect=[host, guest, changed]), \
+             patch.object(D, 'mount_table', side_effect=[host, guest, changed, guest]*D.MOUNT_AUDIT_ATTEMPTS) as snapshots, \
              patch.object(Path, 'read_text', return_value='fixture'), \
              patch.object(D, 'visible_mount_id', return_value=None), \
-             patch.object(D, 'mask_plan', return_value=()):
+             patch.object(D, 'mask_plan', return_value=()) as masks, \
+             patch.object(D.time,'sleep') as delay:
             with self.assertRaisesRegex(ValueError, 'Mount topology changed'):
                 D.verify_private_paths(12345, '/home/alice', '/home/alice/project', set())
+            self.assertEqual(snapshots.call_count,4*D.MOUNT_AUDIT_ATTEMPTS)
+            self.assertEqual(masks.call_count,D.MOUNT_AUDIT_ATTEMPTS)
+            self.assertEqual(delay.call_count,D.MOUNT_AUDIT_ATTEMPTS-1)
+
+    def test_netns_mount_churn_retries_complete_proof(self):
+        host = guest = table()
+        changed = table('2 1 0:4 net:[123] /run/netns/disposable rw - nsfs nsfs rw')
+        roots = {Path('/home/alice')}
+        with patch.object(D.os,'readlink',side_effect=['mnt:[2]','mnt:[1]','mnt:[2]','mnt:[2]','mnt:[2]']), \
+             patch.object(D,'protected_roots',return_value=roots) as roots_check, \
+             patch.object(D,'mount_table',side_effect=[host,guest,changed,guest,changed,guest,changed,guest]), \
+             patch.object(Path,'read_text',return_value='fixture'), \
+             patch.object(D,'visible_mount_id',return_value=None), \
+             patch.object(D,'mask_plan',return_value=()) as masks, \
+             patch.object(D.time,'sleep') as delay:
+            D.verify_private_paths(12345,'/home/alice','/home/alice/project',set())
+            self.assertEqual(roots_check.call_count,2)
+            self.assertEqual(masks.call_count,2)
+            delay.assert_called_once()
+
+    def test_guest_mount_churn_and_new_alias_refused_after_retry(self):
+        root = Path('/home/alice')
+        host = table('2 1 8:2 /private /home/alice rw - ext4 /dev/data rw')
+        guest = table()
+        exposed = table('8 1 8:2 /private /srv/retained rw - ext4 /dev/data rw')
+        with patch.object(D.os,'readlink',side_effect=['mnt:[2]','mnt:[1]','mnt:[2]','mnt:[2]']), \
+             patch.object(D,'protected_roots',return_value={root}), \
+             patch.object(D,'mount_table',side_effect=[host,guest,host,exposed,host,exposed]), \
+             patch.object(Path,'read_text',return_value='fixture'), \
+             patch.object(D,'visible_mount_id',side_effect=lambda p:8 if str(p).endswith('/srv/retained') else None), \
+             patch.object(D,'mask_plan',return_value=()), \
+             patch.object(D.time,'sleep') as delay:
+            with self.assertRaisesRegex(ValueError,'Private mount still visible'):
+                D.verify_private_paths(12345,'/home/alice','/home/alice/project',set())
+            delay.assert_called_once()
+
+    def test_changed_namespace_never_retried(self):
+        host = guest = table()
+        with patch.object(D.os,'readlink',side_effect=['mnt:[2]','mnt:[1]','mnt:[3]']), \
+             patch.object(D,'protected_roots',return_value={Path('/home/alice')}), \
+             patch.object(D,'mount_table',side_effect=[host,guest]), \
+             patch.object(Path,'read_text',return_value='fixture'), \
+             patch.object(D,'visible_mount_id',return_value=None), \
+             patch.object(D,'mask_plan',return_value=()), \
+             patch.object(D.time,'sleep') as delay:
+            with self.assertRaisesRegex(ValueError,'Mount namespace changed'):
+                D.verify_private_paths(12345,'/home/alice','/home/alice/project',set())
+            delay.assert_not_called()
 
     def test_shared_mount_namespace_refused(self):
         with patch.object(D.os, 'readlink', return_value='mnt:[1]'):

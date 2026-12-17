@@ -25,20 +25,19 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
 | 2A–C — Disposable TCP TUN | Ubuntu prototype accepted | No general UDP or IPv6 forwarding claim |
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
-| 2D.5–7 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup and relaunch accepted | Other fault paths, independent profiles, both IP policies, update/rollback, reboot |
+| 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup and relaunch accepted; mount churn retry candidate | Concurrent mount churn live retest, other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stage 4A live lab accepted on Ubuntu; native SOCKS5 tail candidate | Native-tail live acceptance, actual upstream capability and external delivery, managed integration |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** identify the exact installed wireproxy-awg build and
-its SOCKS5 dependency without opening an association; confirm the isolated
-native SOCKS5 tail candidate on Ubuntu. Also inspect the existing managed
-profile's state and journal timeline because the current network unit timestamps
-were empty. Once a compatible safe upstream is confirmed, test protected
-external UDP delivery before managing UDP in a browser profile. Complete the
-remaining TCP TUN lifecycle checks before declaring TUN supported. Keep the
-default SOCKS mode and all host UDP denial hooks.
+**Immediate next action:** install the bounded mount-snapshot retry and startup
+timing candidate after closing managed profiles. Start the managed TUN profile
+and repeat the concurrent isolated native-tail test. The operator can supply
+a working sing-box SOCKS5 listener with UDP-capable egress; prefer that
+endpoint for the first real UoT proof. Do not use the installed wireproxy-awg
+native UDP association while its older dependency binding risk remains
+unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -300,6 +299,31 @@ Still open on the managed path:
   with real dual-mode candidate proof, plus component and app maintenance.
 - [ ] Complete platform and exact-artifact acceptance (Stage 6).
 
+### Stage 2D.9 — Mount-snapshot churn during concurrent activity
+
+On 2026-12-17 the maintainer's later controller journal reported
+`Network verification failed; network stopped: Mount topology changed during gateway verification`.
+The original profile was still running but all four network components had
+stopped; the native-tail laboratory's profile guard correctly refused to
+start. The earlier UoT-only lab itself passed, but did not check concurrent
+managed profile state. The journal establishes a mount-table race, consistent
+with concurrent disposable namespace mount creation or deletion; it does not
+identify a specific mount operation or establish a private path exposure.
+
+The fix keeps the full host and guest mount snapshot comparison and all
+alias/mask visibility checks. Only the explicitly classified final snapshot
+mismatch permits a bounded restart of the entire audit with fresh tables,
+up to four attempts with short pauses. A changed worker mount namespace,
+actual private alias visibility, other errors, or persistent instability
+still fail closed. No check is relaxed and no mount type is ignored.
+The exact previously authorized readiness revision remains an upgrade input.
+
+The regression covers transient namespace mount churn, persistent drift,
+newly exposed private aliases after retry, and immediate refusal of a
+changed mount namespace. Startup phase durations are logged separately with
+monotonic timing, without changing authorization, retries or readiness.
+The actual concurrent lab acceptance must be repeated after installation.
+
 ## Stage 3 — Endpoint relay simplification
 
 The existing Unix stream relays can carry TCP-framed UDP without opening any
@@ -367,15 +391,16 @@ disposable resource. The protected binary remained unchanged.
 ### Stage 4B.1 — Native SOCKS5 tail candidate and upstream selection
 
 The operator identified the existing local SOCKS5 process as wireproxy-awg
-(2026-12-17). The precise fork, version and dependency versions are still
-unknown. Do not equate SOCKS5 with UoT support. Some wireproxy-awg versions
-support native UDP ASSOCIATE; the public artem-russkikh fork's go.mod reviewed
-on this date lists things-go/go-socks5 v0.0.5. An upstream
+(2026-12-17), and subsequently supplied its embedded build metadata:
+artem-russkikh/wireproxy-awg v1.0.18+dirty, revision
+`84f4795ea76f9c3168a61e478d0fe0e5c3238308`, with things-go/go-socks5
+v0.0.5. Do not equate SOCKS5 with UoT support. An upstream
 [security report](https://github.com/windtf/wireproxy/issues/199) describes
 a wildcard UDP bind in this dependency version; the
 [go-socks5 v0.1.0 release](https://github.com/things-go/go-socks5/releases/tag/v0.1.0)
-includes a bind-address change. This is a risk to verify, not a finding
-about the user's unknown local executable. Do not issue UDP ASSOCIATE to
+includes a bind-address change. The installed binary contains the reported
+old dependency; dirty build metadata cannot establish actual binding
+behavior or whether a local patch exists. Do not issue UDP ASSOCIATE to
 the existing host listener until its actual safe binding behavior is
 established. Do not log or request any VPN or proxy credentials.
 
@@ -388,13 +413,24 @@ without touching the real wireproxy service or opening host UDP. The native
 proxy is stopped and relaunched in addition to the earlier bridge tests.
 An optional `--profile` confirms that the selected managed TUN session
 remains active and its worker UIDs unchanged before and after the lab.
-All ten UDP source tests and the 32 existing TUN tests pass; the new live
-native-tail test is pending. This does not authorize an adapter in the host
+All ten UDP source tests and the 32 existing TUN tests pass; the operator
+also passed the ten tests, but the live native-tail experiment did not
+start because its existing managed profile guard found the network stopped.
+Install the mount snapshot retry candidate and repeat the concurrent lab.
+This does not authorize an adapter in the host
 namespace: the negotiated UDP endpoint and socket ownership must be
 explicitly verified and kernel-confined before such integration.
 
-- [ ] Identify actual wireproxy build and dependency; choose UoT-capable
-  upstream or explicitly approved, safely confined native UDP ASSOCIATE.
+- [x] Identify the installed wireproxy-awg build and dependency.
+- [ ] The operator has sing-box, wireproxy, wireproxy-awg, Hysteria and SSH
+  SOCKS sources. Prefer sing-box with UoT v2 and UDP-capable outbound for the
+  first external proof; a native UDP ASSOCIATE path remains separate.
+  Plain SSH dynamic SOCKS stays TCP-only. Hysteria2 SOCKS supports UDP when
+  enabled, but is not assumed to implement UoT. Do not claim compatibility
+  from the listener name or a TCP handshake alone.
+- [ ] Capability policy remains explicit opt-in (TCP-only default, UoT only
+  after real UDP proof, native only after separate egress/binding review).
+  Do not auto-fallback from one UDP transport to another.
 - [ ] Live isolated native-tail delivery/fault/recovery and unchanged
   managed TUN session.
 - [ ] Real upstream/controlled external UDP proof; preserve fixed TCP
@@ -413,12 +449,16 @@ work compared with the earlier loopback-only browser proxy. The live journal
 already showed a DNS timeout followed by a successful retry. The relative
 contribution of each phase has not yet been measured.
 
-- [ ] Record monotonic systemd unit start times and, where needed, explicit
-  readiness phase timings on the real host without logging proxy secrets.
-  The first requested systemctl timestamp snapshot showed empty fields for
-  all four network units and a browser timestamp. Inspect exact-generation
-  unit journals and current status first; the output alone does not establish
-  when or why networking stopped.
+- [x] Exact-generation journal timeline from one real managed TUN launch:
+  0.63 s from gateway service start to namespace relay active, 1.54 s from
+  relay active to TUN service start, 9.04 s from TUN service start to browser
+  service start (11.21 s total from gateway start). The controller reported
+  an initial DNS readiness timeout on this launch. These are service
+  boundaries, not measured window-render times.
+- [ ] The mount-retry candidate logs monotonic preparation, gateway, relay,
+  initial SOCKS IP, TUN worker/route audit, each readiness attempt,
+  browser process, post-launch audit and total controller startup durations.
+  Collect its real desktop timings before optimizing.
 - [ ] Investigate the initial default-route/interface-monitor convergence
   and repeated verification cost; optimize only measured bottlenecks.
 - [ ] Re-run fail-closed, readiness including exit-IP mismatch and real

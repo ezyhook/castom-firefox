@@ -640,10 +640,37 @@ def visible_mount_id(path):
         os.close(fd)
 
 
+MOUNT_AUDIT_ATTEMPTS = 4
+
+
+class MountSnapshotChanged(ValueError):
+    """Only a final snapshot inconsistency, not a failed isolation check."""
+
+
 def verify_private_paths(pid, home, project, original_regions):
     proc = Path('/proc') / str(pid)
     namespace = os.readlink(proc/'ns/mnt')
     require(namespace != os.readlink('/proc/self/ns/mnt'), 'Private mount namespace not confirmed')
+    # A legitimate mount or unmount (for example ip netns add/delete)
+    # can race the snapshot. Repeat the entire alias and mask audit against
+    # fresh tables, never accept an unstable snapshot or retry a proven leak.
+    for attempt in range(MOUNT_AUDIT_ATTEMPTS):
+        if attempt:
+            require(os.readlink(proc/'ns/mnt') == namespace,
+                    'Mount namespace changed during gateway verification')
+        try:
+            verify_private_snapshot(proc, home, project, original_regions, namespace)
+        except MountSnapshotChanged:
+            if attempt + 1 == MOUNT_AUDIT_ATTEMPTS:
+                raise
+            print(f'Mount audit snapshot changed; retry {attempt+1}/{MOUNT_AUDIT_ATTEMPTS-1}',
+                  flush=True)
+            time.sleep(.075)
+        else:
+            return
+
+
+def verify_private_snapshot(proc, home, project, original_regions, namespace):
     host = mount_table()
     roots = protected_roots(home, project)
     regions = private_regions(roots, host) | original_regions
@@ -665,9 +692,12 @@ def verify_private_paths(pid, home, project, original_regions):
             continue
         require((source.st_dev, source.st_ino) != (visible.st_dev, visible.st_ino),
                 'Private path still visible in gateway: ' + str(p))
-    require(os.readlink(proc/'ns/mnt') == namespace and mount_table() == host and
-            mount_table((proc/'mountinfo').read_text()) == guest,
-            'Mount topology changed during gateway verification')
+    require(os.readlink(proc/'ns/mnt') == namespace,
+            'Mount namespace changed during gateway verification')
+    final_host = mount_table()
+    final_guest = mount_table((proc/'mountinfo').read_text())
+    if final_host != host or final_guest != guest:
+        raise MountSnapshotChanged('Mount topology changed during gateway verification')
 
 
 def verify_process(name,owner,host_net,home,project,original_regions):
@@ -995,6 +1025,12 @@ def tun_readiness_main(expected_net):
     return 0
 
 
+def startup_phase(name, phase, started):
+    now = time.monotonic()
+    print(f'STARTUP {name} {phase}: {max(0, now-started)*1000:.0f} ms', flush=True)
+    return now
+
+
 def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, attempts=4):
     require(type(uid) is int and uid>0 and type(gid) is int and gid>0
             and type(attempts) is int and 1<=attempts<=4,'Invalid TUN readiness request')
@@ -1002,7 +1038,9 @@ def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, at
     require(re.fullmatch(r'net:\[[0-9]+\]',expected_net)
             and expected_net!=os.readlink('/proc/self/ns/net'),'Invalid TUN readiness namespace')
     for attempt in range(attempts):
+        tick=time.monotonic()
         verify_worker()
+        tick=startup_phase(name, f'readiness-audit-{attempt+1}', tick)
         try:
             answer=cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',
                        f'--reuid={uid}',f'--regid={gid}','--clear-groups',
@@ -1015,12 +1053,15 @@ def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, at
             actual=str(ipaddress.IPv4Address(pair['tun']))
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
             detail=' '.join(str(exc).split())[:500]
+            startup_phase(name, f'readiness-failed-{attempt+1}', tick)
             print(f'TUN readiness attempt {attempt+1}/{attempts} failed: {detail}',file=sys.stderr,flush=True)
             if attempt+1==attempts:raise ValueError('Protected TUN readiness failed') from exc
             time.sleep(1)
             continue
         require(actual==control==socks_ip,'TUN readiness exit IP differs from SOCKS')
+        tick=startup_phase(name, f'readiness-probe-{attempt+1}', tick)
         verify_worker()
+        startup_phase(name, 'readiness-final-audit', tick)
         return actual
 
 
@@ -1086,6 +1127,7 @@ class Broker:
         cmd('systemd-run', *args1, '--', *args)
 
     def start_tun(self,name,session,target_ns,binary):
+        tick=time.monotonic()
         require(namespace_identity(name)==target_ns,'TUN namespace changed before launch')
         existing=state(name,'tun')
         require(existing.get('LoadState')=='not-found' and existing.get('MainPID')=='0'
@@ -1103,6 +1145,7 @@ class Broker:
             except ValueError:return False
             return True
         self.wait(name,'tun',ready,seconds=20)
+        tick=startup_phase(name, 'tun-device-ready', tick)
         _,gateway_uid=self.verify_gateway(name,session)
         record=dict(net=target_ns,regions=private_regions(*snapshot),
                     digest=digest,binary=binary,invocation=None,gateway_uid=gateway_uid)
@@ -1113,9 +1156,11 @@ class Broker:
         for family in ['-4']+(['-6'] if session['ip_mode']=='dual' else []):
             cmd('ip',family,'-n',ns(name),'route','add','default','dev',TUN_INTERFACE)
         self.verify_tun(name,session,gateway_uid)
+        tick=startup_phase(name, 'tun-route-and-worker-audit', tick)
         wait_tun_readiness(name,self.uid,self.gid,target_ns,session['external_ip_at_start'],
                            lambda:self.verify_tun(name,session,gateway_uid),attempts=4)
         (RUNS/name/'tun.json').unlink()
+        startup_phase(name, 'tun-data-plane-total', tick)
         return uid
 
     def verify_tun(self,name,session,gateway_uid):
@@ -1268,6 +1313,7 @@ class Broker:
         raise RuntimeError('Timeout: ' + unit(name, part))
 
     def start(self, name, req, trial=False, disposable=False):
+        started=tick=time.monotonic()
         mode='tun' if trial else req.get('network_mode','socks')
         require(mode in ('socks','tun'),'Invalid network mode')
         self.reap()
@@ -1325,6 +1371,7 @@ class Broker:
             allowed='127.0.0.1/32' + (' '+ip_addr+'/32' if ip_addr!='127.0.0.1' else '')
             props = ['IPAddressDeny=any', 'IPAddressAllow='+allowed, 'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK', 'LimitCORE=0', 'LoadCredential=gateway.json:'+str(config_path)]
             props += ['BPFProgram=' + hook + ':' + str(pin / prog) for hook, prog in [('connect4','cf_connect4'),('connect6','cf_connect6'),('sendmsg4','cf_sendmsg4'),('sendmsg6','cf_sendmsg6')]]
+            tick=startup_phase(name, 'prepare', tick)
             self.run_unit(name, 'dns', props, ['/usr/bin/python3', '-I', '-u', LIB/'start-gateway.py', gate, binary, ip_addr, port])
             output = verify(name, ids)
             verify_process(name, self.uid, host_ns, self.home, self.project, self.launch_regions[name])
@@ -1333,12 +1380,15 @@ class Broker:
             self.wait(name, 'dns', lambda: gateway_ready(name,gateway),seconds=30)
             verify_process(name, self.uid, host_ns, self.home, self.project, self.launch_regions[name])
             config_path.unlink()  # systemd holds its read-only credential copy
+            tick=startup_phase(name, 'gateway-ready', tick)
             self.run_unit(name, 'relay-host', ['IPAddressDeny=any','IPAddressAllow=127.0.0.1/32','RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK'], ['/usr/bin/socat',f'UNIX-LISTEN:{sock},fork,mode=0600',f'TCP4:127.0.0.1:{gateway}'])
             self.wait(name, 'relay-host', sock.is_socket)
             netprop = 'NetworkNamespacePath=/run/netns/' + ns(name)
             self.run_unit(name, 'relay-netns', [netprop], ['/usr/bin/socat','TCP4-LISTEN:1080,bind=127.0.0.1,reuseaddr,fork',f'UNIX-CONNECT:{sock}'])
             self.wait(name, 'relay-netns', lambda: bool(cmd('ip','netns','exec',ns(name),'/usr/bin/ss','-H','-ltn','sport = :1080').stdout.strip()))
+            tick=startup_phase(name, 'relays-ready', tick)
             ip = external_ip(name,self.uid,self.gid,required=mode=='tun')
+            tick=startup_phase(name, 'initial-socks-ip', tick)
             session={'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,
                      'external_ip_at_start':ip,'external_ip_status':'available' if ip else 'unavailable',
                      'dns':req['dns'],'ip_mode':req['ip_mode']}
@@ -1365,10 +1415,14 @@ class Broker:
             env['CASTOM_NETWORK_MODE']=mode
             if mode=='tun':require(namespace_identity(name)==target_ns,'TUN namespace changed before browser launch')
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
+            tick=time.monotonic()
             self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
             browser_started=True
             wait_browser(name,self.uid,target_ns)
+            tick=startup_phase(name, 'browser-process', tick)
             if mode=='tun':self.verify_network(name,session)
+            startup_phase(name, 'post-launch-audit', tick)
+            startup_phase(name, 'total', started)
             return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
         except BaseException:
             # Keep marker if cleanup fails, so a later reap can retry.

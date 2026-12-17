@@ -349,7 +349,10 @@ class TrustedTun(unittest.TestCase):
         managed=dict(setup.RUNTIME_PINS,**{'daemon.py':'d0ac63b771fc9e56118fdbf51f1f14e835db8f08764f30249feb9c745a1d6a55'})
         self.assertIn(managed,setup.cache_repair_pins())
         self.assertEqual(setup.runtime_revision({'sources':managed}),'tun-managed-v1')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-readiness')
+        readiness=dict(setup.RUNTIME_PINS,**{'daemon.py':'8e59b687c177ba32efadc5027775bc7c66d7d8e9c5deb38871e4ec85acc5cb73'})
+        self.assertIn(readiness,setup.cache_repair_pins())
+        self.assertEqual(setup.runtime_revision({'sources':readiness}),'tun-managed-v1-readiness')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-mount-retry')
         primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})
         self.assertEqual(setup.runtime_revision({'sources':primitives}),'tun-worker-primitives')
 
