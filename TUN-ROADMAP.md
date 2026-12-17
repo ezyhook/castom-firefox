@@ -27,22 +27,24 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C installed and managed UDP startup proven on Ubuntu | Confirm intended upstream route; repeat live probe, managed fault/cleanup/update acceptance, external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed startup and post-start IPv4 UDP proven on Ubuntu | Confirm intended upstream route; browser DNS/browsing, managed fault/cleanup/update acceptance, external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
 **Immediate next action:** Stage 4C candidate `ae1fab7` installed
-successfully on Ubuntu; all 17 targeted tests passed. A separate IPv4
-managed TUN/UoT profile with SOCKS5 listener on port 1099 launched and
-reported all five services active and `udp_verified_at_start: true`.
-Repeat protected DoH, numeric HTTPS parity and both STUN transactions in
-the running namespace without privileges; measure startup. Then cover
-managed negative controls, fault/shutdown, cleanup and concurrent
-TCP-only profile. Confirm the intended upstream outbound separately;
-matching IPs alone are not proof of its protected route. Do not enable
-HTTP/3 or WebRTC yet. Keep published RC4 unchanged and default
-SOCKS/TCP-only behavior. Native association on the identified old
-wireproxy dependency remains excluded.
+and started successfully on Ubuntu with the separate IPv4 UDP profile.
+Independent post-start protected DNS and numeric HTTPS checks passed;
+both real STUN responses matched both HTTPS exits, with only lo and tun0
+and IPv4 default via tun0. Two successful startup totals were 5517 and
+5932 ms; UDP readiness was 921 and 892 ms respectively. Next prove
+fail-closed on loss of only the UDP profile's host relay, while a
+separate TCP-only profile remains active and can reach HTTPS. Verify
+automatic shutdown before any post-fault status RPC, direct socket
+denials, cleanup and relaunch. Other fault paths and negative UDP
+policy, Firefox browsing/DNS and intended upstream outbound remain
+separate. Matching exits are not proof of the upstream's VPN route.
+Keep HTTP/3 and WebRTC disabled, published RC4 unchanged and
+SOCKS/TCP-only the default.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -559,11 +561,22 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   `udp_verified_at_start=true`. The latter attests successful startup
   protected DNS, HTTPS parity and two matching STUN transactions according
   to the pinned controller's startup gate. No endpoint IPs or credentials
-  are recorded. Independent post-start delivery and browser-site/DNS
-  acceptance remain outstanding.
-- [ ] Ubuntu: repeat actual UDP and numeric HTTPS probes in the running
-  managed namespace without privileges; verify Firefox browsing and DNS,
-  and record startup timings.
+  are recorded. Browser-site/DNS acceptance remains outstanding.
+- [x] Ubuntu post-start managed transport (2026-12-17, `ae1fab7`):
+  unprivileged installed controller probes succeeded in the active
+  namespace with lo and tun0 only, IPv4 default via tun0. Protected
+  DNS and numeric HTTPS via SOCKS and transparent TUN succeeded; two
+  independently validated real STUN replies matched both HTTPS exit
+  IPv4s. No endpoint addresses recorded. The tun0 IPv6 link-local
+  address does not establish IPv6 Internet forwarding; no IPv6 route
+  or external IPv6 claim is made.
+- [x] Ubuntu startup timing evidence (`ae1fab7`): two successful launches
+  totaled 5517 and 5932 ms; TUN data plane 2188 and 2143 ms; UDP
+  readiness 921 and 892 ms; browser process 1127 and 1307 ms. Both
+  TCP readiness probes passed on attempt 1. This is a two-launch
+  observation, not a controlled comparison with the earlier different
+  upstream/profile TCP-only timing.
+- [ ] Verify actual Firefox browsing and DNS (browser-side acceptance).
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
   refusal, public/private/IPv6 policy, fail-closed on worker/relay/gateway
   failure, independent simultaneous TCP-only profile, cleanup, relaunch.
