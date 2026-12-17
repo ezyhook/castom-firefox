@@ -5,7 +5,7 @@ from pathlib import Path as _CfPath
 _cf_i18n_path = str(_CfPath(__file__).resolve().parent.parent / "ui")
 if _cf_i18n_path not in _cf_sys.path: _cf_sys.path.insert(0, _cf_i18n_path)
 from cf_i18n import tr
-import datetime, hashlib, json, os, re, shutil, subprocess, sys, uuid
+import datetime, hashlib, ipaddress, json, os, re, shutil, subprocess, sys, uuid
 from pathlib import Path
 import updates as u
 from project_paths import ActivePaths
@@ -127,6 +127,19 @@ def digest(path):
         for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
     return h.hexdigest()
 
+def trial_confirmed(result, layout):
+    # The protected runtime tests both paths. Only the legacy helper tests the gateway alone.
+    prefix = {1: 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP=',
+              2: 'PASS: protected candidate SOCKS and TUN; all required BPF filters; EXTERNAL_IP='}.get(layout)
+    if not prefix or not isinstance(result, str) or not result.startswith(prefix):
+        return False
+    try:
+        ipaddress.IPv4Address(result[len(prefix):].partition('\n')[0])
+    except ValueError:
+        return False
+    return True
+
+
 def singbox_update(name,target,progress=lambda _:None):
     if ActivePaths(u.PROJECT).version==2:
         u.need(name is None,'Automatic test does not accept a profile')
@@ -147,7 +160,7 @@ def singbox_update(name,target,progress=lambda _:None):
         progress(tr('Авторизация: установка кандидата…'));admin('stage',sha)
         u.need(digest(candidate)==sha,tr('Регистрация кандидата не подтверждена'))
         progress(tr('Защищённый сетевой тест…'));tested=u.trial(name)
-        u.need('PASS: protected candidate gateway; all six BPF filters;' in tested,tr('Защищённый тест не подтверждён'))
+        u.need(trial_confirmed(tested,layout.version),tr('Защищённый тест не подтверждён'))
         u.need(digest(candidate)==sha and digest(active)==original,tr('Бинарник изменился во время теста'))
         progress(tr('Авторизация: активация кандидата…'));admin('activate',*([sha] if layout.version==2 else []))
         u.need(digest(active)==sha and digest(previous)==original and not candidate.exists(),tr('Активация не подтверждена; проверь состояние'))

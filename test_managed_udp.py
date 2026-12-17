@@ -57,6 +57,26 @@ class ManagedUdp(unittest.TestCase):
                         dict(udp_mode='off'),dict(network_mode='socks')):
             with self.assertRaises(ValueError):N.check_active_status(profile,dict(status,**changes))
 
+    def test_live_check_uses_fresh_per_profile_results_and_rechecks_sessions(self):
+        from experiments.udp import check_managed as live
+        udp=('udp', 'net:[101]', 1, 2)
+        control=('tcp', 'net:[102]', 3, 4)
+        pair=dict(socks='192.0.2.1',tun='192.0.2.1')
+        other=dict(socks='192.0.2.2',tun='192.0.2.2')
+        replies={'stun':[pair['tun']]*2}
+        def run(results, after=control):
+            with patch.object(live.os,'getuid',return_value=1000), patch.object(live.os,'geteuid',return_value=1000), \
+                 patch.object(live,'snapshot',side_effect=[udp,control,udp,after]), \
+                 patch.object(live,'probe',side_effect=results) as probe, patch('builtins.print'):
+                live.check('fixture','udp','tcp')
+                return [call.args for call in probe.call_args_list]
+        self.assertEqual(run([pair,replies,other]),[
+            (udp,'--tun-readiness'),(udp,'--tun-udp-readiness'),(control,'--tun-readiness')])
+        for bad in ([dict(pair,tun=other['tun'])], [pair,{'stun':[pair['tun']]}],
+                    [pair,{'stun':[pair['tun'],other['tun']]}], [pair,replies,{}]):
+            with self.assertRaises(RuntimeError):run(bad)
+        with self.assertRaises(RuntimeError):run([pair,replies,other],after=udp)
+
     def test_only_uot_outbounds_and_exact_udp_policy(self):
         for mode in ('dual','ipv4'):
             legacy=D.gateway_config(self.endpoint,1104,self.dns,mode)

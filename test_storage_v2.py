@@ -237,7 +237,12 @@ def root_action(action,*args):
     elif action=='rollback':
         assert not args;current=active.read_bytes();active.write_bytes(previous.read_bytes());previous.write_bytes(current)
     else:raise AssertionError(action)
-with patch.object(u,'RUNTIME',fake),patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'sb_version',return_value='1.14.8'),patch.object(u,'prepare',return_value=log),patch.object(u,'trial',return_value='PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP=192.0.2.42') as trial,patch.object(ub,'guard',return_value=contextlib.nullcontext()),patch.object(ub,'admin',side_effect=root_action) as admin:
+legacy_trial='PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP=192.0.2.42'
+runtime_trial='PASS: protected candidate SOCKS and TUN; all required BPF filters; EXTERNAL_IP=192.0.2.42'
+assert ub.trial_confirmed(legacy_trial,1) and not ub.trial_confirmed(runtime_trial,1)
+for invalid in (legacy_trial, 'ERROR: '+runtime_trial, runtime_trial.replace('192.0.2.42','unavailable')):
+    assert not ub.trial_confirmed(invalid,2)
+with patch.object(u,'RUNTIME',fake),patch.object(u,'controller',return_value=controller),patch.object(u,'all_idle'),patch.object(u,'sb_version',return_value='1.14.8'),patch.object(u,'prepare',return_value=log),patch.object(u,'trial',return_value=runtime_trial+'\nTo activate:\nsudo ...') as trial,patch.object(ub,'guard',return_value=contextlib.nullcontext()),patch.object(ub,'admin',side_effect=root_action) as admin:
     try:ub.singbox_update('demo','1.14.9')
     except ValueError as exc:assert 'Automatic test does not accept a profile' in str(exc)
     else:raise AssertionError('Layout 2 accepted manual profile selection')
