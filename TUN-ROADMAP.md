@@ -132,6 +132,25 @@ unchanged. Implement in the following order:
    controller lifecycle remain mandatory. No installed payload changes
    are made by this experiment. Run `test_tun_worker.py` and the live
    hardened probe before integrating the trusted worker.
+   Ubuntu Stage 2D.3 acceptance at
+   `b22dff6e7f8ffee62fec27f50f8f55e05afbb0bb` passed all ten worker
+   tests and the live hardened probe: independent dynamic UID, only
+   CAP_NET_ADMIN, private namespaces and device/IP BPF filters, protected
+   DNS and matching numeric HTTPS paths, relay failure/recovery and
+   complete disposable cleanup. The original managed session remained
+   active.
+   Stage 2D.4 places the tested TCP/DoH policy, token-scoped dynamic unit
+   plan, root-generated exclusive credential, mount-alias and process
+   audit, interface/default-route checks and bounded unprivileged numeric
+   DNS/HTTPS readiness in the pinned controller. The probe compares
+   identical DNS-resolved destinations over SOCKS and TUN and checks both
+   against the initial SOCKS exit. Negative cases and prior authorization
+   compatibility are covered by `test_trusted_tun.py`. These are internal
+   primitives, not an enabled network mode: the existing start RPC,
+   browser launcher, maintenance and stop paths are unchanged until the
+   lifecycle integration below. Production root-worker acceptance has
+   not yet been performed. Do not upgrade a working system for this
+   source-only milestone.
 3. **Lifecycle and fail-closed.** Add a named, token-owned `tun` component
    to controller unit tracking, stale-session detection, idle checks,
    cleanup, BPF/namespace audits and status. Expected active components

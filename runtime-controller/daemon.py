@@ -15,6 +15,7 @@ import shutil
 import socket
 import stat
 import struct
+import sys
 import subprocess
 import time
 from pathlib import Path
@@ -662,6 +663,328 @@ def verify_process(name,owner,host_net,home,project,original_regions):
     return uids[0]
 
 
+# Trusted transparent worker primitives. Keep the existing host gateway's
+# policy and authorization unchanged. The lifecycle/RPC integration must
+# explicitly call these helpers before it can advertise TUN support.
+TUN_INTERFACE = 'tun0'
+TUN_IPV4 = '172.29.150.1/30'
+TUN_IPV6 = 'fd45:fe8a:6270::1/126'
+TUN_DNS = '172.29.150.2'
+TUN_HTTPS_HOST = 'api.ipify.org'
+TUN_CAPS = 1 << 12
+
+
+def tun_config(dns, mode):
+    dns, mode = _dns.settings({'dns': dns, 'ip_mode': mode})
+    strategy = 'ipv4_only' if mode == 'ipv4' else 'prefer_ipv4'
+    rules = []
+    if mode == 'ipv4':
+        rules.append({'inbound':'tun-in','ip_version':6,'action':'reject'})
+    rules.extend([
+        {'inbound':'tun-in','port':53,'action':'hijack-dns'},
+        {'inbound':'tun-in','network':'udp','action':'reject'},
+        {'inbound':'tun-in','port':853,'action':'reject'},
+    ])
+    return {
+        'log': {'level':'info'},
+        'inbounds': [{
+            'type':'tun','tag':'tun-in','interface_name':TUN_INTERFACE,
+            'address':[TUN_IPV4]+([TUN_IPV6] if mode=='dual' else []),
+            'mtu':1400,'stack':'gvisor','auto_route':False,'dns_mode':'disabled',
+        }],
+        'outbounds':[{'type':'socks','tag':'protected','server':'127.0.0.1',
+                      'server_port':1080,'version':'5','network':'tcp'}],
+        'dns': {'servers':[{'type':'https','tag':'remote-dns','server':dns['ip'],
+                            'server_port':dns['port'],'path':dns['path'],
+                            'tls':{'enabled':True,'server_name':dns['host'],'insecure':False},
+                            'detour':'protected'}],
+                'final':'remote-dns','strategy':strategy,'timeout':'8s'},
+        'route':{'rules':rules,'final':'protected','default_domain_resolver':'remote-dns'},
+    }
+
+
+def tun_identity(name):
+    name = safe_name(name)
+    token = unit_token(name)
+    require(token is not None, 'TUN requires a protected unit generation')
+    return 'castom-firefox4-tun-'+name+'-'+token+'.service', 'cf-tun-'+token
+
+
+def tun_properties(name, home, project, snapshot):
+    service, account = tun_identity(name)
+    # DynamicUser may reuse a static NSS account. Never launch into one.
+    for lookup in (pwd.getpwnam,grp.getgrnam):
+        try:
+            lookup(account)
+        except KeyError:
+            pass
+        else:
+            raise ValueError('TUN account already exists: '+account)
+    relay = unit(name,'relay-netns')
+    require(relay.endswith('-'+account.removeprefix('cf-tun-')+'.service'),
+            'TUN unit generation changed')
+    masks = deny_paths(home,project,snapshot) + ' /run/castom-firefoxd /run/netns'
+    return [
+        'Type=exec','DynamicUser=yes','User='+account,'Group='+account,
+        'UMask=0077','KillMode=control-group','TimeoutStopSec=15s',
+        'NoNewPrivileges=yes','CapabilityBoundingSet=CAP_NET_ADMIN',
+        'AmbientCapabilities=CAP_NET_ADMIN','RestrictNamespaces=yes',
+        'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK',
+        'ProtectSystem=strict','ProtectHome=yes','PrivateMounts=yes',
+        'PrivatePIDs=yes','ProtectProc=invisible','PrivateTmp=disconnected',
+        'InaccessiblePaths='+masks,'PrivateDevices=yes','BindPaths=/dev/net/tun',
+        'DevicePolicy=closed','DeviceAllow=/dev/net/tun rw',
+        'ProtectControlGroups=yes','ProtectKernelTunables=yes',
+        'ProtectKernelModules=yes','ProtectKernelLogs=yes','ProtectClock=yes',
+        'RestrictSUIDSGID=yes','MemoryMax=512M','TasksMax=64','LimitCORE=0',
+        'IPAddressDeny=any','IPAddressAllow=127.0.0.1/32',
+        'NetworkNamespacePath=/run/netns/'+ns(name),
+        'BindsTo=castom-firefoxd.service '+relay,
+        'After=castom-firefoxd.service '+relay,
+        'LoadCredential=tun.json:'+str(RUNS/name/'tun.json'),
+    ], [str(BIN),'run','-c','/run/credentials/'+service+'/tun.json']
+
+
+def stage_tun_config(name, dns, mode):
+    # Configuration is constructed by root from validated data, never loaded
+    # from the application tree or from an arbitrary path supplied by RPC.
+    tun_identity(name)
+    directory = RUNS/safe_name(name)
+    info = directory.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and not info.st_mode & 0o022 and directory.resolve() == directory,
+            'Unsafe TUN configuration directory')
+    path = directory/'tun.json'
+    data = (json.dumps(tun_config(dns,mode),sort_keys=True)+'\n').encode('ascii')
+    fd = os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_tun_links(links, mode):
+    require(mode in ('dual','ipv4'),'Invalid IP mode')
+    require(type(links) is list and len(links) == 2
+            and {link['ifname'] for link in links} == {'lo',TUN_INTERFACE},
+            'Unexpected TUN namespace interfaces')
+    for link in links:
+        require('UP' in link.get('flags',[]),'TUN namespace interface not up')
+    tun = next(link for link in links if link['ifname']==TUN_INTERFACE)
+    expected = {ipaddress.ip_interface(TUN_IPV4)}
+    if mode=='dual':
+        expected.add(ipaddress.ip_interface(TUN_IPV6))
+    addresses = {ipaddress.ip_interface(f"{a['local']}/{a['prefixlen']}")
+                 for a in tun.get('addr_info',[]) if a['family'] in ('inet','inet6')}
+    require({a for a in addresses if a.version==4 or not a.ip.is_link_local}==expected,
+            'Unexpected TUN addresses')
+
+
+def check_tun_routes(routes4, routes6, mode):
+    require(mode in ('dual','ipv4'),'Invalid IP mode')
+    for routes, expected in ((routes4,True),(routes6,mode=='dual')):
+        require(type(routes) is list,'Invalid route data')
+        if not expected:
+            require(not routes,'Unexpected IPv6 default route')
+        else:
+            require(len(routes)==1 and routes[0].get('dst')=='default'
+                    and routes[0].get('dev')==TUN_INTERFACE
+                    and not routes[0].get('gateway') and not routes[0].get('nexthops'),
+                    'Default route is not exclusively through TUN')
+
+
+def verify_tun_topology(name, mode):
+    check_tun_links(json.loads(cmd('ip','-j','-n',ns(name),'addr','show').stdout),mode)
+    check_tun_routes(*(json.loads(cmd('ip','-j',family,'-n',ns(name),
+                                      'route','show','default').stdout)
+                       for family in ('-4','-6')),mode)
+
+
+def tun_filter_check(text):
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    for hook, program in [('cgroup_inet_ingress','sd_fw_ingress'),
+                          ('cgroup_inet_egress','sd_fw_egress'),
+                          ('cgroup_device','sd_devices')]:
+        require(any(len(row)>=3 and row[0].isdigit() and row[1]==hook
+                    and row[-1]==program for row in rows),'Missing TUN filter: '+hook)
+
+
+def tun_unit_snapshot(name):
+    service, account = tun_identity(name)
+    fields = ('Id','LoadState','ActiveState','MainPID','InvocationID',
+              'ControlGroup','DynamicUser','User','Group')
+    args = [item for field in fields for item in ('-p',field)]
+    output = cmd('systemctl','show','--no-pager',*args,service,timeout=5).stdout
+    info = {}
+    for line in output.splitlines():
+        key,sep,value = line.partition('=')
+        require(sep and key not in info,'Malformed TUN unit record')
+        info[key] = value
+    require(set(fields)<=info.keys() and info['Id']==service
+            and info['LoadState']=='loaded' and info['ActiveState']=='active'
+            and info['DynamicUser']=='yes' and info['User']==info['Group']==account
+            and info['ControlGroup']=='/system.slice/'+service,
+            'Unexpected TUN unit identity')
+    require(info['MainPID'].isascii() and info['MainPID'].isdecimal()
+            and int(info['MainPID'])>0 and re.fullmatch(r'[0-9a-f]{32}',info['InvocationID'])
+            and info['InvocationID']!='0'*32,'Missing TUN invocation identity')
+    return info
+
+
+def check_tun_privileges(info, uid, gid, owner, gateway_uid):
+    require(type(uid) is int and uid>0 and uid not in (owner,gateway_uid)
+            and type(gid) is int and gid>0,'TUN worker UID is not independent')
+    require(list(map(int,info['Uid'].split()))==[uid]*4
+            and list(map(int,info['Gid'].split()))==[gid]*4
+            and set(map(int,info['Groups'].split()))<={gid},'Unexpected TUN worker IDs')
+    require(all(int(info[k],16)==TUN_CAPS for k in ('CapEff','CapPrm','CapBnd'))
+            and all(int(info[k],16)&~TUN_CAPS==0 for k in ('CapInh','CapAmb')),
+            'Unexpected TUN capability state')
+    require(info['NoNewPrivs'].strip()=='1' and info['Seccomp'].strip()=='2',
+            'TUN syscall or privilege restriction missing')
+    nested=info['NSpid'].split()
+    require(len(nested)>=2 and nested[-1]=='1','Private TUN PID namespace not confirmed')
+
+
+def verify_tun_process(name, owner, gateway_uid, expected_net, home, project,
+                       original_regions, config_digest, expected_invocation=None):
+    info=tun_unit_snapshot(name)
+    pid=int(info['MainPID'])
+    invocation=(pid,info['InvocationID'])
+    require(expected_invocation is None or invocation==expected_invocation,
+            'TUN worker invocation changed')
+    service,account=tun_identity(name)
+    user=pwd.getpwnam(account)
+    group=grp.getgrnam(account)
+    require(user.pw_gid==group.gr_gid,'Unexpected TUN dynamic group')
+    proc=Path('/proc')/str(pid)
+    status=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
+    check_tun_privileges(status,user.pw_uid,group.gr_gid,owner,gateway_uid)
+    require(os.readlink(proc/'ns/net')==expected_net
+            and expected_net!=os.readlink('/proc/self/ns/net')
+            and os.readlink(proc/'ns/pid')!=os.readlink('/proc/self/ns/pid'),
+            'TUN worker namespace mismatch')
+    require(os.readlink(proc/'exe')==str(BIN),'Unexpected TUN executable')
+    require((proc/'cgroup').read_text().strip()=='0::'+info['ControlGroup'],
+            'Unexpected TUN worker cgroup')
+    tun_filter_check(cmd('bpftool','cgroup','show','/sys/fs/cgroup'+info['ControlGroup']).stdout)
+    verify_private_paths(pid,home,project,original_regions)
+    # The TUN worker does not need the managed controller socket, other
+    # sessions' credentials or any namespace handles inside its mount view.
+    for path in (RUNTIME,Path('/run/netns')):
+        try:
+            visible=(proc/'root'/str(path).lstrip('/')).stat()
+            source=path.stat()
+        except (FileNotFoundError,NotADirectoryError):
+            continue
+        require((source.st_dev,source.st_ino)!=(visible.st_dev,visible.st_ino),
+                'Protected runtime path visible in TUN worker')
+    host_dev=Path('/dev').stat()
+    guest_dev=(proc/'root/dev').stat()
+    require((host_dev.st_dev,host_dev.st_ino)!=(guest_dev.st_dev,guest_dev.st_ino),
+            'Private TUN device mount not confirmed')
+    node=(proc/'root/dev/net/tun').stat()
+    require(stat.S_ISCHR(node.st_mode) and node.st_rdev==Path('/dev/net/tun').stat().st_rdev,
+            'Unexpected TUN device')
+    require(re.fullmatch(r'[0-9a-f]{64}',config_digest)
+            and binary_hash(proc/'root/run/credentials'/service/'tun.json')==config_digest,
+            'TUN credential mismatch')
+    require(tun_unit_snapshot(name)==info,'TUN worker changed during verification')
+    return invocation,user.pw_uid
+
+
+def tun_dns_address(timeout=4):
+    # Fixed DNS query from the unprivileged namespace probe, never host DNS.
+    import secrets
+    ident=secrets.randbelow(65536)
+    question=b''.join(bytes([len(part)])+part.encode() for part in TUN_HTTPS_HOST.split('.'))+b'\x00\x00\x01\x00\x01'
+    query=struct.pack('!6H',ident,0x0100,1,0,0,0)+question
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect((TUN_DNS,53))
+        sock.sendall(query)
+        packet=sock.recv(65535)
+    require(len(packet)>=12,'Short TUN DNS reply')
+    rid,flags,qd,an,_,_=struct.unpack_from('!6H',packet)
+    require(rid==ident and flags&0x820f==0x8000 and qd==1
+            and packet[12:12+len(question)]==question,'Invalid protected TUN DNS reply')
+
+    def name_end(offset):
+        for _ in range(128):
+            require(offset<len(packet),'Short TUN DNS name')
+            size=packet[offset];offset+=1
+            if size==0:return offset
+            if size&0xc0==0xc0 and offset<len(packet):return offset+1
+            require(size<=63 and offset+size<=len(packet),'Invalid TUN DNS name')
+            offset+=size
+        raise ValueError('TUN DNS name too long')
+
+    offset=12+len(question)
+    for _ in range(an):
+        offset=name_end(offset)
+        require(offset+10<=len(packet),'Short TUN DNS answer')
+        kind,cls,_,length=struct.unpack_from('!HHIH',packet,offset);offset+=10
+        require(offset+length<=len(packet),'Short TUN DNS data')
+        if kind==cls==1 and length==4:
+            address=ipaddress.IPv4Address(packet[offset:offset+4])
+            require(address.is_global and not address.is_multicast,'Unexpected TUN DNS address')
+            return str(address)
+        offset+=length
+    raise ValueError('No IPv4 answer from protected TUN DNS')
+
+
+def tun_readiness_probe(expected_net):
+    require(os.getuid()!=0 and re.fullmatch(r'net:\[[0-9]+\]',expected_net)
+            and os.readlink('/proc/self/ns/net')==expected_net,'Unexpected TUN probe identity')
+    info=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
+    require(all(int(info[key],16)==0 for key in ('CapEff','CapPrm','CapBnd','CapInh','CapAmb'))
+            and info['NoNewPrivs'].strip()=='1','TUN readiness probe must be unprivileged')
+    address=tun_dns_address()
+    common=['-q','--ipv4','--proto','=https','--fail','--silent','--show-error',
+            '--max-time','8','--max-filesize','128','--resolve',
+            TUN_HTTPS_HOST+':443:'+address]
+    answers={}
+    for mode, flags in (
+        ('socks', ['--noproxy','','--socks5','127.0.0.1:1080']),
+        ('tun', ['--noproxy','*','--proxy','']),
+    ):
+        result=cmd('curl',*common,*flags,'https://'+TUN_HTTPS_HOST,timeout=13)
+        answers[mode]=str(ipaddress.IPv4Address(result.stdout.strip()))
+    return answers
+
+
+def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, attempts=4):
+    require(type(uid) is int and uid>0 and type(gid) is int and gid>0
+            and type(attempts) is int and 1<=attempts<=4,'Invalid TUN readiness request')
+    socks_ip=str(ipaddress.IPv4Address(socks_ip))
+    require(re.fullmatch(r'net:\[[0-9]+\]',expected_net)
+            and expected_net!=os.readlink('/proc/self/ns/net'),'Invalid TUN readiness namespace')
+    for attempt in range(attempts):
+        verify_worker()
+        try:
+            answer=cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',
+                       f'--reuid={uid}',f'--regid={gid}','--clear-groups',
+                       '--inh-caps=-all','--ambient-caps=-all','--bounding-set=-all',
+                       '--no-new-privs','/usr/bin/python3','-I','-B',LIB/'daemon.py',
+                       '--tun-readiness',expected_net,timeout=32).stdout.strip()
+            pair=json.loads(answer)
+            require(type(pair) is dict and set(pair)=={'socks','tun'},'Invalid TUN probe reply')
+            control=str(ipaddress.IPv4Address(pair['socks']))
+            actual=str(ipaddress.IPv4Address(pair['tun']))
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            if attempt+1==attempts:raise ValueError('Protected TUN readiness failed') from exc
+            time.sleep(1)
+            continue
+        require(actual==control==socks_ip,'TUN readiness exit IP differs from SOCKS')
+        verify_worker()
+        return actual
+
+
 class Broker:
     def __init__(self, config):
         require(type(config['uid']) is int and config['uid'] > 0, 'Invalid allowed UID')
@@ -1062,4 +1385,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv)==3 and sys.argv[1]=='--tun-readiness':
+        print(json.dumps(tun_readiness_probe(sys.argv[2]),sort_keys=True))
+    else:
+        require(len(sys.argv)==1,'Unexpected controller arguments')
+        main()
