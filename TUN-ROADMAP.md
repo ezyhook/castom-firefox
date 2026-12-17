@@ -549,7 +549,7 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   liveness. Source regressions include policy/contract, STUN and DNS parsing,
   worker order, profile edits and launch gates.
 - [x] Ubuntu installation and managed launch (2026-12-17,
-  [ae1fab7](https://github.com/${repo}/commit/ae1fab754fd929592cb183448cd6d555aeeae26e)):
+  [ae1fab7](https://github.com/ezyhook/castom-firefox/commit/ae1fab754fd929592cb183448cd6d555aeeae26e)):
   eight managed UDP tests, six managed TUN tests and three profile-mode
   tests passed. Installer retained user data and activated/enabled
   `tun-managed-v1-udp` with UDP contract 1. The separate IPv4 UDP
