@@ -105,7 +105,7 @@ class Stream:
         return bytes(data)
 
 
-def connect_uot(stream):
+def connect_uot(stream, target=None):
     stream.send(b'\x05\x01\x00')  # SOCKS5, no authentication.
     require(stream.recv(2) == b'\x05\x00', 'SOCKS5 no-auth method not accepted')
     # Only CONNECT to the UoT v2 sentinel, never UDP ASSOCIATE.
@@ -125,7 +125,13 @@ def connect_uot(stream):
         raise ValueError('Invalid SOCKS5 address type')
     stream.recv(2)
     # UoT v2 connected mode: destination is sent once, then length+data.
-    stream.send(b'\x01' + domain_address(STUN_HOST, STUN_PORT))
+    if target is None:
+        address = domain_address(STUN_HOST, STUN_PORT)
+    else:
+        ip = public_address(target)
+        require(ip.version == 4, 'Expected a public IPv4 STUN target')
+        address = b'\x01' + ip.packed + struct.pack('!H', STUN_PORT)
+    stream.send(b'\x01' + address)
 
 
 def request(transaction):
@@ -171,10 +177,13 @@ def exchange(stream):
     return mapped_address(stream.recv(size), transaction)
 
 
-def probe(port, expected):
+def probe(port, expected, target=None):
     require(os.getuid() != 0 and os.geteuid() != 0, 'Run as normal desktop user')
     require(type(port) is int and 1 <= port <= 65535, 'Invalid local port')
     expected = public_address(expected)
+    if target is not None:
+        target = public_address(target)
+        require(target.version == 4, 'Expected a public IPv4 STUN target')
     # No resolver, socket fallback or external direct connect. The only
     # connection is created before sealing; no managed profile is touched.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -185,7 +194,7 @@ def probe(port, expected):
         print('PASS: selected loopback TCP peer; seccomp rejects new IPv4/IPv6 UDP sockets',
               flush=True)
         stream = Stream(sock)
-        connect_uot(stream)
+        connect_uot(stream, target)
         answers = (exchange(stream), exchange(stream))
         print('PASS: two validated external STUN transactions through UoT v2', flush=True)
         require(all(answer == expected for answer in answers),
@@ -197,8 +206,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, required=True)
     parser.add_argument('--expected-ip', required=True, help='HTTPS exit IP from the same SOCKS5 listener')
+    parser.add_argument('--stun-ip', help='Optional exact public IPv4 target from protected DNS')
     args = parser.parse_args()
-    probe(args.port, args.expected_ip)
+    probe(args.port, args.expected_ip, args.stun_ip)
 
 
 if __name__ == '__main__':

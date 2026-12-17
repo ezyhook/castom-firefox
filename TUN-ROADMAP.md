@@ -32,11 +32,12 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
 **Immediate next action:** the initial DNS retransmission candidate has
-passed its first measured Ubuntu launch. The operator supplied a sing-box
-loopback SOCKS5 candidate on port 1099; run the Stage 4B.2a upstream-only
-STUN/UoT capability probe with the intended outbound. Do not switch a
-managed profile or enable UDP until the upstream and subsequent end-to-end
-fail-closed test pass. Keep full release and repeat-launch acceptance open. Do not use the installed wireproxy-awg
+passed its first measured Ubuntu launch. Stage 4B.2a real STUN/UoT
+capability passed on sing-box loopback port 1099. Run the new Stage 4B.2b
+disposable end-to-end TUN/UoT lab with fixed TCP-only BPF host relay on
+Ubuntu. Confirm the selected upstream's intended outbound separately.
+Do not enable managed UDP until all relevant gates pass; full release and
+repeat-launch acceptance remain open. Do not use the installed wireproxy-awg
 native UDP association while its older dependency binding risk remains
 unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
 
@@ -470,9 +471,15 @@ upstream-only, before changing the managed profile, host relays or BPF:
   with a fake loopback protocol peer, rejection of exit mismatch, and actual
   seccomp socket denial. Ten earlier UDP lab tests also passed. Source
   readiness review passed; no actual external peer was tested here.
-- [ ] Maintainer live test through 1099 and confirm the intended outbound
-  (no keys or credentials). Record outcome without publishing exit IPs.
-- [ ] Stage 4B.2b: temporary end-to-end TUN/UoT test using the proven
+- [x] Maintainer live test through 1099, Ubuntu, 2026-12-17,
+  [`0247976`](https://github.com/ezyhook/castom-firefox/commit/02479767012108b99a2b26e4ba14215c9f460671):
+  all eight tests passed, HTTPS reachable, seccomp denied IPv4/IPv6 UDP
+  socket creation, two real STUN binding exchanges succeeded through
+  UoT v2, both mapped addresses matched the SOCKS HTTPS exit. No actual
+  IP values are recorded. The operator has not yet identified the
+  selected listener's outbound protocol or confirmed its protected route.
+- [ ] Confirm intended upstream outbound (no secrets).
+- [ ] Stage 4B.2b: live temporary end-to-end TUN/UoT test using the proven
   upstream with kernel-confined fixed TCP egress, no direct UDP, failure
   and recovery, cleanup and concurrent managed profile state. A successful
   upstream-only STUN test is not a substitute for this gate.
@@ -481,6 +488,28 @@ See the [lab instructions](experiments/udp/README.md#stage-4b2a-first-real-upstr
 The STUN probe does not establish whether the upstream uses a protected
 outbound or a direct route; verify the operator's outbound selection.
 General UDP remains disabled.
+
+### Stage 4B.2b — Real external TUN/UoT, disposable host relay
+
+- [x] Source candidate: two isolated namespaces (client lo+TUN and gateway
+  lo-only), two UoT v2 hops, exact numeric IPv4 STUN target from same SOCKS
+  protected HTTPS DoH, and a disposable host Unix/TCP relay. The relay has
+  an independent frozen endpoint map with all four installed protected
+  BPF socket filters and systemd IP filters, zero capabilities, and a
+  pre-forwarding gate with exact positive TCP and negative TCP/UDP probes.
+  No managed controller or its BPF pins are modified.
+- [x] Source regressions: eight end-to-end lab policy/control tests, nine
+  upstream protocol tests, ten earlier UDP lab tests, sixteen trusted TUN
+  tests; source review ready. This execution environment has not exercised
+  the actual host BPF attachment, sing-box namespace or remote STUN path.
+- [ ] Ubuntu live: verify the actual fixed-endpoint BPF proof, two real
+  STUN round trips with correct IP, failure on temporary host relay loss
+  while identical numeric upstream control still works, recovery after
+  reverified relay, immediate route rejection without TUN, BPF/namespace
+  cleanup and unchanged guarded managed profile. See
+  [experiment instructions](experiments/udp/README.md#stage-4b2b-end-to-end-external-udp-through-tun).
+- [ ] Actual external IPv6 and managed UDP contract/lifecycle acceptance
+  remain separate. No general UDP or HTTP/3 claim yet.
 
 ### Startup performance follow-up
 

@@ -159,3 +159,62 @@ general-purpose host sandbox. The existing managed gateway BPF remains
 unchanged. The next step, only after this test succeeds, is the temporary
 end-to-end TUN/UoT experiment with a separately verified fixed TCP upstream,
 fault injection and cleanup. No production UDP permission is granted.
+
+## Stage 4B.2b: end-to-end external UDP through TUN
+
+The operator passed Stage 4B.2a on Ubuntu at `0247976`, using sing-box
+loopback port 1099: all eight tests, two external STUN transactions, and
+matching SOCKS HTTPS and STUN mapped IPs. The upstream's intended outbound
+selection is still a separate operator verification.
+
+Run the new disposable lab with the same listener (not the managed gateway)
+and optionally an already active managed TUN profile. No application upgrade
+is needed. The experiment requires the installed root-owned compiled BPF
+filter and its recorded SHA-256, bpffs, bpftool, socat, systemd, and sudo.
+It uses only a single public IPv4 STUN destination on UDP 3478, with the
+numeric destination resolved by HTTPS DoH through the same selected SOCKS
+listener. It verifies the exact destination by direct UoT before the test.
+
+```sh
+python3 -B test_external_uot_lab.py
+sudo -v
+python3 -B experiments/udp/live_external_uot_lab.py \
+    --project "$HOME/main/castom_firefox/rc4" --port 1099 \
+    --profile release-test
+```
+
+Topology:
+
+```text
+isolated client: lo + tun0 -> UoT v2 -> TCP/Unix relay
+isolated gateway: lo only -> UoT v2 -> TCP/Unix relay
+host: disposable unprivileged socat relay -> TCP 127.0.0.1:1099
+selected sing-box -> intended outbound -> public UDP STUN service
+```
+
+The host relay loads the installed protected filter into a new random
+disposable bpffs directory, freezes the endpoint map, and starts a
+transient unit with all four exact BPF socket-address hooks plus systemd IP
+filters. The unprivileged relay gate remains closed until the parent proves
+the effective cgroup programs, endpoint map, process UID, network namespace
+and zero capabilities. Before forwarding, the gate requires kernel EPERM
+for wrong TCP destinations and IPv4/IPv6 UDP connect/sendmsg, and checks
+the selected TCP port can be reached. The gate then execs a fixed Unix/TCP
+socat; the same process and BPF identities are reverified. No managed
+controller or BPF pins are used as temporary storage.
+
+Two independent validated STUN datagrams must arrive through the real TUN
+and both UoT hops, with mapped IP matching the SOCKS HTTPS exit. Stop only
+the temporary host relay: the TUN probe must fail while a direct sealed UoT
+control to the exact same numeric STUN service still succeeds. Start a fresh
+temporary host relay and repeat the complete BPF gate and positive exchange.
+Stop TUN and verify an immediate direct UDP route error. Stop all owned
+units, remove the disposable namespaces, credentials and BPF pins, then
+recheck the guarded original profile and protected binary hash. If cleanup
+fails, retain remaining pins rather than deleting an unverified cgroup's
+policy; inspect the exact printed lab prefix.
+
+This is IPv4 external delivery and IPv4/IPv6 host UDP socket denial, not an
+IPv6 external delivery test. Matching TCP/UDP egress is not proof of the
+operator's upstream VPN route. It does not enable UDP, QUIC or WebRTC in
+the installed browser, and is not shipped with the release.

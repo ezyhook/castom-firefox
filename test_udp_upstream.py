@@ -50,6 +50,11 @@ class Upstream(unittest.TestCase):
         ])
         self.assertEqual(stream.data, b'')
 
+    def test_exact_numeric_stun_destination(self):
+        stream = FakeStream(b'\x05\x00\x05\x00\x00\x01' + b'\x00'*6)
+        P.connect_uot(stream,'8.8.8.8')
+        self.assertEqual(stream.sent[-1],b'\x01\x01\x08\x08\x08\x08\x0d\x96')
+
     def test_refused_handshake_does_not_send_datagrams(self):
         for data in (b'\x05\x02', b'\x05\x00\x05\x05\x00\x01'):
             with self.subTest(data=data):
