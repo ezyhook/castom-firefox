@@ -32,9 +32,11 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
 **Immediate next action:** the initial DNS retransmission candidate has
-passed its first measured Ubuntu launch. Obtain a working sing-box SOCKS5
-listener with UoT v2 and UDP-capable egress from the operator for the first
-real external UoT proof. Keep full release and repeat-launch acceptance open. Do not use the installed wireproxy-awg
+passed its first measured Ubuntu launch. The operator supplied a sing-box
+loopback SOCKS5 candidate on port 1099; run the Stage 4B.2a upstream-only
+STUN/UoT capability probe with the intended outbound. Do not switch a
+managed profile or enable UDP until the upstream and subsequent end-to-end
+fail-closed test pass. Keep full release and repeat-launch acceptance open. Do not use the installed wireproxy-awg
 native UDP association while its older dependency binding risk remains
 unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
 
@@ -446,6 +448,39 @@ explicitly verified and kernel-confined before such integration.
   egress of the current gateway, no arbitrary host UDP relay.
 - [ ] Separate security review for dynamic native UDP relay endpoint
   authorization (including bind address and lifetime).
+
+### Stage 4B.2a — Real upstream UoT capability probe
+
+On 2026-12-17 the maintainer identified a sing-box loopback listener on
+port 1099, distinct from the existing managed gateway. Its outbound
+protocol and policy are not yet established. The first test is intentionally
+upstream-only, before changing the managed profile, host relays or BPF:
+
+- [x] Implement the development-only non-root
+  [upstream probe](experiments/udp/probe_upstream.py). It uses the official
+  UoT v2 connected wire format (SOCKS5 CONNECT to the sentinel, then fixed
+  destination and length-framed data), and two RFC 8489 public STUN binding
+  transactions. The target is the documented Cloudflare UDP STUN endpoint.
+  The sole connection is numeric loopback TCP to the selected port.
+  After connection, seccomp denies new sockets and connections; IPv4/IPv6
+  UDP socket denial is tested before any request. No UDP ASSOCIATE, client
+  resolver, or fallback route. The STUN mapped addresses must match the
+  SOCKS HTTPS exit; different egress addresses require manual policy review.
+- [x] Eight source tests passed, including a complete isolated CLI exchange
+  with a fake loopback protocol peer, rejection of exit mismatch, and actual
+  seccomp socket denial. Ten earlier UDP lab tests also passed. Source
+  readiness review passed; no actual external peer was tested here.
+- [ ] Maintainer live test through 1099 and confirm the intended outbound
+  (no keys or credentials). Record outcome without publishing exit IPs.
+- [ ] Stage 4B.2b: temporary end-to-end TUN/UoT test using the proven
+  upstream with kernel-confined fixed TCP egress, no direct UDP, failure
+  and recovery, cleanup and concurrent managed profile state. A successful
+  upstream-only STUN test is not a substitute for this gate.
+
+See the [lab instructions](experiments/udp/README.md#stage-4b2a-first-real-upstream-capability-check).
+The STUN probe does not establish whether the upstream uses a protected
+outbound or a direct route; verify the operator's outbound selection.
+General UDP remains disabled.
 
 ### Startup performance follow-up
 

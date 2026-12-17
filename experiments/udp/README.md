@@ -110,3 +110,52 @@ SOCKS5 association is made to any host listener by this new test; the local
 native proxy and actual UDP sockets are confined to the same disposable
 receiver namespace. A successful lab is not authorization for a host-side
 adapter or evidence of external Internet UDP through wireproxy.
+
+## Stage 4B.2a: first real upstream capability check
+
+The operator identified a candidate sing-box SOCKS5 listener on local port
+1099. Do not select the managed gateway's separate listener. Check that the
+selected listener uses the intended protected outbound rather than a direct
+route. The actual outbound protocol is not inferred from the process name.
+
+Before introducing a new host relay or modifying managed UDP policy, test
+the upstream alone. No root privileges or profile changes are needed. The
+test requires Linux x86_64, Python 3 and `libseccomp.so.2` (it refuses to
+proceed if the filter fails). First obtain a TCP HTTPS exit IP through the
+same listener, with normal HTTPS certificate verification. Then use only
+the explicitly selected loopback TCP endpoint and UoT v2 CONNECT; no native
+UDP ASSOCIATE, local DNS lookup, or direct Internet socket is used by the
+STUN probe. After opening and checking its TCP peer, the probe installs a
+seccomp filter that denies new sockets, connections and alternate socket
+acquisition syscalls in the single-threaded process. It verifies both
+IPv4 and IPv6 UDP socket creation are denied before any STUN exchange.
+
+```sh
+python3 -B test_udp_upstream.py
+PORT=1099
+TCP_IP="$(curl -q --noproxy '' --socks5-hostname "127.0.0.1:$PORT" \
+    --proto '=https' --fail --silent --show-error --max-time 20 \
+    https://api.ipify.org/)"
+python3 -I -B experiments/udp/probe_upstream.py \
+    --port "$PORT" --expected-ip "$TCP_IP"
+```
+
+The public STUN service is [Cloudflare](https://developers.cloudflare.com/realtime/turn/)
+(`stun.cloudflare.com:3478/udp`). The target name is transmitted inside
+the UoT connected-mode header, not resolved locally by the probe. Two
+separate [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489) binding
+transactions require valid success messages and matching cryptographically
+random transaction IDs, lengths and public XOR-MAPPED-ADDRESS attributes.
+Both observed exit addresses must match the initial SOCKS HTTPS exit for
+this acceptance gate. The test does not print IP addresses, use account
+credentials, or start a public listener. The external service observes
+the UDP exit address and STUN transactions. An IP mismatch requires
+upstream routing review, not automatic fallback; some legitimate proxies
+use different TCP and UDP exits. Matching exits are not proof that the
+upstream itself does not use a direct route.
+
+This is an upstream capability check, not a full TUN-to-Internet proof or a
+general-purpose host sandbox. The existing managed gateway BPF remains
+unchanged. The next step, only after this test succeeds, is the temporary
+end-to-end TUN/UoT experiment with a separately verified fixed TCP upstream,
+fault injection and cleanup. No production UDP permission is granted.
