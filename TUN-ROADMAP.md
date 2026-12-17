@@ -31,10 +31,10 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** install the initial DNS retransmission candidate
-with managed profiles closed; relaunch and measure startup phases. Obtain
-a working sing-box SOCKS5 listener with UoT v2 and UDP-capable egress
-from the operator for the first real external UoT proof. Do not use the installed wireproxy-awg
+**Immediate next action:** the initial DNS retransmission candidate has
+passed its first measured Ubuntu launch. Obtain a working sing-box SOCKS5
+listener with UoT v2 and UDP-capable egress from the operator for the first
+real external UoT proof. Keep full release and repeat-launch acceptance open. Do not use the installed wireproxy-awg
 native UDP association while its older dependency binding risk remains
 unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
 
@@ -478,11 +478,20 @@ It does not establish a fresh DNS-specific failure without the error line.
   route, port, TLS validation, exit-IP comparison, or worker audit is
   removed. The parent still has its original bounded attempts and verifies
   the worker before every child and after success.
-- [ ] Measure the optimized launch on Ubuntu and compare successful
-  readiness timings against the above baseline. Actual savings are unknown.
-- [ ] Re-run fail-closed, readiness including exit-IP mismatch and real
-  startup checks after any optimization. Never bypass data-plane readiness
-  or reduce confinement for a faster launch.
+- [x] First optimized Ubuntu launch accepted (2026-12-17,
+  [`0516a72`](https://github.com/ezyhook/castom-firefox/commit/0516a722abfa38c09a05fda8e3318ce8426ae931)).
+  All 16 trusted-TUN tests passed on the maintainer host, then the pinned
+  controller upgrade completed with user data retained, active/enabled,
+  no pending transaction, and the expected network contract. Total startup
+  6.892 s versus 10.885 s (3.993 s, 36.7% improvement); TUN data plane
+  3.750 s versus 7.761 s; first readiness probe succeeded in 3.629 s;
+  initial SOCKS IP 1.345 s, browser process 0.711 s and post-launch audit
+  0.097 s. One launch per revision is not a statistical performance
+  benchmark; these are controller timings, not window-render measurements.
+- [ ] Repeat-launch and remaining live fail-closed, exit-IP mismatch and
+  exact-artifact acceptance checks remain release gates. The source tests
+  exercised bounded readiness and fatal mismatch on the installed candidate.
+  Never bypass data-plane readiness or reduce confinement for a faster launch.
 
 ## Stage 5 — QUIC and WebRTC
 
