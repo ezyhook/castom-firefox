@@ -94,6 +94,73 @@ def parse_records(text, separator):
     return result
 
 
+def gateway_mask_plan(result, cmd, profile, gateway_uid):
+    """Resolve the managed gateway via the root-owned session generation.
+
+    The controller may retain old fixed-name support, but a present generation
+    marker is authoritative. Never select a service by wildcard or fall back
+    from a malformed marker or an inactive token-owned unit.
+    """
+    require(type(profile) is str and re.fullmatch(r'[a-z][a-z0-9-]{0,19}', profile)
+            and profile != 'test', 'Invalid gateway profile')
+    require(type(gateway_uid) is int and gateway_uid > 0, 'Invalid gateway UID')
+    directory = Path('/run/castom-firefoxd/runs') / profile
+    marker = directory/'unit-generation'
+
+    def generation():
+        require(result('/usr/bin/env', 'LC_ALL=C', '/usr/bin/stat', '-c', '%F:%u:%a',
+                       directory, root=True) == 'directory:0:755',
+                'Unsafe managed gateway run directory')
+        reply = cmd('/usr/bin/env','LC_ALL=C','/usr/bin/stat','-c','%F:%u:%a:%h:%s',
+                    marker, root=True, check=False)
+        if reply.returncode != 0:
+            require('No such file or directory' in reply.stderr,
+                    'Cannot inspect managed gateway generation')
+            return None
+        require(reply.stdout.strip() == 'regular file:0:600:1:25',
+                'Unsafe managed gateway generation marker')
+        value = cmd('/usr/bin/cat',marker,root=True).stdout
+        require(re.fullmatch(r'[0-9a-f]{24}\n',value),
+                'Invalid managed gateway generation marker')
+        return value[:-1]
+
+    token = generation()
+    unit = 'castom-firefox4-dns-' + profile + ('-'+token if token is not None else '') + '.service'
+
+    def snapshot():
+        return parse_records(result('/usr/bin/systemctl','show','--no-pager',
+                             '-p','Id','-p','LoadState','-p','ActiveState','-p','MainPID',
+                             '-p','InvocationID','-p','ControlGroup','-p','DynamicUser','-p','User',
+                             '-p','PrivatePIDs','-p','ProtectHome','-p','InaccessiblePaths',
+                             unit,root=True),'=')
+
+    info = snapshot()
+    require(info.get('Id') == unit and info.get('LoadState') == 'loaded'
+            and info.get('ActiveState') == 'active' and info.get('DynamicUser') == 'yes'
+            and info.get('User') == 'cf-gw-'+profile and info.get('PrivatePIDs') == 'yes'
+            and info.get('ProtectHome') == 'yes'
+            and info.get('ControlGroup') == '/system.slice/'+unit,
+            'Managed gateway unit identity or restrictions not verified')
+    pid = info.get('MainPID','')
+    invocation = info.get('InvocationID','')
+    require(pid.isascii() and pid.isdecimal() and int(pid)>0
+            and re.fullmatch(r'[0-9a-f]{32}',invocation) and invocation != '0'*32,
+            'Missing managed gateway PID or invocation identity')
+    proc = '/proc/'+pid
+    process = parse_records(result('/usr/bin/cat',proc+'/status',root=True),':')
+    require(list(map(int,process['Uid'].split())) == [gateway_uid]*4
+            and int(process['CapEff'],16) == int(process['CapBnd'],16) == 0
+            and process['NoNewPrivs'] == '1'
+            and len(process['NSpid'].split()) >= 2 and process['NSpid'].split()[-1] == '1',
+            'Managed gateway process identity or restrictions not verified')
+    require(result('/usr/bin/cat',proc+'/cgroup',root=True) == '0::'+info['ControlGroup'],
+            'Managed gateway cgroup membership not verified')
+    require(info.get('InaccessiblePaths','').split(), 'Empty verified gateway mask plan')
+    require(generation() == token and snapshot() == info,
+            'Managed gateway changed during mask verification')
+    return info['InaccessiblePaths']
+
+
 def unit_identity(info, unit, user):
     require(info.get('ActiveState') == 'active' and info.get('DynamicUser') == 'yes'
             and info.get('User') == user and info.get('Group') == user

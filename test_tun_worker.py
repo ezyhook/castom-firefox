@@ -179,6 +179,73 @@ class TunWorker(unittest.TestCase):
                 self.audit(change=change)
 
 
+    def gateway_fixture(self, *, token='1'*24, marker_error=None, marker_text=None,
+                        change=None, process_change=None, cgroup=None, changed_generation=False):
+        profile='demo'
+        gateway_uid=61235
+        directory=Path('/run/castom-firefoxd/runs')/profile
+        marker=directory/'unit-generation'
+        unit='castom-firefox4-dns-'+profile+('-'+token if token else '')+'.service'
+        cg='/system.slice/'+unit
+        info=dict(Id=unit,LoadState='loaded',ActiveState='active',MainPID='4321',
+                  InvocationID='2'*32,ControlGroup=cg,DynamicUser='yes',User='cf-gw-demo',
+                  PrivatePIDs='yes',ProtectHome='yes',InaccessiblePaths='/home /root /run/user /mnt/home')
+        info.update(change or {})
+        process=dict(Uid='61235 61235 61235 61235',CapEff='0',CapBnd='0',
+                     NoNewPrivs='1',NSpid='4321 1')
+        process.update(process_change or {})
+        reads=[]
+        def result(*args,**kw):
+            self.assertTrue(kw.get('root'))
+            if args[:2]==('/usr/bin/systemctl','show'):
+                self.assertEqual(args[-1],unit)
+                return '\n'.join(f'{k}={v}' for k,v in info.items())
+            if args[-1]==directory:
+                return 'directory:0:755'
+            if args[-1]=='/proc/4321/status':
+                return '\n'.join(f'{k}: {v}' for k,v in process.items())
+            if args[-1]=='/proc/4321/cgroup':
+                return '0::'+cg if cgroup is None else cgroup
+            raise AssertionError(args)
+        def cmd(*args,**kw):
+            self.assertTrue(kw.get('root'))
+            self.assertEqual(args[-1],marker)
+            if args[0]=='/usr/bin/cat':
+                reads.append(True)
+                if changed_generation and len(reads)>1:
+                    return subprocess.CompletedProcess(args,0,'3'*24+'\n','')
+                return subprocess.CompletedProcess(args,0,
+                    token+'\n' if marker_text is None else marker_text,'')
+            if marker_error:
+                return subprocess.CompletedProcess(args,1,'',marker_error)
+            if token is None:
+                return subprocess.CompletedProcess(args,1,'','No such file or directory')
+            return subprocess.CompletedProcess(args,0,'regular file:0:600:1:25\n','')
+        return worker.gateway_mask_plan(result,cmd,profile,gateway_uid)
+
+    def test_gateway_generation_selects_exact_token_owned_or_legacy_unit(self):
+        for token in ('1'*24,None):
+            self.assertEqual(self.gateway_fixture(token=token),'/home /root /run/user /mnt/home')
+
+    def test_gateway_generation_and_identity_fail_closed(self):
+        for kwargs in (
+            dict(marker_text='not-a-token\n'),
+            dict(marker_error='Permission denied'),
+            dict(changed_generation=True),
+            dict(change={'Id':'castom-firefox4-dns-demo.service'}),
+            dict(change={'LoadState':'not-found'}),
+            dict(change={'ActiveState':'inactive'}),
+            dict(change={'PrivatePIDs':'no'}),
+            dict(change={'ProtectHome':'no'}),
+            dict(change={'InaccessiblePaths':''}),
+            dict(process_change={'Uid':'1000 1000 1000 1000'}),
+            dict(process_change={'CapBnd':'1000'}),
+            dict(cgroup='0::/wrong'),
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                self.gateway_fixture(**kwargs)
+
+
     def test_failed_worker_launch_cleans_only_owned_root_config(self):
         expected_dir=Path('/run')/NS
         for failure in ('mkdir','install','systemd-run'):
@@ -216,6 +283,7 @@ class TunWorker(unittest.TestCase):
                  patch.object(live_probe.subprocess,'run'), \
                  patch.object(live_probe.pwd,'getpwuid',return_value=SimpleNamespace(pw_dir='/tmp')), \
                  patch.object(live_probe.os,'getuid',return_value=1000), \
+                 patch.object(worker,'gateway_mask_plan',return_value='/home /root /run/user /mnt/home'), \
                  patch.object(worker,'masks',return_value=MASKS), patch.object(worker,'digest',return_value=HASH):
                 with self.assertRaises(subprocess.CalledProcessError):
                     live_probe.live(Path('/tmp/project'),'demo',hardened_worker=True)

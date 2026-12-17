@@ -354,10 +354,9 @@ def live(project, profile, open_browser=False, audio=False, hardened_worker=Fals
                 gateway_uid = state.get('gateway_uid')
                 require(type(gateway_uid) is int and gateway_uid > 0
                         and gateway_uid != os.getuid(), 'Existing gateway UID not verified')
-                gateway_unit = 'castom-firefox4-dns-'+profile+'.service'
-                mask_paths = worker.masks(result(SYSTEMCTL, 'show', '-p',
-                                          'InaccessiblePaths', '--value', gateway_unit),
-                                          home, project)
+                mask_paths = worker.masks(worker.gateway_mask_plan(
+                    result, cmd, profile, gateway_uid), home, project)
+                print('PASS: verified managed gateway generation and private path plan', flush=True)
                 unit, user, properties, argv = worker.properties(ns, mask_paths, runtime_max)
                 require(unit == tun, 'Unexpected worker unit name')
                 for database in ('passwd', 'group'):

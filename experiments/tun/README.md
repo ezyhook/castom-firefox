@@ -105,9 +105,11 @@ mount and device namespaces, a single TUN device bind, CAP_NET_ADMIN,
 a root-owned temporary config in `/run/NAME/tun.json`, and the same
 loopback-only TCP egress policy. It verifies the actual process, capabilities,
 namespace identities, credential hash, cgroup and attached systemd IP
-and device filters. It reuses the already verified managed gateway's
-private path mask plan and checks that those paths no longer expose the
-same inodes. All checks fail closed; there is no fallback to the older
+and device filters. The gateway's exact current unit is resolved using the
+root-owned session generation marker (fixed-name compatibility only when
+the marker is absent). Its live UID, cgroup, private PID and home settings
+are checked before reusing its verified mask plan. The worker's visible
+paths must no longer expose the same inodes. All checks fail closed; there is no fallback to the older
 same-UID worker. The existing gateway remains unchanged.
 
 This is a live compatibility and isolation experiment, not yet a trusted
