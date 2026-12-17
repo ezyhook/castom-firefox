@@ -8,6 +8,22 @@ from dns_settings import settings
 
 NETWORK_CONTRACT = 1
 NETWORK_MODES = ('socks', 'tun')
+UDP_CONTRACT = 1
+UDP_MODES = ('off', 'uot-v2')
+
+
+def udp_mode(data):
+    mode=network_mode(data)
+    udp=data.get('udp_mode','off')
+    if type(udp) is not str or udp not in UDP_MODES or (udp!='off' and mode!='tun'):
+        raise ValueError('UDP requires explicit TUN UoT v2 mode')
+    return udp
+
+
+def supports_udp(ping):
+    return (supports_tun(ping) and type(ping.get('udp_contract')) is int
+            and ping['udp_contract']==UDP_CONTRACT and ping.get('udp_modes')==list(UDP_MODES))
+
 
 
 def validate_mode(mode):
@@ -31,6 +47,7 @@ def edit_mode(profile, requested, *, verify_idle):
     previous = network_mode(profile)
     result = dict(profile)
     if requested is None:
+        udp_mode(result)
         return result
     wanted = validate_mode(requested)
     if wanted != previous:
@@ -38,6 +55,7 @@ def edit_mode(profile, requested, *, verify_idle):
         # Explicit SOCKS after TUN is distinct from an old absent field:
         # its preferences must reset the persistent Firefox TRR overrides.
         result['network_mode'] = wanted
+    udp_mode(result)
     return result
 
 
@@ -55,12 +73,18 @@ def supports_tun(ping):
 def start_fields(profile, ping):
     """Build only the network-mode extension to an existing start RPC."""
     mode = network_mode(profile)
+    udp = udp_mode(profile)
     if mode == 'socks':
         # The legacy controller must continue receiving its exact old request.
         return {}
     if not supports_tun(ping):
         raise ValueError('Controller does not support TUN network contract 1')
-    return {'network_mode': 'tun'}
+    extension={'network_mode': 'tun'}
+    if udp!='off':
+        if not supports_udp(ping):
+            raise ValueError('Controller does not support UDP contract 1')
+        extension['udp_mode']=udp
+    return extension
 
 
 def start_order(mode):
@@ -81,12 +105,15 @@ def check_active_status(profile, status):
     The controller must establish these independently under its own locks.
     """
     expected_mode = network_mode(profile)
+    expected_udp = udp_mode(profile)
     if type(status) is not dict:
         raise ValueError('Invalid session status')
     if status.get('managed') is not True or status.get('browser_present') is not True:
         raise ValueError('Managed browser session not active')
-    if network_mode(status) != expected_mode:
+    if network_mode(status) != expected_mode or udp_mode(status)!=expected_udp:
         raise ValueError('Managed session network mode mismatch')
+    if expected_udp!='off' and status.get('udp_verified_at_start') is not True:
+        raise ValueError('Managed UDP readiness not verified')
     services = status.get('services')
     required = set(start_order(expected_mode))
     if type(services) is not dict or not required <= services.keys():

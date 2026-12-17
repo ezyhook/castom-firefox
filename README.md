@@ -217,6 +217,30 @@ development version. No release has been published for this development branch.
 
 See [TUN-ROADMAP.md](TUN-ROADMAP.md) for the network design and acceptance gates.
 
+## Experimental transparent UDP (development branch)
+
+The default remains SOCKS/TCP-only. With a compatible development
+controller, create or edit an idle catalogue profile, select **TUN** and
+explicitly enable **UDP over TCP v2 (IPv4, experimental)**. Use only a
+SOCKS5 upstream proven to accept sing-box UoT v2. Plain SOCKS5 support
+does not imply UoT support. New and cloned/imported profiles default to
+UDP disabled; changing the proxy requires an explicit UDP choice.
+
+The TUN worker and host gateway carry UDP inside the existing TCP/Unix
+relay chain. The host gateway remains strictly confined by its fixed
+TCP endpoint BPF policy. Public numeric IPv4 UDP is allowed; local,
+special-purpose and multicast targets, IPv6 UDP and external DNS/DoT,
+mDNS and LLMNR UDP ports are rejected. Port 53 in TUN is intercepted
+for protected DoH. Before launching Firefox, the controller verifies two
+real STUN exchanges with the same mapped IPv4 as the SOCKS HTTPS exit.
+No fallback to native UDP, direct egress or silent TCP-only downgrade.
+The result is a startup capability test, not a continuous liveness check
+or proof of the operator's proxy/VPN outbound. HTTP/3 and WebRTC remain
+disabled. Component update and rollback acceptance for UDP is pending.
+
+This is a development candidate, not an accepted stable release. See
+[TUN-ROADMAP.md](TUN-ROADMAP.md) for precise acceptance status.
+
 ## Architecture and storage
 
 ```mermaid

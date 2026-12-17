@@ -143,9 +143,14 @@ def validate_target(m, c):
     require(not command(['ss', '-H', '-ltn', f"sport = :{c['gateway_port']}"]).strip(), 'Gateway port already listening')
     installed = command(['locale', '-a']).splitlines()
     require(m.normalized_locale(c['locale']) in {m.normalized_locale(x) for x in installed}, 'Requested locale missing on host')
-    require(call('ping').get('version')=='5.5','Install v5.5 controller first')
+    ping=call('ping')
+    require(ping.get('version')=='5.5','Install v5.5 controller first')
     if 'proxy_id' in c:
-        require(c['proxy_id'] in Catalogue().read(), 'Proxy missing from catalogue')
+        item=Catalogue().read().get(c['proxy_id'])
+        require(item is not None,'Proxy missing from catalogue')
+        if m.net.udp_mode(c)!='off':
+            require(item['kind']=='SOCKS5' and m.net.supports_udp(ping),
+                    'UDP requires a compatible controller and a SOCKS5 UoT v2 proxy')
     # Runtime configuration is validated in the restricted gateway before launch.
 
 
@@ -237,6 +242,7 @@ def main():
         p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
         p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
         p.add_argument('--network-mode', choices=('socks','tun'))
+        p.add_argument('--udp-mode', choices=('off','uot-v2'))
     legacy=subs.add_parser('legacy')
     legacy.add_argument('name')
     legacy.add_argument('--upstream',type=int,choices=(1096,1099),required=True)
@@ -273,7 +279,7 @@ def maintenance(m,args,name):
         old=verified_files(m,path,name)
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None)
         replace_config(m,path,old,c)
     elif args.action=='legacy':
         path=ROOT/name
@@ -281,7 +287,7 @@ def maintenance(m,args,name):
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
         c.pop('proxy_id',None)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None)
         c['upstream_port']=args.upstream
         replace_config(m,path,old,c)
     else:

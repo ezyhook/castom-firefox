@@ -585,10 +585,15 @@ class Manager(Gtk.Application):
         audio = Gtk.CheckButton(label=tr('Разрешить звук'))
         audio.set_active(bool(existing and existing.get('audio',False)))
         grid.attach(audio,1,8,1,1)
-        mode_select=Gtk.DropDown.new_from_strings(['SOCKS5','TUN (TCP/DoH, experimental)'])
+        mode_select=Gtk.DropDown.new_from_strings(['SOCKS5','TUN (experimental)'])
         mode_select.set_selected(1 if existing and existing.get('network_mode')=='tun' else 0)
         grid.attach(Gtk.Label(label=tr('Режим сети'),xalign=0),0,9,1,1)
         grid.attach(mode_select,1,9,1,1)
+        udp = Gtk.CheckButton(label='UDP over TCP v2 (IPv4, experimental)')
+        udp.set_active(bool(existing and existing.get('udp_mode')=='uot-v2'))
+        udp.set_tooltip_text('Requires TUN and a compatible SOCKS5 UoT v2 upstream. '
+                             'Startup verifies STUN; no automatic fallback. HTTP/3 and WebRTC remain disabled.')
+        grid.attach(udp,1,10,1,1)
         audio_hint = Gtk.Label(label=tr('Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.'), xalign=0, wrap=True)
         box.append(audio_hint)
         hint = Gtk.Label(label=tr('Имя не изменяется. Для имени хоста прокси при запуске используется прямой bootstrap DoH Cloudflare; DNS сайтов — через прокси. HTTP/SOCKS5 без TLS не шифруют авторизацию.'), xalign=0, wrap=True)
@@ -609,9 +614,15 @@ class Manager(Gtk.Application):
                     from network_mode import supports_tun
                     if not supports_tun(manager_shell.read_json(b,'ping')):
                         raise ValueError('Controller does not support TUN network contract 1')
+                if udp.get_active():
+                    from network_mode import supports_udp
+                    if mode!='tun' or items[ids[idx-1]]['kind']!='SOCKS5':
+                        raise ValueError('UDP requires TUN and a SOCKS5 UoT v2 upstream')
+                    if not supports_udp(manager_shell.read_json(b,'ping')):
+                        raise ValueError('Controller does not support UDP contract 1')
                 previous=existing.get('network_mode','socks') if existing else 'socks'
                 requested=mode if mode!=previous or mode=='tun' else None
-                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested)
+                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested,udp_mode='uot-v2' if udp.get_active() else 'off')
                 if values[1] not in available_timezones():
                     raise ValueError(tr('Неизвестный часовой пояс'))
             except (ValueError, IndexError, OSError, subprocess.SubprocessError) as exc:

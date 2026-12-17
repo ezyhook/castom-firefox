@@ -224,3 +224,12 @@ This is IPv4 external delivery and IPv4/IPv6 host UDP socket denial, not an
 IPv6 external delivery test. Matching TCP/UDP egress is not proof of the
 operator's upstream VPN route. It does not enable UDP, QUIC or WebRTC in
 the installed browser, and is not shipped with the release.
+
+
+**Ubuntu acceptance (2026-12-17, [560ebf0](https://github.com/ezyhook/castom-firefox/commit/560ebf08b7f95d85680b46afa5bd9b2494f18bad)):**
+all ten tests and the live lab passed. Two real external IPv4 datagrams
+matched the SOCKS HTTPS exit; the frozen BPF gate, host socket denial,
+host relay fault and recovery, no TUN route, cleanup and original managed
+profile/binary guard were verified. This closes the disposable external
+IPv4 gate, not the managed UDP or upstream VPN selection gate. See the
+[Stage 4C plan](../../TUN-ROADMAP.md#stage-4c--managed-optional-ipv4-udp-over-tcp-v2).

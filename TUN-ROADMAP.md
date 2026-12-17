@@ -27,19 +27,22 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stage 4A and 4B.1 live labs accepted on Ubuntu | Actual upstream capability and external delivery, managed integration |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed UoT v2 source candidate | Confirm intended upstream route; managed profile live/fault/cleanup/update acceptance, external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** the initial DNS retransmission candidate has
-passed its first measured Ubuntu launch. Stage 4B.2a real STUN/UoT
-capability passed on sing-box loopback port 1099. Run the new Stage 4B.2b
-disposable end-to-end TUN/UoT lab with fixed TCP-only BPF host relay on
-Ubuntu. Confirm the selected upstream's intended outbound separately.
-Do not enable managed UDP until all relevant gates pass; full release and
-repeat-launch acceptance remain open. Do not use the installed wireproxy-awg
-native UDP association while its older dependency binding risk remains
-unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
+**Immediate next action:** Stage 4B.2b real external TUN/UoT lab passed
+on Ubuntu using the sing-box loopback listener on port 1099. Stage 4C
+adds explicitly opted-in managed public IPv4 UDP via UoT v2. First run
+the source tests and upgrade the development installation while both
+existing profiles are idle. Create a separate test profile selecting
+the verified SOCKS5 listener, TUN mode and UDP over TCP v2. Confirm
+the intended upstream outbound separately; matching IPs alone are not
+proof of its protected route. Verify startup proof, real managed UDP,
+failure and cleanup before widening scope. Do not enable HTTP/3 or
+WebRTC yet. Keep published RC4 unchanged and default SOCKS/TCP-only
+behavior. Native association on the identified old wireproxy dependency
+remains excluded.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -479,15 +482,14 @@ upstream-only, before changing the managed profile, host relays or BPF:
   IP values are recorded. The operator has not yet identified the
   selected listener's outbound protocol or confirmed its protected route.
 - [ ] Confirm intended upstream outbound (no secrets).
-- [ ] Stage 4B.2b: live temporary end-to-end TUN/UoT test using the proven
+- [x] Stage 4B.2b: live temporary end-to-end TUN/UoT test using the proven
   upstream with kernel-confined fixed TCP egress, no direct UDP, failure
-  and recovery, cleanup and concurrent managed profile state. A successful
-  upstream-only STUN test is not a substitute for this gate.
+  and recovery, cleanup and concurrent managed profile state (see below).
 
 See the [lab instructions](experiments/udp/README.md#stage-4b2a-first-real-upstream-capability-check).
 The STUN probe does not establish whether the upstream uses a protected
 outbound or a direct route; verify the operator's outbound selection.
-General UDP remains disabled.
+The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
 
 ### Stage 4B.2b — Real external TUN/UoT, disposable host relay
 
@@ -512,15 +514,53 @@ General UDP remains disabled.
   unrelated JSON fields. Accept only public IPv4 A records on the verified
   question's bounded, unambiguous CNAME chain; reject private, unrelated,
   malformed or ambiguous answers. Ten external-lab tests and the existing
-  35 UDP/trusted-TUN tests passed; the live retry remains pending.
-- [ ] Ubuntu live: verify the actual fixed-endpoint BPF proof, two real
-  STUN round trips with correct IP, failure on temporary host relay loss
-  while identical numeric upstream control still works, recovery after
-  reverified relay, immediate route rejection without TUN, BPF/namespace
-  cleanup and unchanged guarded managed profile. See
-  [experiment instructions](experiments/udp/README.md#stage-4b2b-end-to-end-external-udp-through-tun).
-- [ ] Actual external IPv6 and managed UDP contract/lifecycle acceptance
-  remain separate. No general UDP or HTTP/3 claim yet.
+  35 UDP/trusted-TUN tests passed before the live retry.
+- [x] Ubuntu live (2026-12-17, [560ebf0](https://github.com/ezyhook/castom-firefox/commit/560ebf08b7f95d85680b46afa5bd9b2494f18bad)):
+  all ten source tests passed. Actual frozen fixed-endpoint BPF gate and
+  host socket denials verified; isolated client lo+tun0 and gateway lo only;
+  two real external IPv4 STUN datagrams over both UoT hops matched SOCKS
+  HTTPS. External UDP failed when only the disposable host relay stopped,
+  while the numeric upstream control remained reachable. Full BPF gate
+  reverified and UDP recovered. Direct IPv4 UDP was rejected without TUN.
+  All disposable resources and BPF pins were removed; guarded original
+  managed TUN session and protected binary were unchanged.
+- [ ] Actual external IPv6 and managed UDP lifecycle acceptance remain
+  separate. The external lab does not prove upstream VPN selection.
+
+### Stage 4C — Managed optional IPv4 UDP over TCP v2
+
+- [x] Source candidate: separate versioned UDP contract, explicit per-profile
+  opt-in only for TUN + SOCKS5, existing payload and controller revisions
+  preserved for the installer, CLI/Manager selection, launcher matching,
+  archive/backup preservation and opt-in reset for new clones/imports.
+  Legacy SOCKS and TCP-only TUN requests and configurations remain unchanged.
+- [x] Source candidate: root-constructed UoT v2 on both protected SOCKS
+  hops, only public numeric IPv4 UDP destinations, deny special/local/
+  multicast IPv4, IPv6 UDP, and external DNS/DoT/mDNS/LLMNR ports. TUN
+  port 53 is still intercepted to the configured DoH; no native UDP
+  association or direct fallback. All existing fixed-endpoint host BPF
+  hooks remain unchanged. QUIC and WebRTC preferences remain disabled.
+- [x] Source candidate: before browser launch and after TCP readiness,
+  run two distinct unprivileged STUN Binding exchanges to the numeric
+  address resolved through protected DoH; require both mapped IPv4s to
+  match the HTTPS control, exact transaction validation, bounded retries
+  and fresh gateway/worker audit. A failure stops startup, never silently
+  downgrades. Manager reports verification at start, not continuous UDP
+  liveness. Source regressions include policy/contract, STUN and DNS parsing,
+  worker order, profile edits and launch gates.
+- [ ] Ubuntu: install exact development candidate; create separate
+  UDP-enabled test profile through Manager using port 1099; verify all five
+  services, UDP proof and Firefox HTTPS/DNS. Repeat actual UDP probe in
+  the managed namespace without privileges; measure startup.
+- [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
+  refusal, public/private/IPv6 policy, fail-closed on worker/relay/gateway
+  failure, independent simultaneous TCP-only profile, cleanup, relaunch.
+- [ ] Component update and rollback: current binary candidate proof is
+  TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
+  UDP-specific candidate promotion/rollback acceptance gate before release.
+- [ ] Confirm intended upstream outbound, actual external IPv6 (separate
+  feature), Arch/Hyprland acceptance and real HTTP/3/WebRTC decisions.
+
 
 ### Startup performance follow-up
 

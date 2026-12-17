@@ -386,7 +386,10 @@ class TrustedTun(unittest.TestCase):
         mount_retry=dict(setup.RUNTIME_PINS,**{'daemon.py':'29b115776eab7b057d647ee85ee7fb3ef95baf25a31333c0160f10eacd06592a'})
         self.assertIn(mount_retry,setup.cache_repair_pins())
         self.assertEqual(setup.runtime_revision({'sources':mount_retry}),'tun-managed-v1-mount-retry')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-dns-retry')
+        dns_retry=dict(setup.RUNTIME_PINS,**{'daemon.py':'3555dacd910dbccff9182ece72ca6cfba2ca33b397de559de882a61bf84120e2'})
+        self.assertIn(dns_retry,setup.cache_repair_pins())
+        self.assertEqual(setup.runtime_revision({'sources':dns_retry}),'tun-managed-v1-dns-retry')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-udp')
         primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})
         self.assertEqual(setup.runtime_revision({'sources':primitives}),'tun-worker-primitives')
 

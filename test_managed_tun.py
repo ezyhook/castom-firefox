@@ -61,6 +61,39 @@ class ManagedTun(unittest.TestCase):
                     self.assertEqual(event[1],(family,'-n',D.ns('demo'),'route','add','default','dev','tun0'))
                 self.assertEqual(props.call_args.args[-1],D.BIN)
 
+    def test_udp_proof_after_tcp_readiness_and_before_success(self):
+        for fail in (True,False):
+            with self.subTest(fail=fail):
+                session=dict(self.session,protocol='SOCKS5',udp_mode='uot-v2')
+                events=[]
+                def udp_ready(*args):
+                    events.append('udp')
+                    self.assertNotIn('udp_verified_at_start',session)
+                    args[5]()
+                    if fail:raise ValueError('UDP readiness failed')
+                with patch.object(D,'namespace_identity',return_value='net:[789]'), \
+                     patch.object(D,'state',return_value=dict(LoadState='not-found',ActiveState='inactive',MainPID='0')), \
+                     patch.object(D,'protected_roots',return_value={'home'}),patch.object(D,'mount_table',return_value=[]), \
+                     patch.object(D,'private_regions',return_value={'region'}), \
+                     patch.object(D,'tun_properties',return_value=([],[str(D.BIN)])), \
+                     patch.object(D,'cmd',return_value=SimpleNamespace(stdout='')),patch.object(self.broker,'wait'), \
+                     patch.object(self.broker,'verify_gateway',return_value=('six',62002)), \
+                     patch.object(D,'verify_tun_process',return_value=((123,'b'*32),62001)), \
+                     patch.object(self.broker,'verify_tun'), \
+                     patch.object(D,'wait_tun_readiness',side_effect=lambda *a,**kw:events.append('tcp')), \
+                     patch.object(D,'wait_tun_udp_readiness',side_effect=udp_ready):
+                    if fail:
+                        with self.assertRaisesRegex(ValueError,'UDP readiness failed'):
+                            self.broker.start_tun('demo',session,'net:[789]',D.BIN)
+                        self.assertNotIn('udp_verified_at_start',session)
+                        (self.run/'tun.json').unlink()
+                    else:
+                        self.assertEqual(self.broker.start_tun('demo',session,'net:[789]',D.BIN),62001)
+                        self.assertIs(session['udp_verified_at_start'],True)
+                        self.assertFalse((self.run/'tun.json').exists())
+                self.assertEqual(events,['tcp','udp'])
+                self.assertEqual(self.broker.tun_sessions['demo']['udp_mode'],'uot-v2')
+
     def test_audit_worker_loss_stops_entire_network(self):
         for mode,states in [('tun',None),('socks',{'ActiveState':'active','MainPID':'123'})]:
             with patch.object(self.broker,'verify_gateway',return_value=('six',62002)), \

@@ -38,10 +38,10 @@ def normalized_locale(value):
 
 def validate(c, name):
     base={'name','timezone','locale','browser_language','gateway_port'}
-    require(type(c) is dict and set(c)-{'audio','network_mode'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c) is dict and set(c)-{'audio','network_mode','udp_mode'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
     require(type(c.get('audio', False)) is bool, 'Invalid audio permission')
-    net.network_mode(c)
-    if 'network_mode' in c:
+    net.udp_mode(c)
+    if 'network_mode' in c or 'udp_mode' in c:
         require(PATHS.version == 2 and 'proxy_id' in c,
                 'Explicit network mode requires a layout-2 catalogue profile')
     settings(c)
@@ -167,15 +167,38 @@ def audio_args(args, old=None):
 
 
 def mode_args(args, old=None, *, verify_idle=None):
-    requested = getattr(args, 'network_mode', None)
+    requested=getattr(args,'network_mode',None)
+    requested_udp=getattr(args,'udp_mode',None)
     if old is None:
-        if requested is None or net.validate_mode(requested) == 'socks':
-            return {}
-        return {'network_mode': 'tun'}
-    if requested is not None and verify_idle is None:
+        updated={}
+        if requested is not None and net.validate_mode(requested)!='socks':
+            updated['network_mode']=requested
+        if requested_udp is not None and requested_udp!='off':
+            updated['udp_mode']=requested_udp
+        net.udp_mode(updated)
+        return updated
+    if (requested is not None or requested_udp is not None) and verify_idle is None:
         raise ValueError('Mode edit requires an idle check')
-    updated = net.edit_mode(old, requested, verify_idle=verify_idle)
-    return {key: updated[key] for key in ('network_mode',) if key in updated}
+    updated=dict(old)
+    changed=False
+    if requested is not None:
+        requested=net.validate_mode(requested)
+        if requested!=net.network_mode(old):
+            updated['network_mode']=requested
+            changed=True
+    if requested_udp is not None:
+        if requested_udp=='off':
+            updated.pop('udp_mode',None)
+        else:
+            updated['udp_mode']=requested_udp
+    if net.udp_mode(updated)!=net.udp_mode(old):
+        changed=True
+    if (net.udp_mode(old)!='off' and getattr(args,'proxy',old.get('proxy_id'))!=old.get('proxy_id')
+            and requested_udp is None):
+        raise ValueError('Explicitly select UDP mode when changing the proxy')
+    if changed:
+        verify_idle()
+    return {key:updated[key] for key in ('network_mode','udp_mode') if key in updated}
 
 
 def create(args):
@@ -223,6 +246,7 @@ def main():
     p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
     p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
     p.add_argument('--network-mode', choices=net.NETWORK_MODES)
+    p.add_argument('--udp-mode', choices=net.UDP_MODES)
     for action in ('read','prefs','inspect'):
         subs.add_parser(action).add_argument('name')
     subs.add_parser('list')
@@ -242,6 +266,8 @@ def main():
             # Missing mode is legacy SOCKS, never implicit TUN.
             require(net.network_mode(c)==os.environ.get('CASTOM_NETWORK_MODE','socks'),
                     'Profile and controller network mode mismatch')
+            require(net.udp_mode(c)==os.environ.get('CASTOM_UDP_MODE','off'),
+                    'Profile and controller UDP mode mismatch')
             require('\n' not in str(home), 'Invalid HOME path')
             print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), 'yes' if c.get('audio',False) else 'no', sep='\n')
         else:

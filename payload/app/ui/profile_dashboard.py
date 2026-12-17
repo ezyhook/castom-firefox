@@ -17,6 +17,13 @@ STATES={
 def mode_ok(status):
     if not isinstance(status,dict) or not isinstance(status.get('services'),dict):
         return False
+    from network_mode import udp_mode
+    try:
+        udp=udp_mode(status)
+    except ValueError:
+        return False
+    if udp!='off' and status.get('udp_verified_at_start') is not True:
+        return False
     if status.get('network_mode','socks')=='tun':
         return (status['services'].get('tun')=='active' and type(status.get('tun_uid')) is int
                 and status['tun_uid']>0 and status['tun_uid']!=status.get('gateway_uid'))
@@ -39,7 +46,7 @@ def state(p,pending=0,now=None):
     s=p.get('live')
     if not isinstance(s,dict) or not isinstance(s.get('services'),dict):return 'unknown'
     services=s['services']
-    if verified(s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway') and s.get('network_mode','socks')==p.get('network_mode','socks'):return 'active'
+    if verified(s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway') and s.get('network_mode','socks')==p.get('network_mode','socks') and s.get('udp_mode','off')==p.get('udp_mode','off'):return 'active'
     if services.get('tun','inactive')=='inactive' and all(services.get(k)=='inactive' for k in PARTS) and s.get('browser_present') is False and s.get('managed') is False and not s.get('pids') and p.get('session')=='free':return 'closed'
     if s.get('browser_present') is True and services.get('browser')=='active' and all(services.get(k)=='inactive' for k in PARTS[:3]) and services.get('tun','inactive')=='inactive':return 'offline'
     return 'unknown'
@@ -91,6 +98,9 @@ def facts(p):
         (tr('DNS активного шлюза'),shell.dns_label(s.get('dns')) if safe else '—'),
         (tr('IP-режим'),str(p.get('ip_mode','—'))+' · '+str(p.get('network_mode','socks')).upper()),
         (tr('IP-режим шлюза'),str(s.get('ip_mode','—')) if safe else '—'),
+        ('UDP',('UoT v2 · IPv4' + (' · verified at start' if safe and s.get('udp_mode')=='uot-v2'
+                                      and s.get('udp_verified_at_start') is True else ''))
+                if p.get('udp_mode')=='uot-v2' else 'Off'),
         (tr('Прокси'),str(p.get('proxy_label',p.get('upstream','—')))),
         ('Gateway',f"127.0.0.1:{p.get('gateway','—')}"),
         (tr('Часовой пояс'),str(p.get('timezone','—'))),

@@ -49,6 +49,48 @@ sys.path[:0] = [str(project/'app'/g) for g in ('core','ui','updates','storage','
                                 capture_output=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_udp_opt_in_is_persisted_and_launcher_is_fail_closed(self):
+        self.python(r''' 
+from argparse import Namespace
+import os
+from unittest.mock import patch
+import backend, manage, profile
+from network_mode import udp_mode
+old,home=profile.load('tunnel')
+assert udp_mode(old)=='off'
+args=Namespace(name='tunnel',timezone='UTC',locale='en_US.UTF-8',
+               language='en-US',port=1106,proxy='a'*32,udp_mode='uot-v2')
+with patch.object(manage,'validate_target'),patch.object(manage,'idle') as idle:
+    manage.edit(profile,args)
+    idle.assert_called_once_with('tunnel')
+    updated,_=profile.load('tunnel')
+    assert udp_mode(updated)=='uot-v2' and updated['audio'] is True
+    assert backend.read_profile('tunnel')['udp_mode']=='uot-v2'
+    assert backend.create_args('tunnel','UTC','en_US.UTF-8','en-US',
+        1106,'a'*32,udp_mode='uot-v2')[-2:]==['--udp-mode','uot-v2']
+    read=['/usr/bin/python3',profile.HERE/'profile.py','read','tunnel']
+    with patch.dict(os.environ,{'CASTOM_NETWORK_MODE':'tun','CASTOM_UDP_MODE':'off'}):
+        assert backend.run(read).returncode!=0
+    with patch.dict(os.environ,{'CASTOM_NETWORK_MODE':'tun','CASTOM_UDP_MODE':'uot-v2'}):
+        assert backend.run(read).returncode==0
+    assert 'user_pref("media.peerconnection.enabled", false);' in (home/'firefox/user.js').read_text()
+    assert 'user_pref("network.http.http3.enable", false);' in (home/'firefox/user.js').read_text()
+    args.network_mode='socks'; args.udp_mode=None
+    try: manage.edit(profile,args)
+    except ValueError: pass
+    else: raise AssertionError('Implicit UDP downgrade')
+    assert profile.load('tunnel')[0]==updated
+    args.network_mode='tun'; args.proxy='b'*32
+    try: manage.edit(profile,args)
+    except ValueError: pass
+    else: raise AssertionError('Proxy changed without explicit UDP choice')
+    assert profile.load('tunnel')[0]==updated
+    args.proxy='a'*32; args.network_mode='socks'; args.udp_mode='off'
+    manage.edit(profile,args)
+    disabled,_=profile.load('tunnel')
+    assert 'udp_mode' not in disabled and disabled['network_mode']=='socks'
+''')
+
     def test_profile_edits_and_legacy_launcher_gate(self):
         self.python(r'''
 from argparse import Namespace

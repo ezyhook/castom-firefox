@@ -39,6 +39,8 @@ def start(name):
             with catalogue.locked():
                 item=catalogue.read().get(profile['upstream'])
                 if item is None: raise ValueError('Choose a catalogue proxy in Edit before starting')
+                if extension.get('udp_mode')=='uot-v2' and item.get('kind')!='SOCKS5':
+                    raise ValueError('UDP requires a SOCKS5 proxy with UoT v2')
                 secret=catalogue.keys().get(item['secret_id']) if item['auth'] else None
                 endpoint=prepare(item,secret)
                 print(call('start',name=name,endpoint=endpoint,gateway=profile['gateway'],dns=profile['dns'],ip_mode=profile['ip_mode'],wayland=os.environ.get('WAYLAND_DISPLAY',''),**extension),flush=True)

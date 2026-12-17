@@ -68,6 +68,42 @@ NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 BASE_NETWORK = ('dns', 'relay-host', 'relay-netns')
 PARTS = BASE_NETWORK + ('tun', 'browser')
 NETWORK_CONTRACT = 1
+UDP_CONTRACT = 1
+# UDP is numeric public IPv4 only. DNS is handled by the protected DoH
+# route; multicast, local, benchmark and special-purpose ranges are denied.
+UDP_DENIED_CIDRS = [
+    '0.0.0.0/8','10.0.0.0/8','100.64.0.0/10','127.0.0.0/8',
+    '169.254.0.0/16','172.16.0.0/12','192.0.0.0/24','192.0.2.0/24',
+    '192.88.99.0/24','192.168.0.0/16','198.18.0.0/15','198.51.100.0/24',
+    '203.0.113.0/24','224.0.0.0/4','240.0.0.0/4',
+]
+
+
+def udp_policy(transport, network, protocol):
+    require(type(transport) is str and transport in ('off','uot-v2'),
+            'Invalid UDP mode')
+    require(transport=='off' or (network=='tun' and protocol=='SOCKS5'),
+            'UDP requires explicit TUN and SOCKS5 UoT v2')
+    return transport
+
+
+def udp_rules(inbound, outbound):
+    base={'inbound':inbound,'network':'udp'}
+    return [
+        dict(base,port=[53,853,5353,5355],action='reject'),
+        dict(base,ip_version=6,action='reject'),
+        dict(base,ip_cidr=list(UDP_DENIED_CIDRS),action='reject'),
+        dict(base,ip_cidr=['0.0.0.0/0'],action='route',outbound=outbound),
+        dict(base,action='reject'),
+    ]
+
+
+def enable_uot(out):
+    require(out.get('type')=='socks' and out.get('version')=='5',
+            'UoT requires SOCKS5')
+    out.pop('network',None)
+    out['udp_over_tcp']={'enabled':True,'version':2}
+
 HOOKS = {'cf_connect4': 'cgroup_inet4_connect', 'cf_connect6': 'cgroup_inet6_connect',
          'cf_sendmsg4': 'cgroup_udp4_sendmsg', 'cf_sendmsg6': 'cgroup_udp6_sendmsg'}
 PINROOT = Path('/sys/fs/bpf/castom_firefoxd')
@@ -114,7 +150,7 @@ def endpoint(value):
     return value
 
 
-def gateway_config(ep, gateway, dns=None, ip_mode="dual"):
+def gateway_config(ep, gateway, dns=None, ip_mode="dual", udp="off"):
     endpoint(ep)
     c=json.loads((LIB/'dns-template.json').read_text())
     c['log']={'disabled':True}
@@ -125,7 +161,11 @@ def gateway_config(ep, gateway, dns=None, ip_mode="dual"):
     if ep['credentials'] is not None:
         out.update(username=ep['credentials']['user'],password=ep['credentials']['password'])
     c['outbounds']=[out]
-    return _dns.apply_dns(c,_dns.PRESETS['Cloudflare'] if dns is None else dns,ip_mode)
+    c=_dns.apply_dns(c,_dns.PRESETS['Cloudflare'] if dns is None else dns,ip_mode)
+    if udp_policy(udp,'tun',ep['kind'])!='off':
+        enable_uot(out)
+        c['route']['rules'][:1]=udp_rules('firefox-in','upstream')
+    return c
 
 
 def validate(req):
@@ -149,6 +189,10 @@ def validate(req):
         _dns.validate_dns(req.get('dns'))
         require(req.get('ip_mode') in ('dual','ipv4'),'Invalid IP mode')
         ep=endpoint(req.get('endpoint'))
+        if 'udp_mode' in req:
+            require(op=='start' and req['udp_mode']=='uot-v2','Invalid UDP extension')
+            udp_policy(req['udp_mode'],req.get('network_mode','socks'),ep['kind'])
+            keys.add('udp_mode')
         require(type(req.get('gateway')) is int and 1101 <= req['gateway'] <= 1199, 'Invalid gateway port')
         require(not (ipaddress.IPv4Address(ep['ip']).is_loopback and ep['port']==req['gateway']), 'Upstream and gateway conflict')
         require(isinstance(req.get('wayland'), str) and re.fullmatch(r'wayland-[0-9]{1,4}', req['wayland']), 'Invalid Wayland display')
@@ -720,10 +764,13 @@ TUN_IPV4 = '172.29.150.1/30'
 TUN_IPV6 = 'fd45:fe8a:6270::1/126'
 TUN_DNS = '172.29.150.2'
 TUN_HTTPS_HOST = 'api.ipify.org'
+TUN_STUN_HOST = 'stun.cloudflare.com'
+TUN_STUN_PORT = 3478
+STUN_COOKIE = 0x2112a442
 TUN_CAPS = 1 << 12
 
 
-def tun_config(dns, mode):
+def tun_config(dns, mode, udp='off'):
     dns, mode = _dns.settings({'dns': dns, 'ip_mode': mode})
     strategy = 'ipv4_only' if mode == 'ipv4' else 'prefer_ipv4'
     rules = []
@@ -734,6 +781,12 @@ def tun_config(dns, mode):
         {'inbound':'tun-in','network':'udp','action':'reject'},
         {'inbound':'tun-in','port':853,'action':'reject'},
     ])
+    outbound={'type':'socks','tag':'protected','server':'127.0.0.1',
+              'server_port':1080,'version':'5','network':'tcp'}
+    if udp_policy(udp,'tun','SOCKS5')!='off':
+        # Intercept DNS before UDP routing. Retain the TCP/853 rejection.
+        rules[-2:-1]=udp_rules('tun-in','protected')
+        enable_uot(outbound)
     return {
         'log': {'level':'info'},
         'inbounds': [{
@@ -741,8 +794,7 @@ def tun_config(dns, mode):
             'address':[TUN_IPV4]+([TUN_IPV6] if mode=='dual' else []),
             'mtu':1400,'stack':'gvisor','auto_route':False,'dns_mode':'disabled',
         }],
-        'outbounds':[{'type':'socks','tag':'protected','server':'127.0.0.1',
-                      'server_port':1080,'version':'5','network':'tcp'}],
+        'outbounds':[outbound],
         'dns': {'servers':[{'type':'https','tag':'remote-dns','server':dns['ip'],
                             'server_port':dns['port'],'path':dns['path'],
                             'tls':{'enabled':True,'server_name':dns['host'],'insecure':False},
@@ -796,7 +848,7 @@ def tun_properties(name, home, project, snapshot, binary=None):
     ], [str(binary),'run','-c','/run/credentials/'+service+'/tun.json']
 
 
-def stage_tun_config(name, dns, mode):
+def stage_tun_config(name, dns, mode, udp='off'):
     # Configuration is constructed by root from validated data, never loaded
     # from the application tree or from an arbitrary path supplied by RPC.
     tun_identity(name)
@@ -806,7 +858,7 @@ def stage_tun_config(name, dns, mode):
             and not info.st_mode & 0o022 and directory.resolve() == directory,
             'Unsafe TUN configuration directory')
     path = directory/'tun.json'
-    data = (json.dumps(tun_config(dns,mode),sort_keys=True)+'\n').encode('ascii')
+    data = (json.dumps(tun_config(dns,mode,udp),sort_keys=True)+'\n').encode('ascii')
     fd = os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     try:
         with os.fdopen(fd,'wb') as stream:
@@ -951,11 +1003,12 @@ def verify_tun_process(name, owner, gateway_uid, expected_net, home, project,
     return invocation,user.pw_uid
 
 
-def tun_dns_address(timeout=4):
+def tun_dns_address(timeout=4, host=TUN_HTTPS_HOST):
     # Fixed DNS query from the unprivileged namespace probe, never host DNS.
     import secrets
+    require(host in (TUN_HTTPS_HOST,TUN_STUN_HOST),'Unexpected TUN probe hostname')
     ident=secrets.randbelow(65536)
-    question=b''.join(bytes([len(part)])+part.encode() for part in TUN_HTTPS_HOST.split('.'))+b'\x00\x00\x01\x00\x01'
+    question=b''.join(bytes([len(part)])+part.encode() for part in host.split('.'))+b'\x00\x00\x01\x00\x01'
     query=struct.pack('!6H',ident,0x0100,1,0,0,0)+question
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)
@@ -967,28 +1020,61 @@ def tun_dns_address(timeout=4):
     require(rid==ident and flags&0x820f==0x8000 and qd==1
             and packet[12:12+len(question)]==question,'Invalid protected TUN DNS reply')
 
-    def name_end(offset):
+    def dns_name(offset):
+        labels=[]; end=None; seen=set()
         for _ in range(128):
-            require(offset<len(packet),'Short TUN DNS name')
+            require(offset<len(packet) and offset not in seen,'Invalid TUN DNS name')
+            seen.add(offset)
             size=packet[offset];offset+=1
-            if size==0:return offset
-            if size&0xc0==0xc0 and offset<len(packet):return offset+1
-            require(size<=63 and offset+size<=len(packet),'Invalid TUN DNS name')
-            offset+=size
+            if size==0:
+                return '.'.join(labels).lower(),end if end is not None else offset
+            if size&0xc0==0xc0:
+                require(offset<len(packet),'Short TUN DNS pointer')
+                if end is None:end=offset+1
+                pointer=((size&0x3f)<<8)|packet[offset]
+                require(12<=pointer<offset-1,'Invalid TUN DNS pointer')
+                offset=pointer
+                continue
+            require(0<size<=63 and offset+size<=len(packet),'Invalid TUN DNS label')
+            label=packet[offset:offset+size].decode('ascii')
+            require(re.fullmatch(r'[A-Za-z0-9_-]+',label),'Invalid TUN DNS label')
+            labels.append(label);offset+=size
+            require(sum(len(x)+1 for x in labels)<=254,'TUN DNS name too long')
         raise ValueError('TUN DNS name too long')
 
     offset=12+len(question)
+    addresses={}; aliases={}
     for _ in range(an):
-        offset=name_end(offset)
+        owner,offset=dns_name(offset)
         require(offset+10<=len(packet),'Short TUN DNS answer')
         kind,cls,_,length=struct.unpack_from('!HHIH',packet,offset);offset+=10
         require(offset+length<=len(packet),'Short TUN DNS data')
-        if kind==cls==1 and length==4:
-            address=ipaddress.IPv4Address(packet[offset:offset+4])
-            require(address.is_global and not address.is_multicast,'Unexpected TUN DNS address')
-            return str(address)
+        if cls==1 and kind==1:
+            require(length==4,'Invalid TUN DNS IPv4 record')
+            addresses.setdefault(owner,[]).append(ipaddress.IPv4Address(packet[offset:offset+4]))
+        if cls==1 and kind==5:
+            alias,end=dns_name(offset)
+            require(end==offset+length and alias,'Invalid TUN DNS CNAME')
+            require(owner not in aliases or aliases[owner]==alias,'Ambiguous TUN DNS CNAME')
+            aliases[owner]=alias
         offset+=length
-    raise ValueError('No IPv4 answer from protected TUN DNS')
+    owner=host; seen=set()
+    for _ in range(16):
+        require(owner not in seen,'TUN DNS CNAME loop')
+        seen.add(owner)
+        if owner in addresses:
+            require(owner not in aliases,'Ambiguous TUN DNS answer')
+            require(all(public_ipv4(address) for address in addresses[owner]),
+                    'Unexpected TUN DNS address')
+            return str(addresses[owner][0])
+        require(owner in aliases,'No IPv4 answer from protected TUN DNS')
+        owner=aliases[owner]
+    raise ValueError('TUN DNS CNAME chain too long')
+
+
+def public_ipv4(address):
+    return (isinstance(address,ipaddress.IPv4Address) and address.is_global
+            and not any(address in ipaddress.IPv4Network(cidr) for cidr in UDP_DENIED_CIDRS))
 
 
 def tun_readiness_dns(initial=False):
@@ -1008,12 +1094,16 @@ def tun_readiness_dns(initial=False):
         return tun_dns_address(timeout=remaining)
 
 
-def tun_readiness_probe(expected_net, initial=False):
+def verify_probe_identity(expected_net):
     require(os.getuid()!=0 and re.fullmatch(r'net:\[[0-9]+\]',expected_net)
             and os.readlink('/proc/self/ns/net')==expected_net,'Unexpected TUN probe identity')
     info=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
     require(all(int(info[key],16)==0 for key in ('CapEff','CapPrm','CapBnd','CapInh','CapAmb'))
             and info['NoNewPrivs'].strip()=='1','TUN readiness probe must be unprivileged')
+
+
+def tun_readiness_probe(expected_net, initial=False):
+    verify_probe_identity(expected_net)
     address=tun_readiness_dns(initial=initial)
     common=['-q','--ipv4','--proto','=https','--fail','--silent','--show-error',
             '--max-time','8','--max-filesize','128','--resolve',
@@ -1028,12 +1118,51 @@ def tun_readiness_probe(expected_net, initial=False):
     return answers
 
 
-def tun_readiness_main(expected_net, initial=False):
+def stun_mapped_ipv4(packet, transaction):
+    require(len(packet)>=20,'Short STUN response')
+    kind,length,cookie,received=struct.unpack_from('!HHI12s',packet)
+    require(kind==0x0101 and cookie==STUN_COOKIE and received==transaction
+            and length==len(packet)-20 and length%4==0,'Invalid STUN response')
+    pos=20; mapped=None
+    while pos<len(packet):
+        require(pos+4<=len(packet),'Short STUN attribute')
+        kind,size=struct.unpack_from('!HH',packet,pos);pos+=4
+        require(pos+(size+3)//4*4<=len(packet),'Truncated STUN attribute')
+        value=packet[pos:pos+size];pos+=(size+3)//4*4
+        if kind!=0x0020:continue
+        require(mapped is None and size==8 and value[:2]==b'\x00\x01',
+                'Invalid or duplicate IPv4 XOR-MAPPED-ADDRESS')
+        port,address=struct.unpack_from('!HI',value,2)
+        require(port^(STUN_COOKIE>>16)!=0,'Invalid STUN mapped port')
+        mapped=ipaddress.IPv4Address(address^STUN_COOKIE)
+        require(public_ipv4(mapped),'Non-public STUN mapped IPv4 address')
+    require(mapped is not None,'Missing STUN mapped address')
+    return str(mapped)
+
+
+def tun_udp_readiness_probe(expected_net):
+    verify_probe_identity(expected_net)
+    address=ipaddress.IPv4Address(tun_dns_address(host=TUN_STUN_HOST))
+    require(public_ipv4(address),'Unexpected STUN target')
+    import secrets
+    transactions=[secrets.token_bytes(12),secrets.token_bytes(12)]
+    require(transactions[0]!=transactions[1],'Duplicate STUN transaction')
+    answers=[]
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.settimeout(4)
+        sock.connect((str(address),TUN_STUN_PORT))
+        for transaction in transactions:
+            sock.sendall(struct.pack('!HHI12s',1,0,STUN_COOKIE,transaction))
+            answers.append(stun_mapped_ipv4(sock.recv(65535),transaction))
+    return {'stun':answers}
+
+
+def tun_readiness_main(expected_net, initial=False, udp=False):
     # This subprocess is deliberately retried by the privileged parent.
     # An expected network failure is a nonzero exit, not an uncaught Python
     # exception (which desktop crash reporters can mistake for a broker crash).
     try:
-        answer=tun_readiness_probe(expected_net,initial=initial)
+        answer=tun_udp_readiness_probe(expected_net) if udp else tun_readiness_probe(expected_net,initial=initial)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         detail=' '.join(str(exc).split())[:500]
         print(f'ERROR: TUN readiness: {type(exc).__name__}: {detail}',file=sys.stderr,flush=True)
@@ -1081,6 +1210,38 @@ def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, at
         verify_worker()
         startup_phase(name, 'readiness-final-audit', tick)
         return actual
+
+
+def wait_tun_udp_readiness(name,uid,gid,expected_net,socks_ip,verify_worker):
+    require(type(uid) is int and uid>0 and type(gid) is int and gid>0,
+            'Invalid UDP readiness identity')
+    require(re.fullmatch(r'net:\[[0-9]+\]',expected_net)
+            and expected_net!=os.readlink('/proc/self/ns/net'),'Invalid UDP readiness namespace')
+    require(public_ipv4(ipaddress.IPv4Address(socks_ip)),'Invalid SOCKS control address')
+    # No automatic fallback. A mismatched exit is fatal, not retried.
+    for attempt in range(2):
+        tick=time.monotonic()
+        verify_worker()
+        try:
+            result=cmd('ip','netns','exec',ns(name),'/usr/bin/setpriv',
+                       f'--reuid={uid}',f'--regid={gid}','--clear-groups',
+                       '--inh-caps=-all','--ambient-caps=-all','--bounding-set=-all',
+                       '--no-new-privs','/usr/bin/python3','-I','-B',LIB/'daemon.py',
+                       '--tun-udp-readiness',expected_net,timeout=16)
+            data=json.loads(result.stdout)
+            require(type(data) is dict and set(data)=={'stun'}
+                    and type(data['stun']) is list and len(data['stun'])==2,
+                    'Invalid UDP readiness reply')
+            addresses=[ipaddress.IPv4Address(ip) for ip in data['stun']]
+            require(all(public_ipv4(ip) for ip in addresses),'Invalid UDP readiness address')
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            startup_phase(name,f'udp-readiness-failed-{attempt+1}',tick)
+            if attempt==1:raise ValueError('Protected UDP readiness failed; check SOCKS5 UoT v2 support') from exc
+            continue
+        require(all(str(ip)==socks_ip for ip in addresses),'UDP readiness exit IP differs from SOCKS')
+        verify_worker()
+        startup_phase(name,'udp-readiness-verified',tick)
+        return
 
 
 class Broker:
@@ -1151,7 +1312,8 @@ class Broker:
         require(existing.get('LoadState')=='not-found' and existing.get('MainPID')=='0'
                 and existing.get('ActiveState')=='inactive','TUN unit identity is already loaded')
         snapshot=(protected_roots(self.home,self.project),mount_table())
-        digest=stage_tun_config(name,session['dns'],session['ip_mode'])
+        udp=udp_policy(session.get('udp_mode','off'),'tun',session.get('protocol','SOCKS5'))
+        digest=stage_tun_config(name,session['dns'],session['ip_mode'],udp)
         props,argv=tun_properties(name,self.home,self.project,snapshot,binary)
         cmd('systemd-run','--unit='+unit(name,'tun'),'--collect','--expand-environment=no',
             *['--property='+p for p in props],'--',*argv)
@@ -1166,7 +1328,7 @@ class Broker:
         tick=startup_phase(name, 'tun-device-ready', tick)
         _,gateway_uid=self.verify_gateway(name,session)
         record=dict(net=target_ns,regions=private_regions(*snapshot),
-                    digest=digest,binary=binary,invocation=None,gateway_uid=gateway_uid)
+                    digest=digest,binary=binary,invocation=None,gateway_uid=gateway_uid,udp_mode=udp)
         invocation,uid=verify_tun_process(name,self.uid,gateway_uid,target_ns,self.home,
                                 self.project,record['regions'],digest,binary=binary)
         record.update(invocation=invocation,uid=uid)
@@ -1177,6 +1339,14 @@ class Broker:
         tick=startup_phase(name, 'tun-route-and-worker-audit', tick)
         wait_tun_readiness(name,self.uid,self.gid,target_ns,session['external_ip_at_start'],
                            lambda:self.verify_tun(name,session,gateway_uid),attempts=4)
+        if udp!='off':
+            def verify_udp_path():
+                _,current_uid=self.verify_gateway(name,session)
+                require(current_uid==gateway_uid,'UDP gateway identity changed')
+                self.verify_tun(name,session,current_uid)
+            wait_tun_udp_readiness(name,self.uid,self.gid,target_ns,
+                                   session['external_ip_at_start'],verify_udp_path)
+            session['udp_verified_at_start']=True
         (RUNS/name/'tun.json').unlink()
         startup_phase(name, 'tun-data-plane-total', tick)
         return uid
@@ -1185,6 +1355,8 @@ class Broker:
         record=self.tun_sessions.get(name)
         require(record is not None and record['gateway_uid']==gateway_uid,
                 'Missing verified TUN baseline or gateway identity changed')
+        require(session.get('udp_mode','off')==record.get('udp_mode','off'),
+                'Verified UDP policy changed')
         require(namespace_identity(name)==record['net'],'TUN namespace identity changed')
         for part in BASE_NETWORK:
             require(state(name,part)['ActiveState']=='active','TUN relay or gateway lost: '+part)
@@ -1199,6 +1371,9 @@ class Broker:
             output,uid=self.verify_gateway(name,session)
             mode=session.get('network_mode','socks')
             require(mode in ('socks','tun'),'Unknown managed network mode')
+            udp=udp_policy(session.get('udp_mode','off'),mode,session.get('protocol','SOCKS5'))
+            require(udp=='off' or session.get('udp_verified_at_start') is True,
+                    'Missing UDP startup proof')
             if mode=='tun':
                 self.verify_tun(name,session,uid)
             else:
@@ -1334,6 +1509,8 @@ class Broker:
         started=tick=time.monotonic()
         mode='tun' if trial else req.get('network_mode','socks')
         require(mode in ('socks','tun'),'Invalid network mode')
+        udp=udp_policy(req.get('udp_mode','off'),mode,endpoint(req['endpoint'])['kind'])
+        require(not trial or udp=='off','Candidate TCP proof cannot enable UDP')
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
@@ -1378,7 +1555,7 @@ class Broker:
             relay.mkdir(mode=0o700)
             os.chown(relay, self.uid, self.gid)
             sock = relay / 'singbox.sock'
-            config = gateway_config(ep,gateway,req['dns'],req['ip_mode'])
+            config = gateway_config(ep,gateway,req['dns'],req['ip_mode'],udp)
             config_path = path / 'gateway.json'
             config_path.write_text(json.dumps(config))
             config_path.chmod(0o600)
@@ -1412,9 +1589,13 @@ class Broker:
                      'dns':req['dns'],'ip_mode':req['ip_mode']}
             if mode=='tun':
                 session['network_mode']='tun'
+            if udp!='off':session['udp_mode']=udp
             (path/'session.json').write_text(json.dumps(session))
             if mode=='tun':
                 self.start_tun(name,session,target_ns,binary)
+                if udp!='off':
+                    require(session.get('udp_verified_at_start') is True,'Missing UDP startup proof')
+                    (path/'session.json').write_text(json.dumps(session))
             for part in BASE_NETWORK+(('tun',) if mode=='tun' else ()):
                 require(state(name, part)['ActiveState'] == 'active', 'Network service lost: ' + part)
             if trial:
@@ -1431,6 +1612,7 @@ class Broker:
             runtime = f'/run/user/{self.uid}'
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
             env['CASTOM_NETWORK_MODE']=mode
+            env['CASTOM_UDP_MODE']=udp
             if mode=='tun':require(namespace_identity(name)==target_ns,'TUN namespace changed before browser launch')
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             tick=time.monotonic()
@@ -1492,7 +1674,7 @@ class Broker:
         if op == 'ping':
             trust=json.loads(TRUST.read_text())
             require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
-            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts),'network_contract':NETWORK_CONTRACT,'network_modes':['socks','tun']}
+            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts),'network_contract':NETWORK_CONTRACT,'network_modes':['socks','tun'],'udp_contract':UDP_CONTRACT,'udp_modes':['off','uot-v2']}
         if op == 'probe-auto':
             with update_lock():
                 return self.automatic_probe(req)
@@ -1595,8 +1777,8 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv)==3 and sys.argv[1] in ('--tun-readiness','--tun-readiness-initial'):
-        raise SystemExit(tun_readiness_main(sys.argv[2],initial=sys.argv[1]=='--tun-readiness-initial'))
+    if len(sys.argv)==3 and sys.argv[1] in ('--tun-readiness','--tun-readiness-initial','--tun-udp-readiness'):
+        raise SystemExit(tun_readiness_main(sys.argv[2],initial=sys.argv[1]=='--tun-readiness-initial',udp=sys.argv[1]=='--tun-udp-readiness'))
     else:
         require(len(sys.argv)==1,'Unexpected controller arguments')
         main()

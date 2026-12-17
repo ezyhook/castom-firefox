@@ -1,0 +1,159 @@
+"""Managed UDP capability, route policy and startup proof without host changes."""
+import ipaddress
+import json
+from pathlib import Path
+import struct
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from test_mount_aliases import D
+
+sys.path.insert(0,str(Path(__file__).resolve().parent/'payload/app/core'))
+import network_mode as N
+
+
+class ManagedUdp(unittest.TestCase):
+    def setUp(self):
+        self.dns=D._dns.PRESETS['Cloudflare']
+        template=patch.object(D,'LIB',Path(__file__).resolve().parent/'payload/system/controller')
+        template.start();self.addCleanup(template.stop)
+        self.endpoint=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1099,credentials=None)
+        self.req=dict(op='start',name='demo',gateway=1104,wayland='wayland-0',
+                      dns=self.dns,ip_mode='dual',endpoint=self.endpoint)
+        self.ping=dict(network_contract=1,network_modes=['socks','tun'],
+                       udp_contract=1,udp_modes=['off','uot-v2'])
+
+    def test_exact_rpc_extension_and_legacy_default(self):
+        self.assertEqual(D.validate(self.req),('start','demo'))
+        request=dict(self.req,network_mode='tun',udp_mode='uot-v2')
+        self.assertEqual(D.validate(request),('start','demo'))
+        for bad in (dict(request,udp_mode='off'),dict(request,udp_mode=True),
+                    dict(request,network_mode='socks'),dict(request,op='probe-update'),
+                    dict(request,endpoint=dict(self.endpoint,kind='HTTP')),
+                    dict(request,endpoint=dict(self.endpoint,kind='HTTPS'))):
+            with self.assertRaises(ValueError):D.validate(bad)
+        bad=dict(request);bad.pop('network_mode')
+        with self.assertRaises(ValueError):D.validate(bad)
+
+    def test_capability_is_separate_and_exact(self):
+        self.assertEqual(N.start_fields({},{}),{})
+        self.assertEqual(N.start_fields({'network_mode':'tun'},self.ping),{'network_mode':'tun'})
+        profile={'network_mode':'tun','udp_mode':'uot-v2'}
+        self.assertEqual(N.start_fields(profile,self.ping),profile)
+        for ping in ({},dict(self.ping,udp_contract=True),dict(self.ping,udp_modes=['uot-v2']),
+                     dict(self.ping,udp_contract=2)):
+            with self.assertRaises(ValueError):N.start_fields(profile,ping)
+        with self.assertRaises(ValueError):N.start_fields({'udp_mode':'uot-v2'},self.ping)
+        with self.assertRaises(ValueError):N.edit_mode(profile,'socks',verify_idle=lambda:None)
+
+    def test_udp_status_is_not_inferred_from_tun(self):
+        profile={'network_mode':'tun','udp_mode':'uot-v2'}
+        status=dict(profile,managed=True,browser_present=True,udp_verified_at_start=True,
+                    services={name:'active' for name in N.start_order('tun')})
+        N.check_active_status(profile,status)
+        for changes in (dict(udp_verified_at_start=False),dict(udp_verified_at_start=1),
+                        dict(udp_mode='off'),dict(network_mode='socks')):
+            with self.assertRaises(ValueError):N.check_active_status(profile,dict(status,**changes))
+
+    def test_only_uot_outbounds_and_exact_udp_policy(self):
+        for mode in ('dual','ipv4'):
+            legacy=D.gateway_config(self.endpoint,1104,self.dns,mode)
+            self.assertEqual(legacy['outbounds'][0]['network'],'tcp')
+            self.assertNotIn('udp_over_tcp',legacy['outbounds'][0])
+            self.assertEqual(legacy['route']['rules'][0],
+                             {'inbound':'firefox-in','network':'udp','action':'reject'})
+            for config,inbound,outbound in (
+                (D.gateway_config(self.endpoint,1104,self.dns,mode,'uot-v2'),'firefox-in','upstream'),
+                (D.tun_config(self.dns,mode,'uot-v2'),'tun-in','protected')):
+                self.assertEqual(len(config['outbounds']),1)
+                out=config['outbounds'][0]
+                self.assertEqual(out['type'],'socks')
+                self.assertNotIn('network',out)
+                self.assertEqual(out['udp_over_tcp'],{'enabled':True,'version':2})
+                self.assertEqual(config['dns']['servers'][0]['detour'],outbound)
+                rules=[r for r in config['route']['rules'] if r.get('network')=='udp']
+                self.assertEqual(rules,D.udp_rules(inbound,outbound))
+                self.assertEqual(rules[0]['port'],[53,853,5353,5355])
+                self.assertEqual(rules[1]['ip_version'],6)
+                self.assertEqual(rules[3]['ip_cidr'],['0.0.0.0/0'])
+                self.assertEqual(rules[-1]['action'],'reject')
+                for address in ('0.1.2.3','10.2.3.4','100.64.1.1','127.0.0.1',
+                                '169.254.1.1','172.29.150.1','192.0.2.1','192.168.1.1',
+                                '198.18.0.1','198.51.100.1','203.0.113.1','224.1.1.1','255.255.255.255'):
+                    self.assertFalse(D.public_ipv4(ipaddress.ip_address(address)),address)
+                    self.assertTrue(any(ipaddress.ip_address(address) in ipaddress.ip_network(cidr)
+                                        for cidr in rules[2]['ip_cidr']),address)
+                self.assertTrue(D.public_ipv4(ipaddress.ip_address('8.8.8.8')))
+                if inbound=='tun-in':
+                    self.assertLess(config['route']['rules'].index({'inbound':'tun-in','port':53,'action':'hijack-dns'}),
+                                    config['route']['rules'].index(rules[0]))
+        with self.assertRaises(ValueError):
+            D.gateway_config(dict(self.endpoint,kind='HTTP'),1104,self.dns,'dual','uot-v2')
+
+    @staticmethod
+    def answer(transaction, address='8.8.8.8'):
+        payload=struct.pack('!HHBBHI',0x0020,8,0,1,12345^(D.STUN_COOKIE>>16),
+                            int(ipaddress.IPv4Address(address))^D.STUN_COOKIE)
+        return struct.pack('!HHI12s',0x0101,len(payload),D.STUN_COOKIE,transaction)+payload
+
+    def test_stun_fresh_transaction_public_ipv4_and_strict_length(self):
+        tx=b'a'*12
+        self.assertEqual(D.stun_mapped_ipv4(self.answer(tx),tx),'8.8.8.8')
+        for packet in (self.answer(b'b'*12), self.answer(tx,'127.0.0.1'),self.answer(tx,'224.0.0.1'),
+                       self.answer(tx)[:-1],self.answer(tx)+b'\0\0\0\0'):
+            with self.assertRaises(ValueError):D.stun_mapped_ipv4(packet,tx)
+
+    def test_stun_probe_uses_two_datagrams_and_only_numeric_destination(self):
+        sock=Mock();sock.__enter__=Mock(return_value=sock);sock.__exit__=Mock()
+        sock.recv.side_effect=lambda n:self.answer(sock.sendall.call_args.args[0][8:20])
+        with patch.object(D,'verify_probe_identity') as verify,              patch.object(D,'tun_dns_address',return_value='8.8.4.4') as dns,              patch.object(D.socket,'socket',return_value=sock),              patch('secrets.token_bytes',side_effect=[b'a'*12,b'b'*12]):
+            self.assertEqual(D.tun_udp_readiness_probe('net:[789]'),{'stun':['8.8.8.8']*2})
+        verify.assert_called_once_with('net:[789]')
+        dns.assert_called_once_with(host=D.TUN_STUN_HOST)
+        sock.connect.assert_called_once_with(('8.8.4.4',3478))
+        self.assertEqual(sock.sendall.call_count,2)
+        self.assertNotEqual(sock.sendall.call_args_list[0],sock.sendall.call_args_list[1])
+
+    def test_dns_chain_only_accepts_reachable_a(self):
+        sock=Mock();sock.__enter__=Mock(return_value=sock);sock.__exit__=Mock()
+        def wire(name):
+            return b''.join(bytes([len(label)])+label.encode() for label in name.split('.'))+b'\0'
+        def record(owner,kind,data):
+            return owner+struct.pack('!HHIH',kind,1,60,len(data))+data
+        alias=wire('stun.example.com')
+        records=[record(wire('unrelated.example.com'),1,b'\x08\x08\x04\x04'),
+                 record(b'\xc0\x0c',5,alias),
+                 record(alias,1,b'\x08\x08\x08\x08')]
+        def response(items):
+            return struct.pack('!6H',123,0x8180,1,len(items),0,0)+sock.sendall.call_args.args[0][12:]+b''.join(items)
+        with patch.object(D.socket,'socket',return_value=sock),patch('secrets.randbelow',return_value=123):
+            sock.recv.side_effect=lambda _:response(records)
+            self.assertEqual(D.tun_dns_address(host=D.TUN_STUN_HOST),'8.8.8.8')
+            sock.recv.side_effect=lambda _:response(records[:2])
+            with self.assertRaises(ValueError):D.tun_dns_address(host=D.TUN_STUN_HOST)
+
+    def test_parent_requires_two_matching_replies_and_audits(self):
+        verify=Mock()
+        good=SimpleNamespace(stdout=json.dumps({'stun':['8.8.8.8']*2}))
+        with patch.object(D.os,'readlink',return_value='net:[1]'),patch.object(D,'cmd',side_effect=[RuntimeError('offline'),good]) as cmd:
+            D.wait_tun_udp_readiness('demo',1000,1000,'net:[789]','8.8.8.8',verify)
+            self.assertEqual(cmd.call_count,2)
+            self.assertIn('--tun-udp-readiness',cmd.call_args.args)
+            self.assertIn('--no-new-privs',cmd.call_args.args)
+            self.assertEqual(verify.call_count,3)
+        verify.reset_mock()
+        bad=SimpleNamespace(stdout=json.dumps({'stun':['8.8.8.8','8.8.4.4']}))
+        with patch.object(D.os,'readlink',return_value='net:[1]'),patch.object(D,'cmd',return_value=bad) as cmd:
+            with self.assertRaisesRegex(ValueError,'differs'):
+                D.wait_tun_udp_readiness('demo',1000,1000,'net:[789]','8.8.8.8',verify)
+            self.assertEqual(cmd.call_count,1)
+        with patch.object(D.os,'readlink',return_value='net:[1]'),patch.object(D,'cmd',side_effect=RuntimeError('offline')) as cmd:
+            with self.assertRaisesRegex(ValueError,'readiness failed'):
+                D.wait_tun_udp_readiness('demo',1000,1000,'net:[789]','8.8.8.8',verify)
+            self.assertEqual(cmd.call_count,2)
+
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)
