@@ -1,0 +1,80 @@
+# Stage 4A — UDP over TCP transport laboratory
+
+**Development-only; not a browser mode and not shipped in the release archive.**
+The existing managed TCP TUN, SOCKS, audio, DNS and host BPF policies are not
+changed. The experiment uses the current root-protected sing-box executable
+only after checking its owner, mode and hash against the installed controller.
+
+The selected transport is sing-box's [UDP over TCP version 2](
+https://sing-box.sagernet.org/configuration/shared/udp-over-tcp/), a protocol
+that requires compatible peers. It is not standard SOCKS5 UDP ASSOCIATE.
+The present relay is a byte stream; the host gateway's cgroup filters allow
+only TCP to the selected upstream IPv4 address and port and deny every UDP
+connect/sendmsg. Do not remove those filters to make UDP work. Native SOCKS5
+UDP ASSOCIATE with a separately negotiated UDP relay remains a distinct design
+and is not enabled by this experiment. HTTP CONNECT alone is TCP-only.
+
+## Topology
+
+```text
+client namespace (lo + tun0)
+  unprivileged datagram probe -> sing-box TUN -> SOCKS UoT v2
+  -> loopback TCP -> fixed Unix socket relay
+gateway namespace (lo only)
+  sing-box SOCKS inbound -> SOCKS UoT v2 outbound
+  -> loopback TCP -> fixed Unix socket relay
+receiver namespace (lo only)
+  sing-box SOCKS inbound -> direct UDP to isolated echo server
+```
+
+All three namespaces are disposable; there are no veth, physical links, host
+forwarding or host default routes. Only the client has default routes (via
+tun0). Only the receiver can send actual UDP to the two fixed laboratory
+addresses: IPv4 benchmark space and IPv6 documentation space, both assigned
+to its own loopback. Every sing-box route explicitly allows only UDP to the
+fixed receiver addresses and port, then rejects everything else. The client
+and gateway each use a loopback TCP-only UoT peer. The two relay pairs are
+fixed Unix stream sockets in a disposable directory, not arbitrary host
+destination relays.
+
+The probe uses transient systemd services in the exact isolated namespaces,
+limits worker lifetime, drops capabilities except namespace-local CAP_NET_ADMIN
+on the TUN worker, applies loopback IP restrictions on the two intermediate
+roles, and verifies the actual worker UID, capability set and namespace.
+These are disposable lab constraints; the experiment does not claim
+production-equivalent dynamic UID/mount-alias audits or authenticated
+external upstream support. No browser profile or its credentials are read.
+
+## Run on a test desktop
+
+Use the installed development controller from the TCP stage, do not update
+sing-box concurrently, and run as the normal desktop user:
+
+```sh
+python3 -B test_udp_lab.py
+sudo -v
+python3 -B experiments/udp/live_uot_lab.py \
+    --project "$HOME/main/castom_firefox/rc4"
+```
+
+The test checks the actual parser with the trusted installed sing-box, both
+receiver ports locally, exact namespace interfaces/routes, two distinct
+nonce datagrams (including a larger datagram) per address through both UoT
+hops, rejection at a deliberately listening wrong port, UDP loss while the
+upstream TCP bridge is stopped (with the receiver still responding locally),
+recovery with a fresh bridge, and rejection without TUN. It removes its
+own workers, namespaces and credentials. It does not install or upgrade the
+application. Ordinary profiles may remain open.
+
+An interrupted or failed test prints the exact random prefix `cf-udp-...`
+and only the disposable worker journals. If cleanup is incomplete, inspect
+the printed names; do not delete any managed `castom-firefox4-*` namespace
+or controller runtime. Every lab unit has a bounded runtime; an orphaned
+namespace/directory still requires explicit inspection and cleanup.
+
+A successful lab round trip is evidence of actual UDP delivery through two
+UoT encapsulation hops, not proof that the user's upstream SOCKS5 server
+supports UoT or that real Internet UDP is usable. Before integrating this
+policy in the trusted controller, test the explicitly selected compatible
+upstream and external controlled datagram receiver without relaxing host
+BPF. General UDP, native UDP ASSOCIATE, QUIC/HTTP3 and WebRTC remain disabled.

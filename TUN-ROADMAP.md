@@ -25,18 +25,18 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
 | 2A–C — Disposable TCP TUN | Ubuntu prototype accepted | No general UDP or IPv6 forwarding claim |
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
-| 2D.5–7 — Managed TCP TUN | Ubuntu launch, readiness retry and TUN loss accepted | Close/relaunch, cleanup, other fault paths, independent profiles, both IP policies, update/rollback, reboot |
-| 3 — Relay evaluation | Next design task | Decide on UDP transport; avoid unnecessary relay replacement |
-| 4 — Optional UDP | Not implemented | Disposable proof, actual bidirectional delivery, endpoint confinement and managed integration |
+| 2D.5–7 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup and relaunch accepted | Other fault paths, independent profiles, both IP policies, update/rollback, reboot |
+| 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
+| 4 — Optional UDP | Stage 4A laboratory implemented; source tests passed | Live lab, actual upstream capability and external delivery, managed integration |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** finish the managed TUN close/relaunch and resource
-cleanup test, then evaluate the protected UDP transport and implement a disposable
-UDP proof. Complete the remaining TCP TUN lifecycle checks before declaring TUN
-supported. Do not change the default SOCKS mode or permit ordinary host UDP as
-a shortcut. Stage 3 design evaluation does not require replacing the current
-relay; defer unrelated refactoring unless the evidence justifies it.
+**Immediate next action:** run Stage 4A's disposable UoT lab on Ubuntu with the
+installed trusted binary; confirm real datagram delivery, interruption, recovery
+and cleanup. Then test the explicitly selected compatible upstream and controlled
+external endpoint before managing UDP in a browser profile. Complete remaining
+TCP TUN lifecycle checks before declaring TUN supported. Keep the default SOCKS
+mode and all host UDP denial hooks. Defer unrelated relay refactoring.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -283,8 +283,11 @@ this summary omits private host and proxy details.
 
 Still open on the managed path:
 
-- [ ] Close the offline browser, verify the namespace and generation resources
-  disappear, relaunch the same profile and verify protected data-plane readiness.
+- [x] Close the offline browser, verify the namespace, session generation
+  directory and BPF pins disappear, and relaunch the same profile.
+  On 2026-12-17 the maintainer reported all cleanup checks passed on the same
+  installed revision `527c50feaf9cb5255de0f1afc56e3fad854302eb` and internet
+  access returned after relaunch.
 - [ ] Explicit network stop, managed relay/gateway/upstream/DoH loss and
   recovery, including negative readiness (no Firefox launch).
 - [ ] IPv4-only and successful IPv6 data delivery with a compatible upstream;
@@ -297,11 +300,22 @@ Still open on the managed path:
 
 ## Stage 3 — Endpoint relay simplification
 
-Evaluate descriptor passing against current Unix-socket relays. Keep host
-endpoint enforcement in the kernel; do not replace eBPF with a Python-only
-destination check. Test listener ownership, descriptor lifetime, peer
-credentials, fixed destination, concurrent profiles, cleanup and failure of
-each relay. Do not assume a performance gain without measurement.
+The existing Unix stream relays can carry TCP-framed UDP without opening any
+new host network socket type. The current kernel gateway BPF policy permits
+only TCP to the fixed upstream IPv4 endpoint and rejects UDP connect/sendmsg
+and IPv6 connect/sendmsg. Retain all of these rules. For the first experiment,
+use sing-box [UDP over TCP v2](https://sing-box.sagernet.org/configuration/shared/udp-over-tcp/)
+on both sides of the host gateway. The remote selected upstream must support
+that protocol; merely advertising SOCKS5 is not sufficient. No relay replacement
+is needed for this experiment. Native UDP ASSOCIATE remains a distinct option
+requiring explicit authorization of the negotiated UDP endpoint and a separate
+security review.
+
+Evaluate descriptor passing against current Unix-socket relays only if needed.
+Keep host endpoint enforcement in the kernel; never replace it with a
+Python-only destination check. Test listener ownership, descriptor lifetime,
+peer credentials, fixed destination, concurrent profiles, cleanup and failure
+of each relay. Do not assume a performance gain without measurement.
 
 ## Stage 4 — Optional UDP
 
@@ -314,6 +328,53 @@ support the same protocol; ordinary HTTP(S) CONNECT remains TCP-only.
 Keep UDP opt-in and perform real capability and data-path tests. Reject
 unsupported combinations in the manager before launch. New protocol, endpoint
 and lifecycle rules require a separate security review.
+
+### Stage 4A — Disposable UoT lab (source ready; live acceptance pending)
+
+See [experiments/udp/README.md](experiments/udp/README.md). Three temporary
+network namespaces simulate the client TUN, intermediate gateway and upstream
+receiver; both crossings use fixed TCP-to-Unix-socket relays. No namespace
+has a physical interface, veth or route to the host. A test receiver listens on
+controlled private laboratory address space for IPv4 and IPv6, including a
+second port used as a negative control. The sandboxed client sends random
+nonce datagrams through both UoT encapsulation hops and requires exact reply
+bytes, not merely a successful local send. The lab restricts the route to
+the selected UDP addresses and port, tests relay loss and recovery, loss of
+TUN and cleanup. The installed controller, payload and BPF filter remain
+unchanged. No real upstream credential or external UDP endpoint is used.
+
+Seven new lab tests and the existing 15 trusted-TUN and 17 disposable-TUN
+tests passed in the source workspace on 2026-12-17. Live sing-box parser and
+namespace/data-plane validation are still required on the desktop.
+
+- [ ] Ubuntu live isolated UoT lab: controlled IPv4 and IPv6 delivery, deny
+  wrong port, interruption, recovery, cleanup.
+- [ ] Determine the actual selected upstream protocol and UoT support;
+  prove bidirectional delivery to a controlled external receiver through
+  the unchanged fixed TCP endpoint. If unsupported, leave UDP disabled.
+- [ ] Implement separate explicit profile opt-in only after the external
+  proof; keep gateway BPF, selected DNS, IP mode and TCP-only default.
+- [ ] Cover candidate/runtime update, faults, rollback, profile concurrency
+  and desktop acceptance for any new authorized transport.
+
+### Startup performance follow-up
+
+The maintainer observed longer Firefox startup on the integrated TUN mode.
+The current controller performs an initial required SOCKS HTTPS exit check,
+worker/configuration/topology audits, a protected DNS lookup, and separate
+numeric HTTPS checks over SOCKS and TUN before starting Firefox. A failed
+readiness attempt includes a bounded timeout and retry delay. This adds
+work compared with the earlier loopback-only browser proxy. The live journal
+already showed a DNS timeout followed by a successful retry. The relative
+contribution of each phase has not yet been measured.
+
+- [ ] Record monotonic systemd unit start times and, where needed, explicit
+  readiness phase timings on the real host without logging proxy secrets.
+- [ ] Investigate the initial default-route/interface-monitor convergence
+  and repeated verification cost; optimize only measured bottlenecks.
+- [ ] Re-run fail-closed, readiness including exit-IP mismatch and real
+  startup checks after any optimization. Never bypass data-plane readiness
+  or reduce confinement for a faster launch.
 
 ## Stage 5 — QUIC and WebRTC
 
