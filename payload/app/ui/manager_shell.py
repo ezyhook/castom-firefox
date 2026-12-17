@@ -163,8 +163,9 @@ def report(backend):
         try:s=read_json(backend,'status',name)
         except Exception as e:lines.append(tr('Состояние контроллера: ошибка — ')+str(e));continue
         services=s.get('services',{})
-        lines.append(tr('Службы: ')+', '.join(f'{k}={services.get(k,"unknown")}' for k in ('dns','relay-host','relay-netns','browser')))
+        lines.append(tr('Службы: ')+', '.join(f'{k}={services.get(k,"unknown")}' for k in ('dns','relay-host','relay-netns','tun','browser') if k in services))
         if s.get('managed'):
+            lines.append(tr('Режим сети')+': '+str(s.get('network_mode','socks')).upper())
             lines.extend([tr('DNS активного шлюза: ')+dns_label(s.get('dns')),
                 tr('DNS совпадает с конфигурацией: ')+(tr('да') if s.get('dns')==p.get('dns') else tr('НЕТ / нет данных')),
                 tr('IP-режим шлюза: ')+str(s.get('ip_mode',tr('нет данных'))),

@@ -585,6 +585,10 @@ class Manager(Gtk.Application):
         audio = Gtk.CheckButton(label=tr('Разрешить звук'))
         audio.set_active(bool(existing and existing.get('audio',False)))
         grid.attach(audio,1,8,1,1)
+        mode_select=Gtk.DropDown.new_from_strings(['SOCKS5','TUN (TCP/DoH, experimental)'])
+        mode_select.set_selected(1 if existing and existing.get('network_mode')=='tun' else 0)
+        grid.attach(Gtk.Label(label=tr('Режим сети'),xalign=0),0,9,1,1)
+        grid.attach(mode_select,1,9,1,1)
         audio_hint = Gtk.Label(label=tr('Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.'), xalign=0, wrap=True)
         box.append(audio_hint)
         hint = Gtk.Label(label=tr('Имя не изменяется. Для имени хоста прокси при запуске используется прямой bootstrap DoH Cloudflare; DNS сайтов — через прокси. HTTP/SOCKS5 без TLS не шифруют авторизацию.'), xalign=0, wrap=True)
@@ -600,10 +604,17 @@ class Manager(Gtk.Application):
             try:
                 idx=upstream.get_selected()
                 if not 1<=idx<=len(ids): raise ValueError(tr('Выберите прокси из каталога'))
-                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active())
+                mode=('socks','tun')[mode_select.get_selected()]
+                if mode=='tun':
+                    from network_mode import supports_tun
+                    if not supports_tun(manager_shell.read_json(b,'ping')):
+                        raise ValueError('Controller does not support TUN network contract 1')
+                previous=existing.get('network_mode','socks') if existing else 'socks'
+                requested=mode if mode!=previous or mode=='tun' else None
+                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested)
                 if values[1] not in available_timezones():
                     raise ValueError(tr('Неизвестный часовой пояс'))
-            except (ValueError, IndexError) as exc:
+            except (ValueError, IndexError, OSError, subprocess.SubprocessError) as exc:
                 hint.set_text(str(exc)); return
             window.close()
             if existing:

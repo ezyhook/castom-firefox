@@ -79,7 +79,7 @@ IPv4-only and dual policies, and readiness before Firefox starts.
 Prototype on a disposable namespace before integrating controller lifecycle,
 RPC, status, per-profile settings, backup/transfer, and update rollback.
 
-## Stage 2D — Controller-managed TUN mode (implementation pending)
+## Stage 2D — Controller-managed TUN mode (experimental acceptance)
 
 Use the successful Stage 2C as the baseline, not its temporary unit names,
 same-UID worker, or lifetime limits. Keep release RC4 and default behavior
@@ -101,8 +101,8 @@ unchanged. Implement in the following order:
    managed Firefox preferences, and the client launch gate. Legacy absent
    mode preserves byte-identical SOCKS preferences. Switching back from
    TUN retains explicit SOCKS in order to reset old Firefox TRR settings.
-   The controller does not yet advertise the capability; both the client
-   and existing loopback-only launcher reject TUN. The source-stage tests
+   At that milestone the controller did not advertise the capability; both
+   the client and the then loopback-only launcher rejected TUN. The source-stage tests
    in [test_profile_network_mode.py](test_profile_network_mode.py) cover
    persisted mode, legacy launch rejection and encrypted restore/rollback.
    Ubuntu acceptance at `9af796e55b63263e82dac242dabe288712ed3c48`
@@ -145,12 +145,9 @@ unchanged. Implement in the following order:
    DNS/HTTPS readiness in the pinned controller. The probe compares
    identical DNS-resolved destinations over SOCKS and TUN and checks both
    against the initial SOCKS exit. Negative cases and prior authorization
-   compatibility are covered by `test_trusted_tun.py`. These are internal
-   primitives, not an enabled network mode: the existing start RPC,
-   browser launcher, maintenance and stop paths are unchanged until the
-   lifecycle integration below. Production root-worker acceptance has
-   not yet been performed. Do not upgrade a working system for this
-   source-only milestone.
+   compatibility are covered by `test_trusted_tun.py`. At Stage 2D.4 these
+   were internal primitives, not an enabled network mode. See Stage 2D.5
+   below for the controller-managed experimental launch candidate.
 3. **Lifecycle and fail-closed.** Add a named, token-owned `tun` component
    to controller unit tracking, stale-session detection, idle checks,
    cleanup, BPF/namespace audits and status. Expected active components
@@ -179,6 +176,37 @@ unchanged. Implement in the following order:
    parallel SOCKS/TUN profiles, explicit stop, relay/TUN/gateway/resolver
    failure, recovery, cleanup, reboot and rollback. Validate Ubuntu first,
    then Arch; ordinary UDP stays disabled.
+
+### Stage 2D.5 — Managed experimental launch candidate
+
+The controller advertises network contract 1. SOCKS remains the default;
+TUN requires explicit profile selection. The worker starts after the host
+gateway and namespace relay, installs only fixed TUN default routes after
+process/credential validation, and must complete protected DNS and
+matching numeric HTTPS checks before Firefox starts. An unavailable IP
+check or rotating exit IP may prevent TUN startup; there is no fallback.
+The controller audits the worker and topology during status and maintenance.
+Network stop disables the worker first, then the relays and gateway, leaving
+Firefox offline until closed. Cleanup requires all services and namespace
+processes to be stopped and the original namespace identity to match.
+The Manager distinguishes the active mode; its existing separate IP/DNS
+diagnostic measures the SOCKS gateway, not an additional TUN data-plane test.
+
+The private Flatpak launcher requires the profile mode to match the trusted
+controller's mode and checks exact interface names. Audio remains opt-in.
+A sing-box candidate trial now executes the candidate in both gateway
+and TUN roles and requires DNS/TLS and matching exit checks before publishing
+a proof for both modes. The administrator rejects legacy SOCKS-only proof.
+Previously authorized rollback bytes are still available; a subsequent
+TUN start must independently pass the full readiness gate. Live candidate
+activation, rollback, concurrent profiles, desktop and fault acceptance
+remain necessary before stable release.
+
+See `test_managed_tun.py`, `test_runtime_startup.py`, `test_trusted_tun.py`,
+`test_runtime_update.py` and `test_profile_network_mode.py`. Sources and
+trusted pins have been updated together. Install this development revision
+only for the Ubuntu acceptance run, with all managed sessions closed.
+Ordinary UDP, HTTP/3 and WebRTC remain disabled.
 
 ## Stage 3 — Endpoint relay simplification
 

@@ -44,7 +44,7 @@ class RuntimeUpdate(unittest.TestCase):
             for path in (self.project,*self.project.rglob('*')):os.chown(path,self.uid,-1)
         self.record=runtime.build_record(self.project,self.uid,pins,self.a)
         self.unit=admin.unit_for(runtime,self.record,self.code)
-        self.proof={'sha256':self.b,'authorization':runtime.sha(runtime.canonical(self.record)),'time':int(time.time())}
+        self.proof={'sha256':self.b,'authorization':runtime.sha(runtime.canonical(self.record)),'time':int(time.time()),'network_modes':['socks','tun']}
 
     def write(self,path,data):
         p=self.data/path;p.write_bytes(data);p.chmod(0o600)
@@ -76,7 +76,7 @@ class RuntimeUpdate(unittest.TestCase):
         self.assertEqual(admin.authorized_change(runtime,new,'rollback'),dict(new,active=self.a,previous=self.b))
 
     def test_refuse_wrong_trial_authorization_hash_or_expiry(self):
-        for bad in ({'sha256':'0'*64},{'authorization':'0'*64},{'time':0},{'time':int(time.time())+60},{'time':'today'}):
+        for bad in ({'network_modes':None},{'network_modes':['socks']},{'network_modes':['tun']},{'sha256':'0'*64},{'authorization':'0'*64},{'time':0},{'time':int(time.time())+60},{'time':'today'}):
             with self.subTest(bad=bad),self.assertRaises(ValueError):self.activation(dict(self.proof,**bad))
 
     def test_refuse_missing_or_changed_candidate_even_with_valid_proof(self):
@@ -235,16 +235,22 @@ class RuntimeUpdate(unittest.TestCase):
                     self.assertIn(candidate,args)
                     # Mock the mount baseline captured by the real run_unit.
                     broker.launch_regions[name]=set()
+            def tun(name,session,target,binary):
+                self.assertEqual(binary,candidate)
+                self.assertEqual(session['network_mode'],'tun')
+                self.assertEqual(session['external_ip_at_start'],'192.0.2.42')
+                self.assertFalse(proof.exists())
+                events.append('tun-test')
             def remove(name):
                 self.assertFalse(proof.exists());events.append('remove')
                 import shutil
                 shutil.rmtree(runs/name)
             old_umask=os.umask(0o077)
             try:
-                with patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust),patch.object(broker,'reap'),patch.object(d,'idle'),patch.object(d,'all_idle'),patch.object(d,'listener',side_effect=[True,False]),patch.object(d,'ns_exists',return_value=True),patch.object(d,'cmd',side_effect=cmd),patch.object(d,'pin_programs',return_value=(root/'pin',{})),patch.object(d,'verify',return_value='six'),patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit),patch.object(broker,'wait'),patch.object(d,'state',return_value={'ActiveState':'active'}),patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')),patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove):
+                with patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust),patch.object(broker,'reap'),patch.object(d,'idle'),patch.object(d,'all_idle'),patch.object(d,'listener',side_effect=[True,False]),patch.object(d,'ns_exists',return_value=True),patch.object(d,'cmd',side_effect=cmd),patch.object(d,'pin_programs',return_value=(root/'pin',{})),patch.object(d,'verify',return_value='six'),patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit),patch.object(broker,'start_tun',side_effect=tun),patch.object(broker,'wait'),patch.object(d,'state',return_value={'ActiveState':'active'}),patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')),patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove):
                     self.assertIn('EXTERNAL_IP=192.0.2.42',broker.start('demo',req,trial=True))
             finally:os.umask(old_umask)
-            self.assertEqual(events,['dns','relay-host','relay-netns','proxy-test','stop','remove'])
+            self.assertEqual(events,['dns','relay-host','relay-netns','proxy-test','tun-test','stop','remove'])
             self.assertEqual(proof.stat().st_mode&0o777,0o600)
             self.assertEqual(json.loads(proof.read_bytes())['authorization'],runtime.sha(runtime.canonical(self.record)))
             with patch.multiple(admin,CAND=candidate,PROOF=proof):

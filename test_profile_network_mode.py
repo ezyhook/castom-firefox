@@ -85,22 +85,39 @@ read = ['/usr/bin/python3', profile.HERE/'profile.py', 'read']
 legacy = backend.run(read + ['legacy'])
 assert legacy.returncode == 0 and len(legacy.stdout.splitlines()) == 7, legacy.stderr
 denied = backend.run(read + ['tunnel'])
-assert denied.returncode != 0 and 'TUN browser launcher not available' in denied.stderr
-# The client rejects before retrieving catalogue credentials or sending start.
-for ping, message in [({'version':'5.5'}, 'does not support TUN'),
-                      ({'version':'5.5','network_contract':1,'network_modes':['socks','tun']},
-                       'TUN browser launcher not available')]:
-    with patch.object(client,'call',return_value=ping) as rpc, \
-         patch.object(client,'runtime',return_value=home), \
-         patch.object(manage,'patched'), patch.object(manage,'idle'), \
-         patch.object(manage,'lock',side_effect=lambda *a:contextlib.nullcontext()), \
-         patch.object(backend,'read_profile',return_value=info), \
-         patch.object(backend,'run') as command, patch.object(client,'Catalogue') as cat:
-        try: client.start('tunnel')
-        except ValueError as exc: assert message in str(exc), exc
-        else: raise AssertionError('TUN client start was permitted')
-        rpc.assert_called_once_with('ping')
-        command.assert_not_called(); cat.assert_not_called()
+assert denied.returncode != 0 and 'network mode mismatch' in denied.stderr
+# A controller-selected TUN mode is accepted only for a matching profile.
+import os
+with patch.dict(os.environ, {'CASTOM_NETWORK_MODE':'tun'}):
+    assert backend.run(read + ['tunnel']).returncode == 0
+    assert backend.run(read + ['legacy']).returncode != 0
+# Old controllers are rejected before profile preferences or credentials.
+with patch.object(client,'call',return_value={'version':'5.5'}) as rpc, \
+     patch.object(client,'runtime',return_value=home), \
+     patch.object(manage,'patched'), patch.object(manage,'idle'), \
+     patch.object(manage,'lock',side_effect=lambda *a:contextlib.nullcontext()), \
+     patch.object(backend,'read_profile',return_value=info), \
+     patch.object(backend,'run') as command, patch.object(client,'Catalogue') as cat:
+    try: client.start('tunnel')
+    except ValueError as exc: assert 'does not support TUN' in str(exc), exc
+    else: raise AssertionError('Legacy controller accepted TUN')
+    rpc.assert_called_once_with('ping')
+    command.assert_not_called(); cat.assert_not_called()
+# The new controller receives the exact extension, not a generic command.
+from types import SimpleNamespace
+ping={'version':'5.5','network_contract':1,'network_modes':['socks','tun']}
+cat=SimpleNamespace(locked=lambda:contextlib.nullcontext(),read=lambda:{info['upstream']:{'auth':False}})
+with patch.dict(os.environ,{'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':'wayland-0'}), \
+     patch.object(client,'call',side_effect=[ping,'started',{'browser_present':False,'managed':False}]) as rpc, \
+     patch.object(client,'runtime',return_value=home), \
+     patch.object(manage,'patched'), patch.object(manage,'idle'), \
+     patch.object(manage,'lock',side_effect=lambda *a:contextlib.nullcontext()), \
+     patch.object(backend,'read_profile',return_value=info), \
+     patch.object(backend,'run',return_value=SimpleNamespace(returncode=0)), \
+     patch.object(client,'Catalogue',return_value=cat),patch.object(client,'prepare',return_value={'fixture':True}):
+    client.start('tunnel')
+    assert rpc.call_args_list[1].args==('start',)
+    assert rpc.call_args_list[1].kwargs['network_mode']=='tun'
 args = Namespace(name='tunnel',timezone='Europe/Warsaw',locale='en_US.UTF-8',
                  language='en-US',port=1106,proxy='a'*32)
 with patch.object(manage,'validate_target'), patch.object(manage,'idle') as idle:

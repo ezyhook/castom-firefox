@@ -30,10 +30,6 @@ def start(name):
             m.idle(name)
             profile = b.read_profile(name)
             extension = start_fields(profile, ping)
-            # Even an advertised future capability is insufficient until the
-            # matching launcher and trusted lifecycle are part of this build.
-            if extension:
-                raise ValueError('TUN browser launcher not available yet')
             result = b.run(['/usr/bin/python3', b.HERE/'profile.py', 'prefs', name])
             if result.returncode:
                 raise ValueError(result.stderr.strip() or result.stdout.strip())
@@ -45,7 +41,7 @@ def start(name):
                 if item is None: raise ValueError('Choose a catalogue proxy in Edit before starting')
                 secret=catalogue.keys().get(item['secret_id']) if item['auth'] else None
                 endpoint=prepare(item,secret)
-                print(call('start',name=name,endpoint=endpoint,gateway=profile['gateway'],dns=profile['dns'],ip_mode=profile['ip_mode'],wayland=os.environ.get('WAYLAND_DISPLAY','')),flush=True)
+                print(call('start',name=name,endpoint=endpoint,gateway=profile['gateway'],dns=profile['dns'],ip_mode=profile['ip_mode'],wayland=os.environ.get('WAYLAND_DISPLAY',''),**extension),flush=True)
         # Same session lock as legacy v4/v5.1, kept until the service and all
         # remaining browser processes are gone. Controller also reaps independently.
         while True:

@@ -5,6 +5,8 @@ umask 077
 
 HOST_NETNS="${CASTOM_HOST_NETNS:?Missing host namespace}"
 EXPECTED_NETNS="${CASTOM_EXPECTED_NETNS:?Missing target namespace}"
+NETWORK_MODE="${CASTOM_NETWORK_MODE:-socks}"
+case "$NETWORK_MODE" in socks|tun) ;; *) echo "ERROR: invalid network mode"; exit 1 ;; esac
 
 if [[ "$EUID" -eq 0 ]]; then
     echo "ERROR: Firefox must not run as root"
@@ -116,6 +118,7 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --env=PROBE_EXPECTED_NETNS="$EXPECTED_NETNS" \
     --env=PROBE_HOST_NETNS="$HOST_NETNS" \
     --env=PROBE_AUDIO_PERMISSION="$AUDIO_PERMISSION" \
+    --env=PROBE_NETWORK_MODE="$NETWORK_MODE" \
     --env=FIREFOX_PROFILE="$FIREFOX_PROFILE" \
     --cwd="$PROFILE_HOME" \
     --command=sh \
@@ -145,15 +148,15 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
 
         INTERFACES="$(tail -n +3 /proc/net/dev |
             cut -d: -f1 |
-            tr -d "[:blank:]")"
+            tr -d "[:blank:]" | LC_ALL=C sort | paste -sd, -)"
 
-        if [ "$INTERFACES" != "lo" ]; then
-            echo "ERROR: unexpected network interfaces"
-            printf "%s\\n" "$INTERFACES"
-            exit 1
-        fi
+        case "$PROBE_NETWORK_MODE:$INTERFACES" in
+            socks:lo|tun:lo,tun0) ;;
+            *) echo "ERROR: unexpected network interfaces for $PROBE_NETWORK_MODE"
+               printf "%s\\n" "$INTERFACES"; exit 1 ;;
+        esac
 
-        echo "PASS: no external interfaces"
+        echo "PASS: exact network interfaces for $PROBE_NETWORK_MODE"
 
         APP_PATH=$(sed -n "s/^app-path=//p" /.flatpak-info)
         RUNTIME_PATH=$(sed -n "s/^runtime-path=//p" /.flatpak-info)

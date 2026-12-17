@@ -1,5 +1,5 @@
 """English translations. Source messages are Russian; stable keys are never localized."""
-EN = {'Ярлыки обновлены: {1} профилей': 'Shortcuts updated: {1} profiles',
+EN = {'Проверяемый транспорт': 'Transport under test', 'Режим сети': 'Network mode', 'Ярлыки обновлены: {1} профилей': 'Shortcuts updated: {1} profiles',
  'Ошибка ярлыков: ': 'Shortcut error: ',
  'Профили Firefox': 'Firefox profiles',
  'Обновить': 'Refresh',

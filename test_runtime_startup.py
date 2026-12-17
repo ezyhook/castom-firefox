@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 
 import runtime_stage
 import trusted_runtime
@@ -74,39 +74,50 @@ class RuntimeStartup(unittest.TestCase):
             self.assertEqual(self.daemon.wait_browser('demo',1000,'net:[55]'),321)
             process.assert_called_once_with('demo',1000,'net:[55]')
 
-    def simulated_start(self,ready_error=None,network_error=None):
+    def simulated_start(self,ready_error=None,network_error=None,mode='socks',tun_error=None):
         d=self.daemon;runs=self.root/'runs';runs.mkdir();binary=self.root/'sing-box';binary.write_bytes(b'not executed')
         broker=object.__new__(d.Broker)
         broker.uid=os.getuid();broker.gid=os.getgid();broker.home=str(self.root);broker.user='fixture'
-        broker.project=self.root;broker.last_verified={};broker.audit_counts={};broker.launch_regions={}
+        broker.project=self.root;broker.last_verified={};broker.audit_counts={};broker.launch_regions={};broker.tun_sessions={}
         events=[]
         states={part:dict(LoadState='not-found',ActiveState='inactive',MainPID='0') for part in d.PARTS}
         def command(tool,*args,**kwargs):
-            if '/usr/bin/curl' in args:raise RuntimeError('IP display endpoint is unavailable')
+            if '/usr/bin/curl' in args:
+                if mode=='tun':return subprocess.CompletedProcess([],0,'8.8.8.8','')
+                raise RuntimeError('IP display endpoint is unavailable')
             if '-j' in args and 'link' in args:return subprocess.CompletedProcess([],0,'[{"ifname":"lo"}]','')
             if '/usr/bin/readlink' in args:return subprocess.CompletedProcess([],0,'net:[999999]','')
             return subprocess.CompletedProcess([],0,'','')
         def launch(name,part,*args,**kwargs):
             events.append(part);broker.launch_regions[name]=set()
             states[part].update(ActiveState='active',MainPID='123')
+        def tunnel(name,session,target,binary):
+            events.append('tun')
+            self.assertEqual(session['network_mode'],'tun')
+            self.assertEqual(session['external_ip_at_start'],'8.8.8.8')
+            self.assertEqual(target,'net:[999999]')
+            if tun_error:raise tun_error
+            states['tun'].update(ActiveState='active',MainPID='123')
         def stop_browser(name):
             events.append('stop-browser');states['browser'].update(ActiveState='inactive',MainPID='0')
         def stop_network(name):
             events.append('stop-network')
-            for part in ('relay-netns','relay-host','dns'):states[part].update(ActiveState='inactive',MainPID='0')
+            for part in ('tun','relay-netns','relay-host','dns'):states[part].update(ActiveState='inactive',MainPID='0')
         def ready(*args,**kwargs):
             events.append('wait-browser')
             if ready_error:raise ready_error
             return 321
         ep=dict(kind='SOCKS5',host='192.0.2.1',ip='192.0.2.1',port=1081,credentials=None)
         request=dict(endpoint=ep,gateway=1101,dns=d._dns.PRESETS['Cloudflare'],ip_mode='ipv4',wayland='wayland-0')
+        if mode=='tun':request['network_mode']='tun'
         with patch.multiple(d,RUNS=runs,PINROOT=self.root/'pins',BIN=binary), \
              patch.object(broker,'reap'),patch.object(d,'listener',return_value=False), \
-             patch.object(d,'ns_exists',return_value=True),patch.object(d,'cmd',side_effect=command), \
+             patch.object(d,'cmd',side_effect=command), \
              patch.object(d,'pin_programs',return_value=(self.root/'pin',{})), \
              patch.object(d,'verify',side_effect=network_error,return_value='all filters'), \
              patch.object(d,'verify_process'),patch.object(d.os,'chown'), \
-             patch.object(broker,'run_unit',side_effect=launch),patch.object(broker,'wait'), \
+             patch.multiple(broker,run_unit=Mock(side_effect=launch),wait=Mock(),start_tun=Mock(side_effect=tunnel),verify_network=Mock(return_value=('six',62002))), \
+             patch.object(d,'namespace_identity',return_value='net:[999999]'),patch.object(d,'ns_exists',return_value=False), \
              patch.object(d,'state',side_effect=lambda name,part:dict(states[part])), \
              patch.object(d,'wait_browser',side_effect=ready), \
              patch.object(d,'stop_started_browser',side_effect=stop_browser), \
@@ -125,6 +136,20 @@ class RuntimeStartup(unittest.TestCase):
         session=json.loads((runs/'demo/session.json').read_text())
         self.assertIsNone(session['external_ip_at_start'])
         self.assertEqual(session['external_ip_status'],'unavailable')
+
+    def test_managed_tun_starts_before_browser(self):
+        events,runs,result,error=self.simulated_start(mode='tun')
+        self.assertIsNone(error)
+        self.assertEqual(events,['dns','relay-host','relay-netns','tun','browser','wait-browser'])
+        self.assertEqual(json.loads((runs/'demo/session.json').read_text())['network_mode'],'tun')
+        self.assertEqual((runs/'demo/tun-session').read_text().strip(),'net:[999999]')
+
+    def test_failed_tun_readiness_never_starts_browser_or_falls_back(self):
+        events,runs,result,error=self.simulated_start(mode='tun',tun_error=ValueError('TUN readiness failed'))
+        self.assertEqual(str(error),'TUN readiness failed')
+        self.assertEqual(events,['dns','relay-host','relay-netns','tun','stop-network'])
+        self.assertIsNone(result)
+        self.assertFalse((runs/'demo').exists())
 
     def test_failed_or_timed_out_browser_stops_its_unit_and_network(self):
         for message in ('Firefox launcher exited','Firefox startup timeout'):
@@ -149,7 +174,7 @@ class RuntimeStartup(unittest.TestCase):
                 session.mkdir(parents=True);(session/'gateway.json').write_text('{}')
                 broker=object.__new__(d.Broker)
                 broker.uid=os.getuid();broker.gid=os.getgid();broker.project=self.root
-                broker.last_verified={'demo':1};broker.audit_counts={};broker.launch_regions={}
+                broker.last_verified={'demo':1};broker.audit_counts={};broker.launch_regions={};broker.tun_sessions={}
                 states={part:dict(LoadState='loaded',ActiveState='inactive' if part=='browser' else 'active',
                                   MainPID='0' if part=='browser' else '123',ControlGroup='/system.slice/'+d.unit('demo',part))
                         for part in d.PARTS}
@@ -158,6 +183,7 @@ class RuntimeStartup(unittest.TestCase):
                 events=[]
                 def command(tool,*args,**kwargs):
                     self.assertEqual(tool,'systemctl')
+                    if args[0]=='list-units':return subprocess.CompletedProcess([],0,'','')
                     self.assertIn(args[0],('stop','reset-failed'))
                     part=next(part for part in d.PARTS if d.unit('demo',part)==args[1])
                     events.append((args[0],part))
@@ -197,9 +223,10 @@ class RuntimeStartup(unittest.TestCase):
                     if fault in (None,'collected','browser-failed'):
                         self.assertFalse(session.exists())
                         d.idle('demo')
-                        expected={('stop',part) for part in ('relay-netns','relay-host','dns')} | {('reset-failed',part) for part in ('relay-netns','relay-host')}
+                        expected={('stop',part) for part in ('tun','relay-netns','relay-host','dns')} | {('reset-failed',part) for part in ('relay-netns','relay-host')}
                         if fault=='browser-failed':expected.add(('reset-failed','browser'))
                         self.assertEqual(set(events),expected)
+                        self.assertEqual([part for action,part in events if action=='stop'],['tun','relay-netns','relay-host','dns'])
                         cleanup.assert_called_once_with('demo')
                     else:
                         self.assertTrue((session/'gateway.json').is_file())

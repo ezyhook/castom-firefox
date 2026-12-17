@@ -147,7 +147,8 @@ def authorized_change(runtime, record, action, digest=None):
         data = read_root(CAND, runtime.MAX_BINARY, 0o755)
         proof = json.loads(read_root(PROOF, 4096, 0o600))
         need(type(proof) is dict and proof.get('sha256') == digest == runtime.sha(data) and
-             proof.get('authorization') == runtime.sha(runtime.canonical(record)),
+             proof.get('authorization') == runtime.sha(runtime.canonical(record)) and
+             proof.get('network_modes') == ['socks','tun'],
              'Candidate has not passed the protected trial for this authorization')
         stamp = proof.get('time')
         need(type(stamp) is int and 0 <= time.time()-stamp <= 86400, 'Trial expired')

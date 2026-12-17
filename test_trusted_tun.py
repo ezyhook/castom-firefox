@@ -287,20 +287,24 @@ class TrustedTun(unittest.TestCase):
         setup=runtime_stage.root_setup()
         self.assertEqual(setup.RUNTIME_PINS['daemon.py'],
                          hashlib.sha256(runtime_stage.source('daemon.py').read_bytes()).hexdigest())
-        old=dict(setup.RUNTIME_PINS,**{'daemon.py':
+        old=dict(setup.RUNTIME_PINS,**{'admin.py':'f431b41e4fa037702a913f7104af36c920cffcb643156a69384e7e84f5314ff2','daemon.py':
             'e26f47213c98e24d1dc41753a458d8574ae9601feb3d8b8aa5fb62200cc3bfb3'})
         self.assertIn(old,setup.cache_repair_pins())
         self.assertEqual(setup.runtime_revision({'sources':old}),'rc4-cache-current')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-worker-primitives')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1')
+        primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})
+        self.assertEqual(setup.runtime_revision({'sources':primitives}),'tun-worker-primitives')
 
-    def test_legacy_rpc_does_not_expose_unintegrated_tun(self):
-        self.assertNotIn('tun',D.PARTS)
+    def test_legacy_rpc_and_exact_opt_in_extension(self):
+        self.assertIn('tun',D.PARTS)
         request=dict(op='start',name='demo',gateway=1101,wayland='wayland-0',
                      dns=self.dns,ip_mode='dual',endpoint=dict(kind='SOCKS5',
                      host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None))
         self.assertEqual(D.validate(request),('start','demo'))
-        with self.assertRaisesRegex(ValueError,'Unexpected fields'):
-            D.validate(dict(request,network_mode='tun'))
+        self.assertEqual(D.validate(dict(request,network_mode='tun')),('start','demo'))
+        for bad in ('socks',None,'auto',True):
+            with self.assertRaises(ValueError):D.validate(dict(request,network_mode=bad))
+        with self.assertRaises(ValueError):D.validate(dict(request,op='probe-update',network_mode='tun'))
 
 
 if __name__ == '__main__':

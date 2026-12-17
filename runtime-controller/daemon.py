@@ -65,7 +65,9 @@ def all_idle():
             require(not cmd('ip','netns','pids',line.split()[0]).stdout.strip(), 'Profile namespace still has processes')
 CONF = CACHE / 'trusted/controller.json'
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
-PARTS = ('dns', 'relay-host', 'relay-netns', 'browser')
+BASE_NETWORK = ('dns', 'relay-host', 'relay-netns')
+PARTS = BASE_NETWORK + ('tun', 'browser')
+NETWORK_CONTRACT = 1
 HOOKS = {'cf_connect4': 'cgroup_inet4_connect', 'cf_connect6': 'cgroup_inet6_connect',
          'cf_sendmsg4': 'cgroup_udp4_sendmsg', 'cf_sendmsg6': 'cgroup_udp6_sendmsg'}
 PINROOT = Path('/sys/fs/bpf/castom_firefoxd')
@@ -141,6 +143,9 @@ def validate(req):
     keys = {'op', 'name'}
     if op in ('start','probe-update'):
         keys |= {'endpoint', 'gateway', 'wayland','dns','ip_mode'}
+        if 'network_mode' in req:
+            require(op=='start' and req['network_mode']=='tun', 'Invalid network mode extension')
+            keys.add('network_mode')
         _dns.validate_dns(req.get('dns'))
         require(req.get('ip_mode') in ('dual','ipv4'),'Invalid IP mode')
         ep=endpoint(req.get('endpoint'))
@@ -212,7 +217,7 @@ def reject_orphan_units(name):
                  '--plain', '--no-pager',
                  '--state=active,activating,deactivating,reloading,failed',
                  'castom-firefox4-*-'+name+'*.service', timeout=5).stdout
-    selected = re.compile(r'castom-firefox4-(?:dns|relay-host|relay-netns|browser)-'
+    selected = re.compile(r'castom-firefox4-(?:dns|relay-host|relay-netns|tun|browser)-'
                           + re.escape(name) + r'(?:-[0-9a-f]{24})?\.service')
     for line in result.splitlines():
         fields = line.strip().split()
@@ -266,6 +271,13 @@ def ns_exists(name):
     return ns(name) in {line.split()[0] for line in cmd('ip', 'netns', 'list').stdout.splitlines() if line.strip()}
 
 
+def namespace_identity(name):
+    value=cmd('ip','netns','exec',ns(name),'/usr/bin/readlink','/proc/self/ns/net').stdout.strip()
+    require(re.fullmatch(r'net:\[[0-9]+\]',value) and value!=os.readlink('/proc/self/ns/net'),
+            'Invalid managed namespace identity')
+    return value
+
+
 def pids(name):
     if not ns_exists(name):
         return []
@@ -276,14 +288,22 @@ def browser_present(name):
     s = state(name, 'browser')
     if s['ActiveState'] not in ('inactive', 'failed') or s['MainPID'] != '0':
         return True
-    relay = state(name, 'relay-netns').get('ControlGroup', '')
+    # Only the exact current-generation relays and TUN worker are not browser
+    # processes. Unknown cgroups continue to block cleanup and editing.
+    network_groups = set()
+    for part in ('relay-netns','tun'):
+        info=state(name,part)
+        group=info.get('ControlGroup','')
+        if group and group=='/system.slice/'+unit(name,part):
+            network_groups.add(group)
     for pid in pids(name):
         try:
             groups = Path(f'/proc/{pid}/cgroup').read_text().splitlines()
         except FileNotFoundError:
             continue
         # All other remaining processes, even if Flatpak moved cgroups, block cleanup/editing.
-        if not relay or not any(g.split(':', 2)[-1] == relay or g.split(':', 2)[-1].startswith(relay + '/') for g in groups):
+        if not any(g.split(':',2)[-1]==group or g.split(':',2)[-1].startswith(group+'/')
+                   for group in network_groups for g in groups):
             return True
     return False
 
@@ -664,8 +684,7 @@ def verify_process(name,owner,host_net,home,project,original_regions):
 
 
 # Trusted transparent worker primitives. Keep the existing host gateway's
-# policy and authorization unchanged. The lifecycle/RPC integration must
-# explicitly call these helpers before it can advertise TUN support.
+# policy unchanged. All executable and configuration paths are controller-owned.
 TUN_INTERFACE = 'tun0'
 TUN_IPV4 = '172.29.150.1/30'
 TUN_IPV6 = 'fd45:fe8a:6270::1/126'
@@ -710,7 +729,9 @@ def tun_identity(name):
     return 'castom-firefox4-tun-'+name+'-'+token+'.service', 'cf-tun-'+token
 
 
-def tun_properties(name, home, project, snapshot):
+def tun_properties(name, home, project, snapshot, binary=None):
+    binary = BIN if binary is None else binary
+    require(binary in (BIN,CANDIDATE), 'Invalid trusted TUN binary')
     service, account = tun_identity(name)
     # DynamicUser may reuse a static NSS account. Never launch into one.
     for lookup in (pwd.getpwnam,grp.getgrnam):
@@ -742,7 +763,7 @@ def tun_properties(name, home, project, snapshot):
         'BindsTo=castom-firefoxd.service '+relay,
         'After=castom-firefoxd.service '+relay,
         'LoadCredential=tun.json:'+str(RUNS/name/'tun.json'),
-    ], [str(BIN),'run','-c','/run/credentials/'+service+'/tun.json']
+    ], [str(binary),'run','-c','/run/credentials/'+service+'/tun.json']
 
 
 def stage_tun_config(name, dns, mode):
@@ -852,7 +873,9 @@ def check_tun_privileges(info, uid, gid, owner, gateway_uid):
 
 
 def verify_tun_process(name, owner, gateway_uid, expected_net, home, project,
-                       original_regions, config_digest, expected_invocation=None):
+                       original_regions, config_digest, expected_invocation=None, binary=None):
+    binary = BIN if binary is None else binary
+    require(binary in (BIN,CANDIDATE), 'Invalid trusted TUN binary')
     info=tun_unit_snapshot(name)
     pid=int(info['MainPID'])
     invocation=(pid,info['InvocationID'])
@@ -869,7 +892,7 @@ def verify_tun_process(name, owner, gateway_uid, expected_net, home, project,
             and expected_net!=os.readlink('/proc/self/ns/net')
             and os.readlink(proc/'ns/pid')!=os.readlink('/proc/self/ns/pid'),
             'TUN worker namespace mismatch')
-    require(os.readlink(proc/'exe')==str(BIN),'Unexpected TUN executable')
+    require(os.readlink(proc/'exe')==str(binary),'Unexpected TUN executable')
     require((proc/'cgroup').read_text().strip()=='0::'+info['ControlGroup'],
             'Unexpected TUN worker cgroup')
     tun_filter_check(cmd('bpftool','cgroup','show','/sys/fs/cgroup'+info['ControlGroup']).stdout)
@@ -991,6 +1014,7 @@ class Broker:
         self.uid = config['uid']
         self.last_verified = {}
         self.launch_regions = {}
+        self.tun_sessions = {}
         self.audit_counts = {}
         self.last_reap = float('-inf')
         user = pwd.getpwuid(self.uid)
@@ -1004,6 +1028,7 @@ class Broker:
         return ['/usr/bin/bash', self.project/'app/core/launch-netns.sh', safe_name(name)]
 
     def run_unit(self, name, part, properties, args, env=None, restricted=True):
+        require(part!='tun','Use the dedicated TUN worker launch path')
         existing = state(name, part)
         require(existing.get('LoadState') == 'not-found' and
                 existing.get('ActiveState') == 'inactive' and existing.get('MainPID') == '0',
@@ -1044,6 +1069,69 @@ class Broker:
         args1 += ['--setenv=' + k + '=' + v for k, v in (env or {}).items()]
         cmd('systemd-run', *args1, '--', *args)
 
+    def start_tun(self,name,session,target_ns,binary):
+        require(namespace_identity(name)==target_ns,'TUN namespace changed before launch')
+        existing=state(name,'tun')
+        require(existing.get('LoadState')=='not-found' and existing.get('MainPID')=='0'
+                and existing.get('ActiveState')=='inactive','TUN unit identity is already loaded')
+        snapshot=(protected_roots(self.home,self.project),mount_table())
+        digest=stage_tun_config(name,session['dns'],session['ip_mode'])
+        props,argv=tun_properties(name,self.home,self.project,snapshot,binary)
+        cmd('systemd-run','--unit='+unit(name,'tun'),'--collect','--expand-environment=no',
+            *['--property='+p for p in props],'--',*argv)
+        def ready():
+            links=json.loads(cmd('ip','-j','-n',ns(name),'addr','show').stdout)
+            require({link['ifname'] for link in links}<={'lo',TUN_INTERFACE},
+                    'Unexpected namespace link during TUN startup')
+            try:check_tun_links(links,session['ip_mode'])
+            except ValueError:return False
+            return True
+        self.wait(name,'tun',ready,seconds=20)
+        _,gateway_uid=self.verify_gateway(name,session)
+        record=dict(net=target_ns,regions=private_regions(*snapshot),
+                    digest=digest,binary=binary,invocation=None,gateway_uid=gateway_uid)
+        invocation,uid=verify_tun_process(name,self.uid,gateway_uid,target_ns,self.home,
+                                self.project,record['regions'],digest,binary=binary)
+        record.update(invocation=invocation,uid=uid)
+        self.tun_sessions[name]=record
+        for family in ['-4']+(['-6'] if session['ip_mode']=='dual' else []):
+            cmd('ip',family,'-n',ns(name),'route','add','default','dev',TUN_INTERFACE)
+        self.verify_tun(name,session,gateway_uid)
+        wait_tun_readiness(name,self.uid,self.gid,target_ns,session['external_ip_at_start'],
+                           lambda:self.verify_tun(name,session,gateway_uid),attempts=4)
+        (RUNS/name/'tun.json').unlink()
+        return uid
+
+    def verify_tun(self,name,session,gateway_uid):
+        record=self.tun_sessions.get(name)
+        require(record is not None and record['gateway_uid']==gateway_uid,
+                'Missing verified TUN baseline or gateway identity changed')
+        require(namespace_identity(name)==record['net'],'TUN namespace identity changed')
+        for part in BASE_NETWORK:
+            require(state(name,part)['ActiveState']=='active','TUN relay or gateway lost: '+part)
+        verify_tun_topology(name,session['ip_mode'])
+        identity,uid=verify_tun_process(name,self.uid,gateway_uid,record['net'],self.home,
+                  self.project,record['regions'],record['digest'],record['invocation'],record['binary'])
+        require(identity==record['invocation'] and uid==record['uid'],'TUN worker identity changed')
+        return uid
+
+    def verify_network(self,name,session):
+        try:
+            output,uid=self.verify_gateway(name,session)
+            mode=session.get('network_mode','socks')
+            require(mode in ('socks','tun'),'Unknown managed network mode')
+            if mode=='tun':
+                self.verify_tun(name,session,uid)
+            else:
+                current=state(name,'tun')
+                require(current['ActiveState']=='inactive' and current['MainPID']=='0',
+                        'Unexpected TUN worker in SOCKS session')
+            return output,uid
+        except Exception as exc:
+            self.last_verified.pop(name,None)
+            self.stop_network(name)
+            raise ValueError('Network verification failed; network stopped: '+str(exc)) from exc
+
     def stop_network(self, name):
         path = RUNS / safe_name(name)
         if not path.is_dir() or path.is_symlink():
@@ -1062,7 +1150,7 @@ class Broker:
             idle(name)
             return
         errors = []
-        for part in ('relay-netns', 'relay-host', 'dns'):
+        for part in ('tun','relay-netns', 'relay-host', 'dns'):
             try:
                 current = state(name, part)
                 if current.get('LoadState') != 'not-found':
@@ -1072,17 +1160,29 @@ class Broker:
                 errors.append(part+': '+str(exc))
         require(not errors, '; '.join(errors))
         (RUNS/name/'gateway.json').unlink(missing_ok=True)
+        (RUNS/name/'tun.json').unlink(missing_ok=True)
+        self.last_verified.pop(name,None)
 
     def remove_run(self, name):
         require(not pids(name), 'Namespace still has processes: ' + ns(name))
         reset_stopped_unit(name, 'browser')
         idle(name)
         require(shutil.rmtree.avoids_symlink_attacks, 'Safe rmtree unavailable')
+        # Only a completely stopped, controller-owned TUN namespace may be
+        # deleted. Keep a marker on any failure for the next cleanup attempt.
+        path=RUNS/safe_name(name)
+        reject_orphan_units(name)
+        if (path/'tun-session').exists() and ns_exists(name):
+            expected=(path/'tun-session').read_text().strip()
+            require(namespace_identity(name)==expected,'TUN cleanup namespace changed')
+            cmd('ip','netns','delete',ns(name))
+            require(not ns_exists(name),'TUN namespace still exists')
         cleanup_pins(name)
-        shutil.rmtree(RUNS / safe_name(name))
+        shutil.rmtree(path)
         self.last_verified.pop(name, None)
         self.audit_counts.pop(name, None)
         self.launch_regions.pop(name, None)
+        self.tun_sessions.pop(name,None)
 
     def reap(self):
         for path in RUNS.iterdir():
@@ -1126,6 +1226,10 @@ class Broker:
                     active = state(name, 'dns')['ActiveState']
                     if active in ('inactive', 'failed'):
                         self.last_verified.pop(name, None)
+                        if (path/'tun-session').exists() and any(
+                                state(name,part)['ActiveState'] not in ('inactive','failed')
+                                for part in ('tun','relay-netns','relay-host')):
+                            self.stop_network(name)
                         continue
                     require(active == 'active', 'Gateway not confirmed active')
                     session = json.loads((path/'session.json').read_text())
@@ -1133,7 +1237,7 @@ class Broker:
                     self.last_verified.pop(name, None)
                     self.stop_network(name)
                     raise ValueError('Gateway state not verified; network stopped: '+str(exc)) from exc
-                self.verify_gateway(name, session)
+                self.verify_network(name, session)
                 self.audit_counts[name] = self.audit_counts.get(name, 0) + 1
             except Exception as exc:
                 print(f'Periodic gateway audit {name}: {exc}', flush=True)
@@ -1148,6 +1252,8 @@ class Broker:
         raise RuntimeError('Timeout: ' + unit(name, part))
 
     def start(self, name, req, trial=False, disposable=False):
+        mode='tun' if trial else req.get('network_mode','socks')
+        require(mode in ('socks','tun'),'Invalid network mode')
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
@@ -1185,6 +1291,8 @@ class Broker:
         browser_started=False
         try:
             begin_unit_token(name)
+            if mode=='tun':
+                (path/'tun-session').write_text(target_ns+'\n')
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
             relay.mkdir(mode=0o700)
@@ -1214,9 +1322,16 @@ class Broker:
             netprop = 'NetworkNamespacePath=/run/netns/' + ns(name)
             self.run_unit(name, 'relay-netns', [netprop], ['/usr/bin/socat','TCP4-LISTEN:1080,bind=127.0.0.1,reuseaddr,fork',f'UNIX-CONNECT:{sock}'])
             self.wait(name, 'relay-netns', lambda: bool(cmd('ip','netns','exec',ns(name),'/usr/bin/ss','-H','-ltn','sport = :1080').stdout.strip()))
-            ip = external_ip(name,self.uid,self.gid,required=trial)
-            (path/'session.json').write_text(json.dumps({'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,'external_ip_at_start':ip,'external_ip_status':'available' if ip else 'unavailable','dns':req['dns'],'ip_mode':req['ip_mode']}))
-            for part in PARTS[:3]:
+            ip = external_ip(name,self.uid,self.gid,required=mode=='tun')
+            session={'upstream':port,'upstream_ip':ip_addr,'protocol':ep['kind'],'gateway':gateway,
+                     'external_ip_at_start':ip,'external_ip_status':'available' if ip else 'unavailable',
+                     'dns':req['dns'],'ip_mode':req['ip_mode']}
+            if mode=='tun':
+                session['network_mode']='tun'
+            (path/'session.json').write_text(json.dumps(session))
+            if mode=='tun':
+                self.start_tun(name,session,target_ns,binary)
+            for part in BASE_NETWORK+(('tun',) if mode=='tun' else ()):
                 require(state(name, part)['ActiveState'] == 'active', 'Network service lost: ' + part)
             if trial:
                 self.stop_network(name)
@@ -1225,16 +1340,19 @@ class Broker:
                 require(binary_hash(CANDIDATE)==trial_hash, 'Candidate changed during trial')
                 if disposable:
                     require(not pin_for(name).exists(), 'Probe BPF pins remain')
-                    cmd('ip','netns','delete',ns(name))
+                    if ns_exists(name):cmd('ip','netns','delete',ns(name))
                     require(not ns_exists(name), 'Probe namespace still exists')
-                PROOF.write_text(json.dumps({'sha256':trial_hash,'authorization':authorization,'profile':name,'external_ip':ip,'time':int(time.time())}))
-                return 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP='+ip
+                PROOF.write_text(json.dumps({'sha256':trial_hash,'authorization':authorization,'profile':name,'external_ip':ip,'network_modes':['socks','tun'],'time':int(time.time())}))
+                return 'PASS: protected candidate SOCKS and TUN; all required BPF filters; EXTERNAL_IP='+ip
             runtime = f'/run/user/{self.uid}'
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
+            env['CASTOM_NETWORK_MODE']=mode
+            if mode=='tun':require(namespace_identity(name)==target_ns,'TUN namespace changed before browser launch')
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
             browser_started=True
             wait_browser(name,self.uid,target_ns)
+            if mode=='tun':self.verify_network(name,session)
             return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
         except BaseException:
             # Keep marker if cleanup fails, so a later reap can retry.
@@ -1286,14 +1404,13 @@ class Broker:
         if op == 'ping':
             trust=json.loads(TRUST.read_text())
             require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
-            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts)}
+            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts),'network_contract':NETWORK_CONTRACT,'network_modes':['socks','tun']}
         if op == 'probe-auto':
             with update_lock():
                 return self.automatic_probe(req)
         if op == 'idle':
             idle(name)
-            if not (RUNS / name).is_dir():
-                reject_orphan_units(name)
+            reject_orphan_units(name)
             return 'PASS: idle'
         if op in ('start','probe-update'):
             with update_lock():
@@ -1313,7 +1430,12 @@ class Broker:
             if (path/'session.json').is_file():
                 answer.update(json.loads((path/'session.json').read_text()))
                 if answer['services']['dns']=='active':
-                    answer['bpf'], answer['gateway_uid'] = self.verify_gateway(name, answer)
+                    answer['bpf'], answer['gateway_uid'] = self.verify_network(name, answer)
+                    if answer.get('network_mode')=='tun':
+                        answer['tun_uid']=self.tun_sessions[name]['uid']
+                elif answer.get('network_mode')=='tun' and answer['services']['tun']!='inactive':
+                    self.stop_network(name)
+                    raise ValueError('TUN gateway unavailable; network stopped')
             return answer
         if op == 'journal':
             args = ['--no-pager','-n','100','-o','cat']

@@ -17,7 +17,7 @@ def exchange(op, **kwargs):
         raise ValueError('Request too large')
     try:
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
-            conn.settimeout(150)
+            conn.settimeout(300 if op in ('start','probe-auto','probe-update') else 150)
             conn.connect(SOCKET)
             uid = struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))[1]
             if uid != 0:

@@ -238,9 +238,10 @@ def main():
         if args.command == 'inspect':
             print(json.dumps({'home':str(home),'config':c}))
         elif args.command == 'read':
-            # The existing shell launcher is loopback-only. Do not let a
-            # stored TUN profile launch through it until preflight is extended.
-            require(net.network_mode(c) == 'socks', 'TUN browser launcher not available yet')
+            # The privileged controller selects the expected network mode.
+            # Missing mode is legacy SOCKS, never implicit TUN.
+            require(net.network_mode(c)==os.environ.get('CASTOM_NETWORK_MODE','socks'),
+                    'Profile and controller network mode mismatch')
             require('\n' not in str(home), 'Invalid HOME path')
             print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), 'yes' if c.get('audio',False) else 'no', sep='\n')
         else:

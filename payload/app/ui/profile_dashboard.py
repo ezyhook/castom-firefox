@@ -14,12 +14,21 @@ STATES={
     'unknown':('Требует внимания','dialog-warning-symbolic','warning'),
 }
 
+def mode_ok(status):
+    if not isinstance(status,dict) or not isinstance(status.get('services'),dict):
+        return False
+    if status.get('network_mode','socks')=='tun':
+        return (status['services'].get('tun')=='active' and type(status.get('tun_uid')) is int
+                and status['tun_uid']>0 and status['tun_uid']!=status.get('gateway_uid'))
+    return status.get('network_mode','socks')=='socks' and status['services'].get('tun','inactive')=='inactive'
+
+
 def verified(status):
     return (isinstance(status,dict) and status.get('managed') is True
             and status.get('browser_present') is True
             and isinstance(status.get('services'),dict)
             and all(status['services'].get(k)=='active' for k in PARTS)
-            and shell.hooks_exact(status.get('bpf')))
+            and mode_ok(status) and shell.hooks_exact(status.get('bpf')))
 
 def state(p,pending=0,now=None):
     if not p:return 'unknown'
@@ -30,9 +39,9 @@ def state(p,pending=0,now=None):
     s=p.get('live')
     if not isinstance(s,dict) or not isinstance(s.get('services'),dict):return 'unknown'
     services=s['services']
-    if verified(s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway'):return 'active'
-    if all(services.get(k)=='inactive' for k in PARTS) and s.get('browser_present') is False and s.get('managed') is False and not s.get('pids') and p.get('session')=='free':return 'closed'
-    if s.get('browser_present') is True and services.get('browser')=='active' and all(services.get(k)=='inactive' for k in PARTS[:3]):return 'offline'
+    if verified(s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway') and s.get('network_mode','socks')==p.get('network_mode','socks'):return 'active'
+    if services.get('tun','inactive')=='inactive' and all(services.get(k)=='inactive' for k in PARTS) and s.get('browser_present') is False and s.get('managed') is False and not s.get('pids') and p.get('session')=='free':return 'closed'
+    if s.get('browser_present') is True and services.get('browser')=='active' and all(services.get(k)=='inactive' for k in PARTS[:3]) and services.get('tun','inactive')=='inactive':return 'offline'
     return 'unknown'
 
 def snapshot(backend, controller_error=''):
@@ -55,7 +64,10 @@ def snapshot(backend, controller_error=''):
                 session='unknown' if services['browser']=='unknown' else 'held'
             elif live['managed'] or live['pids']:
                 session='held'
-            p.update(live=live,services=states,network=backend.network_state(states),session=session)
+            network_states=states+[services.get('tun','unknown')] if live.get('network_mode')=='tun' else states
+            if live.get('network_mode','socks')=='socks' and services.get('tun','inactive')!='inactive':
+                network_states=states+['unknown']
+            p.update(live=live,services=states,network=backend.network_state(network_states),session=session)
         except Exception as e:
             p.update(live=None,live_error=str(e),services=['unknown']*3,network='unknown',session='unknown')
     return profiles,errors
@@ -77,7 +89,7 @@ def facts(p):
         ('BPF',tr('6/6 подтверждены') if safe else tr('Не подтверждены')),
         (tr('DNS в конфигурации'),shell.dns_label(p.get('dns'))),
         (tr('DNS активного шлюза'),shell.dns_label(s.get('dns')) if safe else '—'),
-        (tr('IP-режим'),str(p.get('ip_mode','—'))),
+        (tr('IP-режим'),str(p.get('ip_mode','—'))+' · '+str(p.get('network_mode','socks')).upper()),
         (tr('IP-режим шлюза'),str(s.get('ip_mode','—')) if safe else '—'),
         (tr('Прокси'),str(p.get('proxy_label',p.get('upstream','—')))),
         ('Gateway',f"127.0.0.1:{p.get('gateway','—')}"),
@@ -107,6 +119,8 @@ def network_check(backend,name):
     result=backend.run(['/usr/bin/bash',backend.HERE/'check-ip-mode.sh',name],timeout=85)
     lines=[('NetNS',str(status.get('namespace') or '—')),(tr('DNS активного шлюза'),shell.dns_label(status.get('dns'))),(tr('BPF перед проверкой'),tr('6/6 подтверждены')),
            (tr('Проверка IP'),tr('Завершена; см. отчёт') if not result.returncode else tr('Ошибка или неполный результат')),*ip_results(result,status.get('ip_mode'))]
+    if status.get('network_mode')=='tun':
+        lines.insert(0,(tr('Проверяемый транспорт'),'SOCKS gateway (TUN verified at start)'))
     raw=[result.stdout.strip(),result.stderr.strip()]
     try:
         raw.append(shell.configured_probe(backend,name));lines.append((tr('Доступность DoH'),tr('Подтверждена')))
