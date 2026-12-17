@@ -27,23 +27,22 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed and independent concurrent TCP-only profile proven on Ubuntu | Cleanup/relaunch, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup and concurrent TCP-only profile evidenced on Ubuntu | Relaunch with fresh UDP/HTTPS delivery, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** Stage 4C candidate `ae1fab7` passed managed
-IPv4 UDP startup and post-start delivery, protected DNS and HTTPS, and
-the host-relay fail-closed/concurrent-profile test on Ubuntu. The latter
-stopped only the selected UDP profile's host relay; all its network
-services stopped, only lo remained, all six direct IPv4/IPv6 TCP/UDP
-attempts were denied, its Firefox remained open offline and the
-TCP-only control profile retained HTTPS. Next close only the offline
-UDP Firefox, verify automatic removal of its namespace, run resources
-and BPF pins while the TCP-only profile remains active, and relaunch
-UDP with real delivery verified again. Other fault paths, negative
-UDP policy, browser browsing/DNS and intended upstream outbound remain
-separate. Matching exits are not proof of the upstream's VPN route.
-Keep HTTP/3 and WebRTC disabled, published RC4 unchanged and
+**Immediate next action:** The maintainer's 2026-12-18 follow-up confirms
+automatic managed UDP cleanup after the isolated host-relay loss: `idle
+udp-test` passed, the named namespace, run directory and BPF pin directory
+were absent, and the inactive/unmanaged status had no PIDs. The independent
+`release-test` TUN profile remained active and managed with BPF attachments.
+This report does not include a new HTTPS or UDP delivery probe, and it does
+not independently re-attest the installed commit. Next relaunch `udp-test`,
+validate its exact managed UDP contract, fresh protected HTTPS and two real
+UoT STUN replies against the current HTTPS exit, then recheck the independent
+TCP-only control. Run remaining faults and browser-side DNS/browsing as
+separate acceptance gates. Matching exits are not proof of the upstream's
+VPN route. Keep HTTP/3 and WebRTC disabled, published RC4 unchanged and
 SOCKS/TCP-only the default.
 
 ## Stage 1 — Audio (independent of TUN)
@@ -588,9 +587,17 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   TCP-only profile retained managed/BPF status and successful HTTPS.
   The UDP startup proof and startup exit field remained historical,
   not a current-network indication. No endpoint addresses recorded.
-- [ ] Ubuntu: close only the offline UDP browser, verify its namespace,
-  run directory and BPF pins are removed, then relaunch and confirm
-  protected UDP/HTTPS while the TCP-only profile remains active.
+- [x] Ubuntu cleanup after the managed UDP host-relay fault (maintainer
+  report, 2026-12-18): `idle udp-test` returned PASS; the exact namespace
+  under /run/netns, /run/castom-firefoxd/runs/udp-test and
+  /sys/fs/bpf/castom_firefoxd/udp-test were absent. Subsequent status
+  reported all five services inactive, no PIDs and `managed=false`.
+  Concurrent `release-test` remained managed with all five services
+  active and BPF hooks reported. No protected HTTPS probe was supplied
+  after this cleanup, and the installed commit was not re-attested.
+- [ ] Ubuntu relaunch: start the same UDP profile and independently verify
+  current protected HTTPS, two distinct real UoT STUN responses matching
+  the HTTPS exit and unaffected concurrent TCP-only control.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
   refusal, public/private/IPv6 policy and other fault paths (worker,
   namespace relay and gateway).
