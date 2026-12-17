@@ -991,13 +991,30 @@ def tun_dns_address(timeout=4):
     raise ValueError('No IPv4 answer from protected TUN DNS')
 
 
-def tun_readiness_probe(expected_net):
+def tun_readiness_dns(initial=False):
+    # The interface monitor can cancel the first DNS exchange while settling
+    # onto tun0. Retransmit once on timeout, with a new socket and query ID,
+    # within the original DNS time budget. Later parent attempts retain the
+    # full single-query timeout. Invalid responses are never retried here.
+    if not initial:
+        return tun_dns_address()
+    deadline=time.monotonic()+4.0
+    try:
+        return tun_dns_address(timeout=1.0)
+    except TimeoutError:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise
+        return tun_dns_address(timeout=remaining)
+
+
+def tun_readiness_probe(expected_net, initial=False):
     require(os.getuid()!=0 and re.fullmatch(r'net:\[[0-9]+\]',expected_net)
             and os.readlink('/proc/self/ns/net')==expected_net,'Unexpected TUN probe identity')
     info=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
     require(all(int(info[key],16)==0 for key in ('CapEff','CapPrm','CapBnd','CapInh','CapAmb'))
             and info['NoNewPrivs'].strip()=='1','TUN readiness probe must be unprivileged')
-    address=tun_dns_address()
+    address=tun_readiness_dns(initial=initial)
     common=['-q','--ipv4','--proto','=https','--fail','--silent','--show-error',
             '--max-time','8','--max-filesize','128','--resolve',
             TUN_HTTPS_HOST+':443:'+address]
@@ -1011,12 +1028,12 @@ def tun_readiness_probe(expected_net):
     return answers
 
 
-def tun_readiness_main(expected_net):
+def tun_readiness_main(expected_net, initial=False):
     # This subprocess is deliberately retried by the privileged parent.
     # An expected network failure is a nonzero exit, not an uncaught Python
     # exception (which desktop crash reporters can mistake for a broker crash).
     try:
-        answer=tun_readiness_probe(expected_net)
+        answer=tun_readiness_probe(expected_net,initial=initial)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         detail=' '.join(str(exc).split())[:500]
         print(f'ERROR: TUN readiness: {type(exc).__name__}: {detail}',file=sys.stderr,flush=True)
@@ -1046,7 +1063,8 @@ def wait_tun_readiness(name, uid, gid, expected_net, socks_ip, verify_worker, at
                        f'--reuid={uid}',f'--regid={gid}','--clear-groups',
                        '--inh-caps=-all','--ambient-caps=-all','--bounding-set=-all',
                        '--no-new-privs','/usr/bin/python3','-I','-B',LIB/'daemon.py',
-                       '--tun-readiness',expected_net,timeout=32).stdout.strip()
+                       '--tun-readiness-initial' if attempt==0 else '--tun-readiness',
+                       expected_net,timeout=32).stdout.strip()
             pair=json.loads(answer)
             require(type(pair) is dict and set(pair)=={'socks','tun'},'Invalid TUN probe reply')
             control=str(ipaddress.IPv4Address(pair['socks']))
@@ -1577,8 +1595,8 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv)==3 and sys.argv[1]=='--tun-readiness':
-        raise SystemExit(tun_readiness_main(sys.argv[2]))
+    if len(sys.argv)==3 and sys.argv[1] in ('--tun-readiness','--tun-readiness-initial'):
+        raise SystemExit(tun_readiness_main(sys.argv[2],initial=sys.argv[1]=='--tun-readiness-initial'))
     else:
         require(len(sys.argv)==1,'Unexpected controller arguments')
         main()

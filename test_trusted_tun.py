@@ -241,17 +241,46 @@ class TrustedTun(unittest.TestCase):
             self.assertIn('TimeoutError: timed out',err.getvalue())
             self.assertNotIn('Traceback',err.getvalue())
 
+    def test_initial_dns_retry_is_bounded_and_only_for_timeout(self):
+        with patch.object(D,'tun_dns_address',side_effect=[TimeoutError('first'), '104.26.12.205']) as dns, \
+             patch.object(D.time,'monotonic',side_effect=[10.0,11.125]):
+            self.assertEqual(D.tun_readiness_dns(initial=True),'104.26.12.205')
+            self.assertEqual([c.kwargs for c in dns.call_args_list],[dict(timeout=1.0),dict(timeout=2.875)])
+        for initial in (False,True):
+            with patch.object(D,'tun_dns_address',return_value='104.26.12.205') as dns:
+                self.assertEqual(D.tun_readiness_dns(initial=initial),'104.26.12.205')
+                if initial:
+                    dns.assert_called_once_with(timeout=1.0)
+                else:
+                    dns.assert_called_once_with()
+        for error in (ValueError('invalid reply'),OSError('unreachable')):
+            with patch.object(D,'tun_dns_address',side_effect=error) as dns:
+                with self.assertRaises(type(error)):
+                    D.tun_readiness_dns(initial=True)
+                dns.assert_called_once_with(timeout=1.0)
+        with patch.object(D,'tun_dns_address',side_effect=TimeoutError('offline')) as dns, \
+             patch.object(D.time,'monotonic',side_effect=[10,14]):
+            with self.assertRaises(TimeoutError):
+                D.tun_readiness_dns(initial=True)
+            dns.assert_called_once_with(timeout=1.0)
+        with patch.object(D,'tun_dns_address',side_effect=TimeoutError('offline')) as dns, \
+             patch.object(D.time,'monotonic',side_effect=[10,11]):
+            with self.assertRaises(TimeoutError):
+                D.tun_readiness_dns(initial=True)
+            self.assertEqual(dns.call_count,2)
+
     def test_readiness_child_cli_rejects_invalid_namespace_cleanly(self):
         # Exercise the actual __main__ dispatch in an independent process.
         for name in ('daemon.py','dns_settings.py'):
             shutil.copyfile(runtime_stage.source(name),self.runs/name)
-        result=subprocess.run([sys.executable,'-I','-B',str(self.runs/'daemon.py'),
-                               '--tun-readiness','not-a-namespace'],
-                              capture_output=True,text=True,timeout=10)
-        self.assertEqual(result.returncode,1)
-        self.assertEqual(result.stdout,'')
-        self.assertIn('Unexpected TUN probe identity',result.stderr)
-        self.assertNotIn('Traceback',result.stderr)
+        for flag in ('--tun-readiness','--tun-readiness-initial'):
+            result=subprocess.run([sys.executable,'-I','-B',str(self.runs/'daemon.py'),
+                                   flag,'not-a-namespace'],
+                                  capture_output=True,text=True,timeout=10)
+            self.assertEqual(result.returncode,1)
+            self.assertEqual(result.stdout,'')
+            self.assertIn('Unexpected TUN probe identity',result.stderr)
+            self.assertNotIn('Traceback',result.stderr)
 
     def test_bounded_parent_readiness_and_fatal_mismatch(self):
         net='net:[789]'
@@ -280,7 +309,9 @@ class TrustedTun(unittest.TestCase):
                 for flag in ('--reuid=1000','--regid=1000','--clear-groups','--inh-caps=-all',
                              '--ambient-caps=-all','--bounding-set=-all','--no-new-privs','-I','-B'):
                     self.assertIn(flag,argv)
-                self.assertEqual(argv[-3:],(D.LIB/'daemon.py','--tun-readiness',net))
+                self.assertEqual([call.args[-3:] for call in c.call_args_list],
+                                 [(D.LIB/'daemon.py','--tun-readiness-initial',net)]
+                                 +[(D.LIB/'daemon.py','--tun-readiness',net)]*(attempts-1))
 
     def test_full_process_audit_delegates_mount_alias_proof(self):
         info=dict(MainPID='123',InvocationID='b'*32,ControlGroup='/system.slice/'+self.service)
@@ -352,7 +383,10 @@ class TrustedTun(unittest.TestCase):
         readiness=dict(setup.RUNTIME_PINS,**{'daemon.py':'8e59b687c177ba32efadc5027775bc7c66d7d8e9c5deb38871e4ec85acc5cb73'})
         self.assertIn(readiness,setup.cache_repair_pins())
         self.assertEqual(setup.runtime_revision({'sources':readiness}),'tun-managed-v1-readiness')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-mount-retry')
+        mount_retry=dict(setup.RUNTIME_PINS,**{'daemon.py':'29b115776eab7b057d647ee85ee7fb3ef95baf25a31333c0160f10eacd06592a'})
+        self.assertIn(mount_retry,setup.cache_repair_pins())
+        self.assertEqual(setup.runtime_revision({'sources':mount_retry}),'tun-managed-v1-mount-retry')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-dns-retry')
         primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})
         self.assertEqual(setup.runtime_revision({'sources':primitives}),'tun-worker-primitives')
 

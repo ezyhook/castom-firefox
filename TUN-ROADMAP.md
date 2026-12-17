@@ -25,17 +25,16 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
 | 2A–C — Disposable TCP TUN | Ubuntu prototype accepted | No general UDP or IPv6 forwarding claim |
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
-| 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup and relaunch accepted; mount churn retry candidate | Concurrent mount churn live retest, other fault paths, both IP policies, update/rollback, reboot |
+| 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stage 4A live lab accepted on Ubuntu; native SOCKS5 tail candidate | Native-tail live acceptance, actual upstream capability and external delivery, managed integration |
+| 4 — Optional UDP | Stage 4A and 4B.1 live labs accepted on Ubuntu | Actual upstream capability and external delivery, managed integration |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** install the bounded mount-snapshot retry and startup
-timing candidate after closing managed profiles. Start the managed TUN profile
-and repeat the concurrent isolated native-tail test. The operator can supply
-a working sing-box SOCKS5 listener with UDP-capable egress; prefer that
-endpoint for the first real UoT proof. Do not use the installed wireproxy-awg
+**Immediate next action:** install the initial DNS retransmission candidate
+with managed profiles closed; relaunch and measure startup phases. Obtain
+a working sing-box SOCKS5 listener with UoT v2 and UDP-capable egress
+from the operator for the first real external UoT proof. Do not use the installed wireproxy-awg
 native UDP association while its older dependency binding risk remains
 unresolved. Keep default SOCKS/TCP behavior and all host UDP denial hooks.
 
@@ -322,7 +321,13 @@ The regression covers transient namespace mount churn, persistent drift,
 newly exposed private aliases after retry, and immediate refusal of a
 changed mount namespace. Startup phase durations are logged separately with
 monotonic timing, without changing authorization, retries or readiness.
-The actual concurrent lab acceptance must be repeated after installation.
+On Ubuntu/GNOME/Wayland, 2026-12-17, the maintainer supplied successful
+concurrent native-tail lab output after installing the mount-retry revision
+[`b72ed42`](https://github.com/ezyhook/castom-firefox/commit/b72ed427e105a493cbe3c027752606c998c16bd3).
+All temporary services and namespaces were removed, and the original managed
+TUN session remained active. This accepts the exercised concurrent scenario,
+not every possible mount race. Persistent drift and actual exposure remain
+source-tested negative cases; broader live fault acceptance is still open.
 
 ## Stage 3 — Endpoint relay simplification
 
@@ -413,10 +418,14 @@ without touching the real wireproxy service or opening host UDP. The native
 proxy is stopped and relaunched in addition to the earlier bridge tests.
 An optional `--profile` confirms that the selected managed TUN session
 remains active and its worker UIDs unchanged before and after the lab.
-All ten UDP source tests and the 32 existing TUN tests pass; the operator
-also passed the ten tests, but the live native-tail experiment did not
-start because its existing managed profile guard found the network stopped.
-Install the mount snapshot retry candidate and repeat the concurrent lab.
+All ten UDP source tests and the 32 existing TUN tests pass. The original
+live attempt was refused because the managed profile guard found the network
+stopped. After the mount-retry revision [`b72ed42`](https://github.com/ezyhook/castom-firefox/commit/b72ed427e105a493cbe3c027752606c998c16bd3)
+was installed, the maintainer reported live acceptance on 2026-12-17
+(Ubuntu/GNOME/Wayland): two distinct datagrams for each address family through
+both UoT hops and the native SOCKS5 tail, wrong-port rejection, upstream
+TCP bridge loss and recovery, native peer loss and recovery, TUN loss and
+complete cleanup. The guarded original managed profile remained active.
 This does not authorize an adapter in the host
 namespace: the negotiated UDP endpoint and socket ownership must be
 explicitly verified and kernel-confined before such integration.
@@ -431,7 +440,7 @@ explicitly verified and kernel-confined before such integration.
 - [ ] Capability policy remains explicit opt-in (TCP-only default, UoT only
   after real UDP proof, native only after separate egress/binding review).
   Do not auto-fallback from one UDP transport to another.
-- [ ] Live isolated native-tail delivery/fault/recovery and unchanged
+- [x] Live isolated native-tail delivery/fault/recovery and unchanged
   managed TUN session.
 - [ ] Real upstream/controlled external UDP proof; preserve fixed TCP
   egress of the current gateway, no arbitrary host UDP relay.
@@ -446,8 +455,10 @@ worker/configuration/topology audits, a protected DNS lookup, and separate
 numeric HTTPS checks over SOCKS and TUN before starting Firefox. A failed
 readiness attempt includes a bounded timeout and retry delay. This adds
 work compared with the earlier loopback-only browser proxy. The live journal
-already showed a DNS timeout followed by a successful retry. The relative
-contribution of each phase has not yet been measured.
+already showed a DNS timeout followed by a successful retry. The new
+monotonic startup log quantifies the readiness cost; the initial timeout
+is consistent with the previously observed DNS/interface convergence race.
+It does not establish a fresh DNS-specific failure without the error line.
 
 - [x] Exact-generation journal timeline from one real managed TUN launch:
   0.63 s from gateway service start to namespace relay active, 1.54 s from
@@ -455,12 +466,20 @@ contribution of each phase has not yet been measured.
   service start (11.21 s total from gateway start). The controller reported
   an initial DNS readiness timeout on this launch. These are service
   boundaries, not measured window-render times.
-- [ ] The mount-retry candidate logs monotonic preparation, gateway, relay,
-  initial SOCKS IP, TUN worker/route audit, each readiness attempt,
-  browser process, post-launch audit and total controller startup durations.
-  Collect its real desktop timings before optimizing.
-- [ ] Investigate the initial default-route/interface-monitor convergence
-  and repeated verification cost; optimize only measured bottlenecks.
+- [x] Live monotonic measurements (Ubuntu, 2026-12-17, `b72ed42`):
+  total 10.885 s; TUN data plane 7.761 s, first failed readiness attempt
+  4.069 s, second successful readiness probe 2.436 s; initial SOCKS IP
+  1.247 s; browser process 0.712 s; post-launch audit 0.099 s.
+  These are controller durations, not rendered-window timings.
+- [x] Source candidate: first unprivileged readiness probe makes one short
+  DNS attempt (1 s), then retransmits on timeout only, using a fresh socket
+  and DNS transaction within the original DNS time budget. Later parent
+  attempts keep the original single-query timeout. No fallback resolver,
+  route, port, TLS validation, exit-IP comparison, or worker audit is
+  removed. The parent still has its original bounded attempts and verifies
+  the worker before every child and after success.
+- [ ] Measure the optimized launch on Ubuntu and compare successful
+  readiness timings against the above baseline. Actual savings are unknown.
 - [ ] Re-run fail-closed, readiness including exit-IP mismatch and real
   startup checks after any optimization. Never bypass data-plane readiness
   or reduce confinement for a faster launch.
