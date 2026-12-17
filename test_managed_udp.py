@@ -77,6 +77,29 @@ class ManagedUdp(unittest.TestCase):
             with self.assertRaises(RuntimeError):run(bad)
         with self.assertRaises(RuntimeError):run([pair,replies,other],after=udp)
 
+    def test_live_snapshot_reads_namespace_inaccessible_to_desktop_user(self):
+        from experiments.udp import check_managed as live
+        ns='castom-firefox4-demo'
+        status=dict(managed=True,browser_present=True,network_mode='tun',
+                    udp_mode='uot-v2',udp_verified_at_start=True,namespace=ns,
+                    services={name:'active' for name in N.start_order('tun')},
+                    bpf=' '.join(live.HOOKS),gateway_uid=62001,tun_uid=62002)
+        def snapshot(raw):
+            replies=[SimpleNamespace(stdout=json.dumps(status)),SimpleNamespace(stdout=raw)]
+            with patch.object(live.os,'stat',side_effect=PermissionError(13,'Permission denied','/run/netns/'+ns)), \
+                 patch.object(live.os,'readlink',return_value='net:[100]'), \
+                 patch.object(live.subprocess,'run',side_effect=replies) as run:
+                result=live.snapshot('fixture','demo','uot-v2')
+                self.assertEqual(run.call_args.args[0],('/usr/bin/sudo','-n','/usr/bin/stat',
+                                 '--dereference','--format=%i','--','/run/netns/'+ns))
+                return result
+        self.assertEqual(snapshot(b'101\n'),(ns,'net:[101]',62001,62002))
+        for raw in (b'true',b'0',b'-1',b'1.5',b'"101"',b'[]'):
+            with self.subTest(raw=raw),self.assertRaisesRegex(RuntimeError,'invalid namespace inode'):
+                snapshot(raw)
+        with self.assertRaisesRegex(RuntimeError,'uses caller namespace'):snapshot(b'100\n')
+        with self.assertRaisesRegex(RuntimeError,'namespace identity failed'):snapshot(b'not an inode')
+
     def test_only_uot_outbounds_and_exact_udp_policy(self):
         for mode in ('dual','ipv4'):
             legacy=D.gateway_config(self.endpoint,1104,self.dns,mode)

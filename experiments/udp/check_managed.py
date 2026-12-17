@@ -38,7 +38,11 @@ def snapshot(cli, name, udp):
     gateway, worker = status.get('gateway_uid'), status.get('tun_uid')
     require(all(type(uid) is int and uid > 0 for uid in (gateway, worker))
             and gateway != worker, name + ' invalid gateway/worker UIDs')
-    net = f'net:[{os.stat("/run/netns/" + ns).st_ino}]'
+    # The controller's namespace directory may be accessible only to root.
+    inode = read_json(name + ' namespace identity', '/usr/bin/sudo', '-n', '/usr/bin/stat',
+                      '--dereference', '--format=%i', '--', '/run/netns/' + ns)
+    require(type(inode) is int and inode > 0, name + ' invalid namespace inode')
+    net = f'net:[{inode}]'
     require(net != os.readlink('/proc/self/ns/net'), name + ' uses caller namespace')
     return ns, net, gateway, worker
 
