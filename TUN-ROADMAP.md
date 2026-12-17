@@ -10,7 +10,7 @@ fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
 **Tracking issue:** [#3 — Development roadmap and release acceptance](https://github.com/ezyhook/castom-firefox/issues/3).
 
-**Last evidence review:** 2026-12-17. This is the versioned development plan;
+**Last evidence review:** 2026-12-18. This is the versioned development plan;
 the issue is the visible progress checklist. Read both before continuing work.
 Keep completed evidence with the exact revision and test platform. Mark only the
 specific acceptance gate that was exercised; a source test, live desktop test
@@ -19,7 +19,7 @@ checks, scope decisions and the next step. Update the issue and this file after
 each implementation milestone or maintainer acceptance report. Keep the issue
 open until all required gates pass or the maintainer explicitly revises scope.
 
-| Stage | Status on 2026-12-17 | Remaining acceptance |
+| Stage | Status on 2026-12-18 | Remaining acceptance |
 | --- | --- | --- |
 | RC4 baseline | Published candidate; preserved | Do not modify the published RC4 tag |
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
@@ -27,21 +27,21 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed startup and post-start IPv4 UDP proven on Ubuntu | Confirm intended upstream route; browser DNS/browsing, managed fault/cleanup/update acceptance, external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed and independent concurrent TCP-only profile proven on Ubuntu | Cleanup/relaunch, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action:** Stage 4C candidate `ae1fab7` installed
-and started successfully on Ubuntu with the separate IPv4 UDP profile.
-Independent post-start protected DNS and numeric HTTPS checks passed;
-both real STUN responses matched both HTTPS exits, with only lo and tun0
-and IPv4 default via tun0. Two successful startup totals were 5517 and
-5932 ms; UDP readiness was 921 and 892 ms respectively. Next prove
-fail-closed on loss of only the UDP profile's host relay, while a
-separate TCP-only profile remains active and can reach HTTPS. Verify
-automatic shutdown before any post-fault status RPC, direct socket
-denials, cleanup and relaunch. Other fault paths and negative UDP
-policy, Firefox browsing/DNS and intended upstream outbound remain
+**Immediate next action:** Stage 4C candidate `ae1fab7` passed managed
+IPv4 UDP startup and post-start delivery, protected DNS and HTTPS, and
+the host-relay fail-closed/concurrent-profile test on Ubuntu. The latter
+stopped only the selected UDP profile's host relay; all its network
+services stopped, only lo remained, all six direct IPv4/IPv6 TCP/UDP
+attempts were denied, its Firefox remained open offline and the
+TCP-only control profile retained HTTPS. Next close only the offline
+UDP Firefox, verify automatic removal of its namespace, run resources
+and BPF pins while the TCP-only profile remains active, and relaunch
+UDP with real delivery verified again. Other fault paths, negative
+UDP policy, browser browsing/DNS and intended upstream outbound remain
 separate. Matching exits are not proof of the upstream's VPN route.
 Keep HTTP/3 and WebRTC disabled, published RC4 unchanged and
 SOCKS/TCP-only the default.
@@ -577,9 +577,23 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   observation, not a controlled comparison with the earlier different
   upstream/profile TCP-only timing.
 - [ ] Verify actual Firefox browsing and DNS (browser-side acceptance).
+- [x] Ubuntu managed host-relay fault and independent profile (reported
+  2026-12-18, `ae1fab7`): both the UDP-enabled and TCP-only managed
+  profiles were active with BPF before the fault; control HTTPS succeeded.
+  Stopping only the exact-generation UDP host relay led to all four of
+  its network services becoming inactive before the test's post-fault
+  status RPC. Only lo remained in its namespace; direct IPv4/IPv6 TCP
+  to port 443 and UDP sends to ports 53 and 443 all failed with expected
+  denial errors. Firefox stayed active but disconnected. The independent
+  TCP-only profile retained managed/BPF status and successful HTTPS.
+  The UDP startup proof and startup exit field remained historical,
+  not a current-network indication. No endpoint addresses recorded.
+- [ ] Ubuntu: close only the offline UDP browser, verify its namespace,
+  run directory and BPF pins are removed, then relaunch and confirm
+  protected UDP/HTTPS while the TCP-only profile remains active.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
-  refusal, public/private/IPv6 policy, fail-closed on worker/relay/gateway
-  failure, independent simultaneous TCP-only profile, cleanup, relaunch.
+  refusal, public/private/IPv6 policy and other fault paths (worker,
+  namespace relay and gateway).
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
