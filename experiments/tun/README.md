@@ -22,7 +22,7 @@ python3 -B experiments/tun/live_probe.py \
 
 The test explicitly requests sudo. It uses a randomly named namespace and
 temporary systemd services (maximum lifetime 180 seconds; 300 seconds for
-network workers in browser mode). It verifies
+network workers in browser or hardened-worker mode). It verifies
 controller identity, BPF status, the protected sing-box hash and the existing
 managed relay socket before creating anything. A second socat reaches that
 single fixed Unix socket; the TUN worker can connect only to loopback.
@@ -88,6 +88,36 @@ host audio permission (including potential recording). Audio is off by
 default. The transient browser unit is stopped before network teardown;
 the temporary HOME is removed only after namespace processes are gone.
 If cleanup fails, the printed temporary HOME is retained for inspection.
+
+## Stage 2D.3: independently confined TUN worker
+
+Run the pure checks, then leave the existing RC4 profile running:
+
+```sh
+python3 -B test_tun_worker.py
+python3 -B experiments/tun/live_probe.py \
+    --project "$HOME/main/castom_firefox/rc4" --profile release-test --hardened-worker
+```
+
+This opt-in experiment runs the TUN worker under its own transient
+systemd UID/GID rather than the desktop account. It uses private PID,
+mount and device namespaces, a single TUN device bind, CAP_NET_ADMIN,
+a root-owned temporary config in `/run/NAME/tun.json`, and the same
+loopback-only TCP egress policy. It verifies the actual process, capabilities,
+namespace identities, credential hash, cgroup and attached systemd IP
+and device filters. It reuses the already verified managed gateway's
+private path mask plan and checks that those paths no longer expose the
+same inodes. All checks fail closed; there is no fallback to the older
+same-UID worker. The existing gateway remains unchanged.
+
+This is a live compatibility and isolation experiment, not yet a trusted
+controller implementation or an exhaustive mount-alias audit. The
+root-trusted implementation must build its own configuration and verify
+mount aliases and unit ownership throughout the managed session. The
+disposable worker has a 300-second maximum lifetime, and the probe
+removes its temporary root configuration after verified unit and namespace
+cleanup. If cleanup is interrupted, inspect the printed namespace and its
+exact `/run/NAME` directory; never remove a managed runtime directory.
 
 This does not test native system DNS integration, actual IPv6 forwarding,
 packet capture, or reception of non-DNS UDP on an external test receiver.

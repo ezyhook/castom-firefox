@@ -105,8 +105,9 @@ unchanged. Implement in the following order:
    and existing loopback-only launcher reject TUN. The source-stage tests
    in [test_profile_network_mode.py](test_profile_network_mode.py) cover
    persisted mode, legacy launch rejection and encrypted restore/rollback.
-   Run them before integrating trusted worker code. No installation or
-   controller changes are required for these tests.
+   Ubuntu acceptance at `9af796e55b63263e82dac242dabe288712ed3c48`
+   passed all 41 profile/contract/TUN/audio/storage tests and the source
+   integrity review. No installation or controller changes were required.
 2. **Trusted worker.** Factor the tested TUN policy and bounded active
    DNS/HTTPS readiness into the root-trusted payload, not user-imported
    experiment code. Use the existing verified shared sing-box executable.
@@ -118,6 +119,19 @@ unchanged. Implement in the following order:
    never grant these capabilities to the host gateway or Firefox.
    Limit worker sockets to loopback TCP and required netlink, disallow
    alternate network namespaces, and confirm systemd egress filtering.
+   Stage 2D.3 is a disposable acceptance candidate: `--hardened-worker`
+   in [experiments/tun/live_probe.py](experiments/tun/live_probe.py) enables
+   a separate dynamic UID, private PID and mount namespaces, a private
+   device tree exposing only the required TUN device, CAP_NET_ADMIN alone,
+   a root-owned temporary config and the existing loopback IP filter.
+   It verifies the actual process, invocation ID, cgroup and attached
+   device/IP BPF filters, compares the existing gateway's private path
+   masks with the worker's visible paths, and repeats the protected
+   data-plane/fault/cleanup checks. It is not yet a production boundary:
+   the full mount-alias audit, trusted config construction and persistent
+   controller lifecycle remain mandatory. No installed payload changes
+   are made by this experiment. Run `test_tun_worker.py` and the live
+   hardened probe before integrating the trusted worker.
 3. **Lifecycle and fail-closed.** Add a named, token-owned `tun` component
    to controller unit tracking, stale-session detection, idle checks,
    cleanup, BPF/namespace audits and status. Expected active components

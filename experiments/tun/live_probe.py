@@ -1,12 +1,13 @@
 """Disposable Linux TUN test against an active, verified RC4 host gateway.
 
-Run as the desktop user. The only privileged operations are explicit sudo
-ip/systemctl/systemd-run commands. No managed namespace or profile is changed.
+Run as the desktop user. Privileged operations use explicit sudo calls to
+fixed system utilities. No managed namespace or profile is changed.
 """
 import argparse
 import hashlib
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import secrets
@@ -18,6 +19,7 @@ import time
 
 from policy import TUN, SOCKS_PORT, config, check_links, check_routes
 import browser
+import worker
 
 BIN = Path('/var/cache/castom-firefoxd/trusted/bin/sing-box')
 IP = '/usr/bin/ip'
@@ -147,14 +149,17 @@ def relay_listener(ns):
                   '-H', '-ltn', 'sport = :1080', root=True)
 
 
-def verify_topology(ns, tun, mode, ns_id):
+def verify_topology(ns, tun, mode, ns_id, verify_tun=None):
     require(unit_state(tun) == 'active', 'TUN worker exited: '+tun)
     check_links(json.loads(result(IP, '-j', '-n', ns, 'addr', 'show',
                                   root=True)), ready=True, mode=mode)
     check_routes(*[json.loads(result(IP, '-j', family, '-n', ns,
                                     'route', 'show', 'default', root=True))
                    for family in ('-4', '-6')], mode)
-    verify_worker(tun, ns_id, net_admin=True)
+    if verify_tun is None:
+        verify_worker(tun, ns_id, net_admin=True)
+    else:
+        verify_tun()
 
 
 def wait_data_plane(ns, tun, before, attempts=4):
@@ -206,19 +211,20 @@ def compare_paths(ns, before):
     return address
 
 
-def exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id, mode, before, address):
+def exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id, mode, before, address,
+                         verify_tun=None):
     # Fault injection affects only the disposable loopback relay.
     cmd(SYSTEMCTL, 'stop', relay, root=True)
     require(unit_state(relay) in ('inactive','failed','')
             and not relay_listener(ns), 'Disposable relay still listening')
-    verify_topology(ns, tun, mode, ns_id)
+    verify_topology(ns, tun, mode, ns_id, verify_tun)
     print(probe(ns, 'offline', address), flush=True)
-    verify_topology(ns, tun, mode, ns_id)
+    verify_topology(ns, tun, mode, ns_id, verify_tun)
     # Restore with a fresh unit name, then test TUN loss independently with
     # a working disposable relay.
     start_relay(recovered, ns, sock, ns_id)
     wait_data_plane(ns, tun, before)
-    verify_topology(ns, tun, mode, ns_id)
+    verify_topology(ns, tun, mode, ns_id, verify_tun)
     require(probe(ns, 'tun', address) == before,
             'Transparent HTTPS did not recover through the same exit IP')
     print('PASS: transparent HTTPS recovered after relay restoration', flush=True)
@@ -305,7 +311,7 @@ def worker_journal(*units):
             print('Journal unavailable: '+str(exc), flush=True)
 
 
-def live(project, profile, open_browser=False, audio=False):
+def live(project, profile, open_browser=False, audio=False, hardened_worker=False):
     require(os.getuid() != 0 and re.fullmatch(r'[a-z][a-z0-9-]{0,19}', profile),
             'Run as normal user with a valid profile name')
     state, sock = verify_session(project, profile)
@@ -318,8 +324,11 @@ def live(project, profile, open_browser=False, audio=False):
     browser_unit = ns+'-browser.service'
     units = ((browser_unit,) if open_browser else ()) + (tun, recovered, relay)
     browser_home = None
-    runtime_max = 300 if open_browser else 180
+    runtime_max = 300 if open_browser or hardened_worker else 180
     created = False
+    credential_dir = None
+    verify_tun = None
+    diagnostics_printed = False
     print('Disposable namespace:', ns, flush=True)
     subprocess.run([SUDO, '-v'], check=True)
     with tempfile.TemporaryDirectory(prefix='cf-tun-config-') as tmp:
@@ -340,12 +349,57 @@ def live(project, profile, open_browser=False, audio=False):
             start_relay(relay, ns, sock, ns_id, runtime_max=runtime_max)
             before = probe(ns, 'socks')
             print('PASS: existing protected gateway reached from disposable loopback', flush=True)
-            run_unit(tun, ns, [BIN, 'run', '-c', f'/run/credentials/{tun}/tun.json'], [
-                'CapabilityBoundingSet=CAP_NET_ADMIN', 'AmbientCapabilities=CAP_NET_ADMIN',
-                'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK',
-                'DevicePolicy=closed', 'DeviceAllow=/dev/net/tun rw',
-                'ProtectKernelTunables=yes', f'LoadCredential=tun.json:{path}',
-            ], runtime_max=runtime_max)
+            if hardened_worker:
+                home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(strict=True)
+                gateway_uid = state.get('gateway_uid')
+                require(type(gateway_uid) is int and gateway_uid > 0
+                        and gateway_uid != os.getuid(), 'Existing gateway UID not verified')
+                gateway_unit = 'castom-firefox4-dns-'+profile+'.service'
+                mask_paths = worker.masks(result(SYSTEMCTL, 'show', '-p',
+                                          'InaccessiblePaths', '--value', gateway_unit),
+                                          home, project)
+                unit, user, properties, argv = worker.properties(ns, mask_paths, runtime_max)
+                require(unit == tun, 'Unexpected worker unit name')
+                for database in ('passwd', 'group'):
+                    found = cmd('/usr/bin/getent', database, user, check=False)
+                    require(found.returncode == 2 and not found.stdout.strip(),
+                            'Disposable dynamic identity already exists or lookup failed')
+                candidate_dir = Path('/run')/ns
+                # mkdir (not mkdir -p) prevents accidental reuse. Ownership of
+                # the directory is recorded only after successful creation.
+                cmd('/usr/bin/mkdir', '-m', '0700', candidate_dir, root=True)
+                credential_dir = candidate_dir
+                root_config = credential_dir/'tun.json'
+                config_hash = worker.digest(path)
+                cmd('/usr/bin/install', '-o', 'root', '-g', 'root', '-m', '0600',
+                    '--', path, root_config, root=True)
+                require(result('/usr/bin/stat', '-Lc', '%u:%a', credential_dir, root=True) == '0:700'
+                        and result('/usr/bin/stat', '-Lc', '%u:%a', root_config, root=True) == '0:600'
+                        and result('/usr/bin/sha256sum', root_config, root=True).split()[0] == config_hash,
+                        'Root-owned TUN configuration verification failed')
+                host_namespaces = {kind: os.readlink('/proc/self/ns/'+kind)
+                                   for kind in ('net','pid','mnt')}
+                identity = None
+                def verify_tun():
+                    nonlocal identity
+                    previous = identity
+                    identity, uid = worker.verify(result, cmd, ns=ns, net_id=ns_id,
+                        owner=os.getuid(), gateway_uid=gateway_uid, mask_paths=mask_paths,
+                        home=home, project=project, config_hash=config_hash,
+                        host_namespaces=host_namespaces, expected=previous)
+                    if previous is None:
+                        print('PASS: independent dynamic TUN UID '+str(uid)
+                              +'; CAP_NET_ADMIN only; private namespaces; device/IP BPF filters',
+                              flush=True)
+                cmd('/usr/bin/systemd-run', '--unit='+unit, '--collect', '--expand-environment=no',
+                    *['--property='+p for p in properties], '--', *argv, root=True)
+            else:
+                run_unit(tun, ns, [BIN, 'run', '-c', f'/run/credentials/{tun}/tun.json'], [
+                    'CapabilityBoundingSet=CAP_NET_ADMIN', 'AmbientCapabilities=CAP_NET_ADMIN',
+                    'RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK',
+                    'DevicePolicy=closed', 'DeviceAllow=/dev/net/tun rw',
+                    'ProtectKernelTunables=yes', f'LoadCredential=tun.json:{path}',
+                ], runtime_max=runtime_max)
             def ready():
                 require(unit_state(tun) == 'active', 'TUN worker exited: '+tun)
                 links = json.loads(result(IP, '-j', '-n', ns, 'addr', 'show', root=True))
@@ -355,7 +409,10 @@ def live(project, profile, open_browser=False, audio=False):
                     return False
                 return True
             wait_for(ready, 20)
-            verify_worker(tun, ns_id, net_admin=True)
+            if verify_tun is None:
+                verify_worker(tun, ns_id, net_admin=True)
+            else:
+                verify_tun()
             for family in ['-4'] + (['-6'] if mode == 'dual' else []):
                 cmd(IP, family, '-n', ns, 'route', 'add', 'default', 'dev', TUN, root=True)
             routes = [json.loads(result(IP, '-j', family, '-n', ns, 'route', 'show', 'default', root=True))
@@ -364,9 +421,9 @@ def live(project, profile, open_browser=False, audio=False):
             print('PASS: lo + tun0, verified addresses and default routes', flush=True)
             failure = None
             try:
-                verify_topology(ns, tun, mode, ns_id)
+                verify_topology(ns, tun, mode, ns_id, verify_tun)
                 wait_data_plane(ns, tun, before)
-                verify_topology(ns, tun, mode, ns_id)
+                verify_topology(ns, tun, mode, ns_id, verify_tun)
                 address = compare_paths(ns, before)
                 if open_browser:
                     # Reuse the already verified path, not the live profile HOME.
@@ -383,10 +440,11 @@ def live(project, profile, open_browser=False, audio=False):
                                 'Disposable Firefox cleanup failed')
                 else:
                     exercise_relay_fault(ns, tun, relay, recovered, sock, ns_id,
-                                         mode, before, address)
+                                         mode, before, address, verify_tun)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 failure = exc
                 worker_journal(*units)
+                diagnostics_printed = True
             # Verify fail-closed even when the transparent HTTPS test fails.
             cmd(SYSTEMCTL, 'stop', tun, root=True)
             wait_for(lambda: {link['ifname'] for link in json.loads(
@@ -396,6 +454,10 @@ def live(project, profile, open_browser=False, audio=False):
             print('PASS: original managed session remains active', flush=True)
             if failure is not None:
                 raise failure
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if created and hardened_worker and not diagnostics_printed:
+                worker_journal(*units)
+            raise
         finally:
             if created:
                 for unit in units:
@@ -405,6 +467,10 @@ def live(project, profile, open_browser=False, audio=False):
                 require(not result(IP, 'netns', 'pids', ns, root=True), 'Disposable processes remain: '+ns)
                 cmd(IP, 'netns', 'delete', ns, root=True)
                 print('PASS: disposable namespace removed', flush=True)
+                if credential_dir is not None:
+                    cmd('/usr/bin/rm', '-f', '--', credential_dir/'tun.json', root=True)
+                    cmd('/usr/bin/rmdir', '--', credential_dir, root=True)
+                    print('PASS: temporary root-owned TUN configuration removed', flush=True)
                 if browser_home is not None:
                     browser.private_directory(browser_home,os.getuid())
                     require(shutil.rmtree.avoids_symlink_attacks,'Safe temporary home cleanup unavailable')
@@ -417,12 +483,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path, required=True)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--hardened-worker',action='store_true',help='use independent dynamic UID and verify worker isolation')
     parser.add_argument('--browser',action='store_true',help='launch disposable Firefox in tested TUN')
     parser.add_argument('--browser-audio',action='store_true',help='explicitly allow host audio (including recording) for the temporary Firefox')
     args = parser.parse_args()
     try:
         require(not args.browser_audio or args.browser,'--browser-audio requires --browser')
-        live(args.project.resolve(strict=True), args.profile,args.browser,args.browser_audio)
+        live(args.project.resolve(strict=True), args.profile,args.browser,args.browser_audio,
+             args.hardened_worker)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
             print(exc.stderr.strip())
