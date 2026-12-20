@@ -27,26 +27,29 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay and worker loss, cleanup, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Namespace relay and gateway loss, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Test namespace relay loss, then gateway loss.
-Keep the TCP-only `release-test` running. Close the disconnected `udp-test`
-browser and relaunch that profile before each check. Close the Manager
-window to avoid polling and keep both Firefox windows open during each run.
-From the development checkout, run the following as the desktop user.
+**Immediate next action** — Compare UDP enabled and disabled on Ubuntu.
+After the gateway fault, close and relaunch the disconnected `udp-test`
+browser. Keep `release-test` active with UDP off. From the updated checkout
+run the following as the desktop user.
 
 ```bash
 sudo -v &&
-python3 -I -B experiments/udp/check_fault.py "$HOME/main/castom_firefox/rc4" udp-test release-test --stop relay-netns
+python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test --check-udp-off
 ```
 
-After a successful result, close and relaunch only `udp-test` again, close
-the Manager and repeat the command with `--stop dns`. The `dns` unit is
-the profile's sing-box gateway. Each run deliberately disconnects the UDP
-profile after confirming fresh transport on both profiles. Stop on failure
-and retain the output. After the last run, relaunch `udp-test` for normal use.
+This check leaves services and settings intact. It uses one public IPv4
+STUN destination resolved through the enabled profile's protected DNS.
+Two validated responses must match its HTTPS exit both before and after
+the two independent attempts from the TCP-only profile. The latter must
+receive explicit socket errors and retain protected DNS and HTTPS.
+Any returned datagram on the TCP-only side fails the check. A receive
+timeout is inconclusive. The two profiles can use different upstreams,
+so this comparison alone cannot establish where packets were rejected
+or prove that no packet left the host.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -656,10 +659,27 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   The TCP-only control retained its session and passed fresh HTTPS checks.
   This run did not independently verify the installed revision or test
   cleanup after closing the disconnected browser.
-- [ ] Ubuntu managed UDP namespace relay loss.
-- [ ] Ubuntu managed UDP gateway loss.
-- [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
-  refusal and public/private/IPv6 policy.
+- [x] Ubuntu managed UDP namespace relay loss, reported 2026-12-20.
+  The script stopped only `relay-netns` in the current UDP session.
+- [x] Ubuntu managed UDP gateway loss, reported 2026-12-20.
+  A separate run stopped only the `dns` unit (the sing-box gateway).
+  Both runs passed protected DNS and matching SOCKS/TUN HTTPS for both
+  profiles, plus two STUN transactions matching the UDP exit before
+  each stop. The script observed four inactive network units before its
+  first post-fault status request. The browser stayed active with only
+  loopback and six direct IPv4/IPv6 TCP/UDP probes denied in each run.
+  The TCP-only control retained its session, BPF and fresh HTTPS.
+  The [diagnostic code](https://github.com/ezyhook/castom-firefox/blob/191e563523fc182e21289fa0fa4593b0f1ed7af6/experiments/udp/check_fault.py)
+  matches the last reported checkout. These outputs did not re-attest
+  the checkout or installed revision. All four individual service-stop
+  scenarios have now passed.
+- [x] [db3f979](https://github.com/ezyhook/castom-firefox/commit/db3f9794f103011eb59b344f5f346b87ca075bf6)
+  adds an opt-in comparison of enabled and disabled UDP on 2026-12-20.
+  All 22 targeted source tests passed. A separate simulation exercised
+  the namespace guard and controller DNS/STUN parsers with synthetic data.
+- [ ] Ubuntu UDP-off comparison with positive STUN controls and working HTTPS.
+- [ ] Verify default UDP policy, incompatible upstream refusal, and
+  public/private/IPv6 policy on the host.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
