@@ -434,7 +434,12 @@ class Manager(Gtk.Application):
             result = subprocess.run([str(x) for x in args], cwd=b.PROJECT, capture_output=True, text=True,
                                     timeout=None if action=='start' else 180)
             if result.returncode:
-                raise RuntimeError(result.stderr.strip() or result.stdout.strip() or tr('{0}: код выхода {2}').format(f'{action}', '', f'{result.returncode}'))
+                detail = result.stderr.strip() or result.stdout.strip()
+                if action == 'start' and detail.startswith('ERROR: ip: curl: (28)'):
+                    # The initial exit check can time out even when the local proxy is listening.
+                    hint = tr('Тайм-аут проверки IP. Проверь прокси в разделе «Прокси».')
+                    detail = f'{name} — {hint} {detail}'
+                raise RuntimeError(detail or tr('{0}: код выхода {2}').format(f'{action}', '', f'{result.returncode}'))
             return result.stdout.strip()
         def done(value, error):
             if action in ('start','stop'):

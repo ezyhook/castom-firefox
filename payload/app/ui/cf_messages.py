@@ -435,6 +435,7 @@ EN = {'Проверяемый транспорт': 'Transport under test', 'Ре
                                                                                                                                                                        'Firefox '
                                                                                                                                                                        'NetNS.',
  'Добавить': 'Add',
+ 'Тайм-аут проверки IP. Проверь прокси в разделе «Прокси».': 'IP check timed out. Test the proxy under Proxies.',
  'Проверить IPv4 / IPv6': 'Test IPv4 / IPv6',
  'Проверка отправляет запросы к api.ipify.org и api6.ipify.org через выбранный прокси. DNS-имя самого прокси разрешается системой. HTTP и SOCKS5 без TLS не шифруют авторизацию до прокси.': 'The '
                                                                                                                                                                                              'test '
