@@ -108,8 +108,9 @@ def terminal(args):
 
 def admin(action,*args):
     u.require_update_controller();_,_,_,helper=u.singbox_paths()
-    u.need(action in ('stage','activate','rollback'),tr('Неизвестная административная операция'))
-    if action=='stage' or action=='activate' and ActivePaths(u.PROJECT).version==2:u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
+    runtime = ActivePaths(u.PROJECT).version==2
+    u.need(action in ('stage','activate','rollback') or runtime and action=='activate-uot',tr('Неизвестная административная операция'))
+    if action=='stage' or action in ('activate','activate-uot') and runtime:u.need(len(args)==1 and u.HEX.fullmatch(args[0]),tr('Некорректная SHA256'))
     else:u.need(not args,tr('Лишние аргументы'))
     if ActivePaths(u.PROJECT).version==2:
         u.need(helper=='/var/cache/castom-firefoxd/trusted/controller/admin.py','Unexpected protected helper')
@@ -127,10 +128,12 @@ def digest(path):
         for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
     return h.hexdigest()
 
-def trial_confirmed(result, layout):
+def trial_confirmed(result, layout, *, uot=False):
     # The protected runtime tests both paths. Only the legacy helper tests the gateway alone.
     prefix = {1: 'PASS: protected candidate gateway; all six BPF filters; EXTERNAL_IP=',
               2: 'PASS: protected candidate SOCKS and TUN; all required BPF filters; EXTERNAL_IP='}.get(layout)
+    if uot:
+        prefix = u.UOT_TRIAL_PREFIX if layout==2 else None
     if not prefix or not isinstance(result, str) or not result.startswith(prefix):
         return False
     try:
@@ -160,9 +163,11 @@ def singbox_update(name,target,progress=lambda _:None):
         progress(tr('Авторизация: установка кандидата…'));admin('stage',sha)
         u.need(digest(candidate)==sha,tr('Регистрация кандидата не подтверждена'))
         progress(tr('Защищённый сетевой тест…'));tested=u.trial(name)
-        u.need(trial_confirmed(tested,layout.version),tr('Защищённый тест не подтверждён'))
+        uot=layout.version==2 and bool(u.udp_trial_proxies())
+        u.need(trial_confirmed(tested,layout.version,uot=uot),tr('Защищённый тест не подтверждён'))
         u.need(digest(candidate)==sha and digest(active)==original,tr('Бинарник изменился во время теста'))
-        progress(tr('Авторизация: активация кандидата…'));admin('activate',*([sha] if layout.version==2 else []))
+        progress(tr('Авторизация: активация кандидата…'))
+        admin('activate-uot' if uot else 'activate',*([sha] if layout.version==2 else []))
         u.need(digest(active)==sha and digest(previous)==original and not candidate.exists(),tr('Активация не подтверждена; проверь состояние'))
         return log.split('\nRun explicitly:')[0]+'\n'+tested.split('\nTo activate:')[0]+tr('\nPASS: новая версия активирована, предыдущая сохранена.')
 

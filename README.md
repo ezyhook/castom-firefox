@@ -188,11 +188,14 @@ update the application, close Firefox, and use **Disconnect network** once
 processes or BPF pins and resets only that profile's stopped failed units.
 
 Updates offers Firefox/runtime and sing-box maintenance. Firefox update requires
-a verified backup. Sing-box staging uses offline checks and a protected gateway
-trial before privileged activation; rollback selects the retained authorized
-binary. A browser profile is not required for the automatic trial. Configured
-proxies receive bounded unprivileged preflight checks before exactly one
-privileged trial; there is no direct fallback or blind retry of an uncertain RPC.
+a verified backup. Sing-box staging uses offline checks and one disposable
+SOCKS and TUN trial before privileged activation. With no UoT profiles,
+the updater can use any working catalogue proxy, even on a fresh install.
+If any non-archived profile opts into UoT v2, the updater selects a SOCKS5
+proxy assigned to such a profile and requires two STUN replies matching
+the HTTPS exit IPv4. Failure blocks the update. The updater never retries
+a failed controller request through another proxy. Rollback restores the
+retained authorized binary and each UoT launch repeats the readiness checks.
 
 ## Experimental audio support (development branch)
 
@@ -241,7 +244,7 @@ real STUN exchanges with the same mapped IPv4 as the SOCKS HTTPS exit.
 No fallback to native UDP, direct egress or silent TCP-only downgrade.
 The result is a startup capability test, not a continuous liveness check
 or proof of the operator's proxy/VPN outbound. HTTP/3 and WebRTC remain
-disabled. Component update and rollback acceptance for UDP is pending.
+disabled. Live component activation and rollback acceptance for UDP is pending.
 
 This is a development candidate, not an accepted stable release. See
 [TUN-ROADMAP.md](TUN-ROADMAP.md) for precise acceptance status.

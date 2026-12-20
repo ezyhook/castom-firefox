@@ -232,7 +232,7 @@ assert not previous.exists()
 def root_action(action,*args):
     if action=='stage':
         assert args==(digest,);candidate.write_bytes((data/'bin'/digest).read_bytes())
-    elif action=='activate':
+    elif action in ('activate','activate-uot'):
         assert args==(digest,);previous.write_bytes(active.read_bytes());active.write_bytes(candidate.read_bytes());candidate.unlink()
     elif action=='rollback':
         assert not args;current=active.read_bytes();active.write_bytes(previous.read_bytes());previous.write_bytes(current)
@@ -254,6 +254,20 @@ with patch.object(u,'RUNTIME',fake),patch.object(u,'controller',return_value=con
     ub.singbox_rollback()
     assert active.read_bytes()==old and previous.read_bytes()==blob
     assert [x.args for x in admin.call_args_list]==[('stage',digest),('activate',digest),('rollback',)]
+    with patch.object(u,'udp_trial_proxies',return_value={'a'*32}):
+        admin.reset_mock()
+        try:ub.singbox_update(None,'1.14.9')
+        except ValueError:pass
+        else:raise AssertionError('TCP-only proof accepted for UDP activation')
+        admin.assert_called_once_with('stage',digest)
+        assert active.read_bytes()==old
+        admin.reset_mock()
+        trial.return_value=u.UOT_TRIAL_PREFIX+'192.0.2.42\nTo activate:\nsudo ...'
+        ub.singbox_update(None,'1.14.9')
+        assert active.read_bytes()==blob and previous.read_bytes()==old
+        ub.singbox_rollback()
+        assert active.read_bytes()==old and previous.read_bytes()==blob
+        assert [x.args for x in admin.call_args_list]==[('stage',digest),('activate-uot',digest),('rollback',)]
 assert u.publish_content(blob,digest)==data/'bin'/digest
 (data/'bin'/digest).write_bytes(b'tampered')
 try:u.publish_content(blob,digest)

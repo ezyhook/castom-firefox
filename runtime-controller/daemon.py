@@ -177,8 +177,13 @@ def validate(req):
         require(set(req) == {'op'}, 'Unexpected fields')
         return op, None
     if op == 'probe-auto':
-        require(set(req) == {'op', 'endpoint'}, 'Unexpected automatic probe fields')
-        endpoint(req['endpoint'])
+        keys = {'op','endpoint'}
+        ep = endpoint(req.get('endpoint'))
+        if 'udp_mode' in req:
+            require(req['udp_mode']=='uot-v2','Invalid automatic UDP trial')
+            udp_policy(req['udp_mode'],'tun',ep['kind'])
+            keys.add('udp_mode')
+        require(set(req) == keys, 'Unexpected automatic probe fields')
         return op, None
     name = safe_name(req.get('name'))
     keys = {'op', 'name'}
@@ -1541,7 +1546,7 @@ class Broker:
         mode='tun' if trial else req.get('network_mode','socks')
         require(mode in ('socks','tun'),'Invalid network mode')
         udp=udp_policy(req.get('udp_mode','off'),mode,endpoint(req['endpoint'])['kind'])
-        require(not trial or udp=='off','Candidate TCP proof cannot enable UDP')
+        require(not trial or udp=='off' or disposable,'UDP trials must be disposable')
         self.reap()
         self.last_verified.pop(name, None)
         idle(name)
@@ -1638,8 +1643,12 @@ class Broker:
                     require(not pin_for(name).exists(), 'Probe BPF pins remain')
                     if ns_exists(name):cmd('ip','netns','delete',ns(name))
                     require(not ns_exists(name), 'Probe namespace still exists')
-                PROOF.write_text(json.dumps({'sha256':trial_hash,'authorization':authorization,'profile':name,'external_ip':ip,'network_modes':['socks','tun'],'time':int(time.time())}))
-                return 'PASS: protected candidate SOCKS and TUN; all required BPF filters; EXTERNAL_IP='+ip
+                proof=dict(sha256=trial_hash,authorization=authorization,profile=name,
+                           external_ip=ip,network_modes=['socks','tun'],time=int(time.time()),
+                           udp_mode=udp,udp_verified=session.get('udp_verified_at_start',False))
+                PROOF.write_text(json.dumps(proof))
+                transport='SOCKS and TUN' if udp=='off' else 'SOCKS and TUN with UoT v2'
+                return f'PASS: protected candidate {transport}; all required BPF filters; EXTERNAL_IP='+ip
             runtime = f'/run/user/{self.uid}'
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
             env['CASTOM_NETWORK_MODE']=mode
@@ -1682,7 +1691,8 @@ class Broker:
         require(gateway is not None, 'No free test gateway port')
         try:
             result = self.start(name, dict(endpoint=ep, gateway=gateway,
-                                dns=_dns.PRESETS['Cloudflare'], ip_mode='ipv4'), trial=True, disposable=True)
+                                dns=_dns.PRESETS['Cloudflare'], ip_mode='ipv4',
+                                udp_mode=req.get('udp_mode','off')), trial=True, disposable=True)
             require(not (RUNS/name).exists() and not pids(name)
                     and not pin_for(name).exists(), 'Incomplete probe cleanup')
             require(not ns_exists(name), 'Probe namespace still exists')

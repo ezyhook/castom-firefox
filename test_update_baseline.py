@@ -182,6 +182,54 @@ assert other.read_bytes()==data
 ''')
 
 
+    def test_udp_trial_uses_only_assigned_proxy_and_never_retries_tcp(self):
+        self.run_case(r'''
+from proxies import Catalogue
+import rpc
+tcp, udp = 'a'*32, 'b'*32
+entries={key:dict(name=key,kind='SOCKS5',host='127.0.0.1',port=port,
+                  auth=False,secret_id=None) for key,port in [(tcp,1096),(udp,1099)]}
+Catalogue().write(entries)
+for name,key,mode in [('control',tcp,'off'),('enabled',udp,'uot-v2')]:
+    path=project/'data/profiles'/name
+    path.mkdir(mode=0o700)
+    config=dict(name=name,timezone='UTC',locale='en_US.UTF-8',browser_language='en-US',
+                gateway_port=1104 if key==tcp else 1105,proxy_id=key,network_mode='tun',udp_mode=mode)
+    file=path/'config.json'
+    file.write_text(json.dumps(config))
+    file.chmod(0o600)
+assert u.udp_trial_proxies()=={udp}
+success=u.UOT_TRIAL_PREFIX+'192.0.2.42'
+with patch.object(u,'proxy_available',return_value=True) as preflight, \
+     patch.object(rpc,'call',return_value=success) as call:
+    assert u.automatic_trial()==success
+    ep=preflight.call_args.args[0]
+    assert ep['port']==1099
+    call.assert_called_once_with('probe-auto',endpoint=ep,udp_mode='uot-v2')
+    for reply in (success.replace(' with UoT v2',''),u.UOT_TRIAL_PREFIX+'unavailable',
+                  ValueError('STUN mismatch')):
+        call.reset_mock()
+        call.side_effect=[reply]
+        try:u.automatic_trial()
+        except ValueError:pass
+        else:raise AssertionError('Missing UDP proof accepted')
+        call.assert_called_once_with('probe-auto',endpoint=ep,udp_mode='uot-v2')
+    call.reset_mock()
+    preflight.reset_mock()
+    preflight.return_value=False
+    try:u.automatic_trial()
+    except ValueError as exc:assert 'UoT' in str(exc)
+    else:raise AssertionError('Unrelated TCP proxy accepted')
+    preflight.assert_called_once_with(ep,timeout=5)
+    call.assert_not_called()
+    entries[udp]['kind']='HTTP'
+    Catalogue().write(entries)
+    try:u.automatic_trial()
+    except ValueError as exc:assert 'SOCKS5' in str(exc)
+    else:raise AssertionError('HTTP proxy accepted')
+    call.assert_not_called()
+''')
+
     def test_automatic_trial_without_profiles(self):
         self.run_case(r'''
 from proxies import Catalogue

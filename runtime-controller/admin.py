@@ -141,13 +141,16 @@ def stage(runtime, record, digest):
 
 
 def authorized_change(runtime, record, action, digest=None):
-    if action == 'activate':
+    if action in ('activate','activate-uot'):
         need(isinstance(digest, str) and runtime.HEX.fullmatch(digest) and digest != record['active'],
              'Expected tested candidate SHA-256')
         data = read_root(CAND, runtime.MAX_BINARY, 0o755)
         proof = json.loads(read_root(PROOF, 4096, 0o600))
+        uot = action == 'activate-uot'
         need(type(proof) is dict and proof.get('sha256') == digest == runtime.sha(data) and
              proof.get('authorization') == runtime.sha(runtime.canonical(record)) and
+             proof.get('udp_mode') == ('uot-v2' if uot else 'off') and
+             proof.get('udp_verified') is uot and
              proof.get('network_modes') == ['socks','tun'],
              'Candidate has not passed the protected trial for this authorization')
         stamp = proof.get('time')
@@ -245,9 +248,9 @@ def caller_uid(env):
 def main():
     need(os.geteuid()==0 and HERE==LIB,'Use the protected administrator via pkexec or sudo')
     uid=caller_uid(os.environ)
-    args=sys.argv[1:];need(args and ((args[0] in ('stage','activate') and len(args)==2) or
+    args=sys.argv[1:];need(args and ((args[0] in ('stage','activate','activate-uot') and len(args)==2) or
                                     (args[0] in ('rollback','status') and len(args)==1)),
-                           'Usage: admin.py stage SHA256 | activate SHA256 | rollback | status')
+                           'Usage: admin.py stage SHA256 | activate SHA256 | activate-uot SHA256 | rollback | status')
     os.umask(0o077)
     runtime=bootstrap()
     with administration_lock():

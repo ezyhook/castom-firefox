@@ -2,9 +2,11 @@
 import errno
 import ipaddress
 import json
+import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -37,6 +39,42 @@ class ManagedUdp(unittest.TestCase):
             with self.assertRaises(ValueError):D.validate(bad)
         bad=dict(request);bad.pop('network_mode')
         with self.assertRaises(ValueError):D.validate(bad)
+
+    def test_only_disposable_probe_accepts_explicit_uot_and_invalidates_failed_proof(self):
+        req=dict(op='probe-auto',endpoint=self.endpoint,udp_mode='uot-v2')
+        self.assertEqual(D.validate(req),('probe-auto',None))
+        for bad in (dict(req,udp_mode='off'),dict(req,udp_mode=True),dict(req,name='demo'),
+                    dict(req,endpoint=dict(self.endpoint,kind='HTTP'))):
+            with self.assertRaises(ValueError):
+                D.validate(bad)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            proof=root/'proof'
+            broker=D.Broker(dict(uid=os.getuid(),project=td))
+            def start(name, request, *, trial, disposable):
+                self.assertTrue(trial and disposable)
+                self.assertFalse(proof.exists())
+                self.assertEqual(request['udp_mode'],'uot-v2')
+                self.assertEqual(request['endpoint'],self.endpoint)
+                self.assertEqual(request['ip_mode'],'ipv4')
+                proof.write_text('fixture')
+                return 'tested'
+            with patch.multiple(D,RUNS=root/'runs',PINROOT=root/'pins',PROOF=proof), \
+                    patch.object(D,'all_idle'),patch.object(D,'listener',return_value=False), \
+                    patch.object(D,'ns_exists',return_value=False),patch.object(D,'pids',return_value=[]) as pids, \
+                    patch.object(broker,'start',side_effect=start) as launch:
+                proof.write_text('stale')
+                self.assertEqual(broker.automatic_probe(req),'tested')
+                self.assertEqual(proof.read_text(),'fixture')
+                pids.return_value=[123]
+                with self.assertRaisesRegex(ValueError,'cleanup'):
+                    broker.automatic_probe(req)
+                self.assertFalse(proof.exists())
+                launch.side_effect=ValueError('STUN mismatch')
+                with self.assertRaisesRegex(ValueError,'STUN mismatch'):
+                    broker.automatic_probe(req)
+                self.assertFalse(proof.exists())
+                self.assertEqual(launch.call_count,3)
 
     def test_capability_is_separate_and_exact(self):
         self.assertEqual(N.start_fields({},{}),{})

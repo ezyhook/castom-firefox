@@ -339,15 +339,34 @@ def proxy_available(ep, *, timeout=5):
     return result.returncode==0 and re.fullmatch(r'[23][0-9]{2}',result.stdout.strip()) is not None
 
 
+UOT_TRIAL_PREFIX = 'PASS: protected candidate SOCKS and TUN with UoT v2; all required BPF filters; EXTERNAL_IP='
+
+
+def udp_trial_proxies():
+    """Only non-archived profiles explicitly using UoT authorize a live UDP test."""
+    paths = ActivePaths(PROJECT)
+    selected = set()
+    for path, name in profile_configs(paths, 'profiles'):
+        config = read_profile_config(path, name)
+        if config.get('udp_mode') == 'uot-v2':
+            selected.add(config['proxy_id'])
+    return selected
+
+
 def automatic_trial():
     """Preflight configured proxies before issuing exactly one protected trial."""
     from proxies import Catalogue
     from endpoint import prepare as prepare_endpoint
     from rpc import call
+    udp = udp_trial_proxies()
     catalogue = Catalogue()
     with catalogue.locked():
         entries = catalogue.read()
         need(entries, 'Configure a proxy before running the protected update test')
+        if udp:
+            need(all(entries.get(key, {}).get('kind') == 'SOCKS5' for key in udp),
+                 'Each UoT profile needs an assigned SOCKS5 proxy')
+            entries = {key: entries[key] for key in udp}
         # Prefer local endpoints, then stable catalogue order. Never use direct egress.
         order = sorted(entries, key=lambda ident: (
             not entries[ident]['host'].startswith('127.'), ident))
@@ -369,6 +388,13 @@ def automatic_trial():
                 continue
             ep = candidate
             break
+        if udp:
+            need(ep is not None, 'No usable SOCKS5 proxy assigned to a UoT profile')
+            result = call('probe-auto', endpoint=ep, udp_mode='uot-v2')
+            need(isinstance(result, str) and result.startswith(UOT_TRIAL_PREFIX),
+                 'Controller did not confirm the UoT v2 candidate test')
+            ipaddress.IPv4Address(result[len(UOT_TRIAL_PREFIX):])
+            return result
         need(ep is not None, 'No usable configured proxy for protected update test; check your proxy catalogue and retry')
         # Do not retry an uncertain privileged RPC result or expose credentials in logs.
         return call('probe-auto',endpoint=ep)
@@ -384,7 +410,8 @@ def trial(name=None):
         need(name is None,'Automatic test does not accept a profile')
         result=automatic_trial()
         with candidate.open('rb') as f:suffix=' '+hashlib.file_digest(f,'sha256').hexdigest()
-        return str(result)+'\nTo activate:\nsudo /usr/bin/python3 -I -B '+admin+' activate'+suffix
+        action='activate-uot' if result.startswith(UOT_TRIAL_PREFIX) else 'activate'
+        return result+'\nTo activate:\nsudo /usr/bin/python3 -I -B '+admin+' '+action+suffix
     need(b.valid_name(name),'Invalid profile name')
     with m.exclusive(name):
         profile=b.read_profile(name); catalogue=Catalogue()

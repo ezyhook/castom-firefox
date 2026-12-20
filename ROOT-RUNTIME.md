@@ -73,11 +73,22 @@ are validated against fixed package and controller inventories.
 The protected administrator remains distinct from application source updates.
 User preparation verifies the official archive and offline configurations,
 then publishes a content-addressed candidate under `data/bin/`. The root helper
-copies only that expected hash into its protected candidate path. A restricted
-gateway trial runs without a browser profile, verifies policy/connectivity and
-writes proof bound to the binary and current authorization after cleanup.
-Activation requires that proof and verifies the retained rollback artifact.
-Rollback swaps already-authorized active/previous hashes.
+copies only that expected hash into its protected candidate path. The updater
+reads the non-archived profile inventory as the desktop user under the update
+guard. When UoT is configured, only assigned UoT SOCKS5 proxies qualify for
+preflight. The updater sends one automatic probe request and starts no browser.
+
+The controller runs the candidate in both gateway and TUN roles. The UoT
+trial adds the link-local denial, worker audits and two STUN checks to the
+protected DNS and HTTPS checks. The disposable trial uses IPv4 and the
+Cloudflare preset. It samples one eligible proxy. Each actual browser launch
+still verifies its own settings. The protected proof binds the tested mode,
+binary digest and current authorization after cleanup. The administrator
+requires matching proof for `activate` (TCP) or `activate-uot` (UoT v2).
+The administrator validates the requested mode against the proof without
+reading user profiles as root. The updater selects the required mode.
+Rollback swaps the already-authorized active and previous hashes so recovery
+remains available if an upstream is offline.
 
 The administrator checks real caller identity, selected unit, absence of
 drop-ins, controller/project binding and idle state. It releases the runtime

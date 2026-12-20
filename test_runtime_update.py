@@ -44,17 +44,33 @@ class RuntimeUpdate(unittest.TestCase):
             for path in (self.project,*self.project.rglob('*')):os.chown(path,self.uid,-1)
         self.record=runtime.build_record(self.project,self.uid,pins,self.a)
         self.unit=admin.unit_for(runtime,self.record,self.code)
-        self.proof={'sha256':self.b,'authorization':runtime.sha(runtime.canonical(self.record)),'time':int(time.time()),'network_modes':['socks','tun']}
+        self.proof={'sha256':self.b,'authorization':runtime.sha(runtime.canonical(self.record)),
+                    'time':int(time.time()),'network_modes':['socks','tun'],
+                    'udp_mode':'off','udp_verified':False}
 
     def write(self,path,data):
         p=self.data/path;p.write_bytes(data);p.chmod(0o600)
         if os.getuid()==0:os.chown(p,self.uid,-1)
         return p
 
-    def activation(self,proof=None):
+    def activation(self,proof=None,action='activate'):
         proof=self.proof if proof is None else proof
         with patch.object(admin,'read_root',side_effect=[self.new,json.dumps(proof).encode()]):
-            return admin.authorized_change(runtime,self.record,'activate',self.b)
+            return admin.authorized_change(runtime,self.record,action,self.b)
+
+    def test_uot_activation_needs_matching_proof_and_preserves_rollback(self):
+        proof=dict(self.proof,udp_mode='uot-v2',udp_verified=True)
+        for bad in (self.proof,dict(proof,udp_verified=1),dict(proof,udp_verified=False),
+                    dict(proof,udp_mode='off'),dict(proof,sha256=self.a),
+                    dict(proof,authorization='0'*64),dict(proof,time=0)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.activation(bad,'activate-uot')
+        with self.assertRaises(ValueError):
+            self.activation(proof)
+        active=self.activation(proof,'activate-uot')
+        self.assertEqual(active,dict(self.record,active=self.b,previous=self.a))
+        restored=admin.authorized_change(runtime,active,'rollback')
+        self.assertEqual(restored,dict(self.record,active=self.a,previous=self.b))
 
     def test_caller_uid_accepts_pkexec_127_compatibility_environment(self):
         for env in ({'PKEXEC_UID':'1000','SUDO_UID':'1000','SUDO_GID':'1000'},
@@ -213,13 +229,26 @@ class RuntimeUpdate(unittest.TestCase):
 
     @unittest.skipUnless(os.getuid()==0,'Root-only protected trial simulation')
     def test_trial_proof_binds_candidate_and_authorization_after_cleanup(self):
+        self.run_trial_fixture()
+
+    def test_disposable_uot_trial_proof_and_missing_readiness(self):
+        # Only the ownership boundary is simulated here. Keep the root test above.
+        original=Path.lstat
+        def metadata(path):
+            st=original(path)
+            if path.name!='sing-box.candidate':return st
+            return os.stat_result((*st[:4],0,*st[5:]))
+        with patch.object(admin,'protected'),patch.object(Path,'lstat',metadata):
+            self.run_trial_fixture(uot=True)
+
+    def run_trial_fixture(self,uot=False):
         folder=self.root/'controller';folder.mkdir()
         for name in runtime.SOURCE_FILES:(folder/name).write_bytes(runtime_stage.source(name).read_bytes())
         ds=importlib.util.spec_from_file_location('cf_runtime_trial_daemon',folder/'daemon.py')
         d=importlib.util.module_from_spec(ds);ds.loader.exec_module(d)
         broker=d.Broker({'uid':self.uid,'project':str(self.project)})
         req=dict(op='probe-update',name='demo',endpoint=dict(kind='SOCKS5',host='127.0.0.1',ip='127.0.0.1',port=1096,credentials=None),gateway=1102,wayland='wayland-0',dns=d._dns.PRESETS['Quad9'],ip_mode='ipv4')
-        with tempfile.TemporaryDirectory(prefix='cf-trial-',dir='/run') as temp:
+        with tempfile.TemporaryDirectory(prefix='cf-trial-',dir=self.root if uot else '/run') as temp:
             root=Path(temp);runs=root/'runs';runs.mkdir();trust=root/'trust.json';trust.write_bytes(runtime.canonical(self.record));candidate=root/'sing-box.candidate';proof=root/'proof';events=[]
             with patch.multiple(admin,CAND=candidate,PROOF=proof):admin.stage(runtime,self.record,self.b)
             self.assertEqual(candidate.stat().st_mode&0o777,0o755)
@@ -233,6 +262,8 @@ class RuntimeUpdate(unittest.TestCase):
                 events.append(part)
                 if part=='dns':
                     self.assertIn(candidate,args)
+                    out=json.loads((runs/name/'gateway.json').read_text())['outbounds'][0]
+                    self.assertEqual(out.get('udp_over_tcp'),{'enabled':True,'version':2} if uot else None)
                     # Mock the mount baseline captured by the real run_unit.
                     broker.launch_regions[name]=set()
             def tun(name,session,target,binary):
@@ -240,6 +271,9 @@ class RuntimeUpdate(unittest.TestCase):
                 self.assertEqual(session['network_mode'],'tun')
                 self.assertEqual(session['external_ip_at_start'],'192.0.2.42')
                 self.assertFalse(proof.exists())
+                if uot:
+                    self.assertEqual(session['udp_mode'],'uot-v2')
+                    if ready:session['udp_verified_at_start']=True
                 events.append('tun-test')
             def remove(name):
                 self.assertFalse(proof.exists());events.append('remove')
@@ -247,14 +281,40 @@ class RuntimeUpdate(unittest.TestCase):
                 shutil.rmtree(runs/name)
             old_umask=os.umask(0o077)
             try:
-                with patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust),patch.object(broker,'reap'),patch.object(d,'idle'),patch.object(d,'all_idle'),patch.object(d,'listener',side_effect=[True,False]),patch.object(d,'ns_exists',return_value=True),patch.object(d,'cmd',side_effect=cmd),patch.object(d,'pin_programs',return_value=(root/'pin',{})),patch.object(d,'verify',return_value='six'),patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit),patch.object(broker,'start_tun',side_effect=tun),patch.object(broker,'wait'),patch.object(d,'state',return_value={'ActiveState':'active'}),patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')),patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove):
-                    self.assertIn('EXTERNAL_IP=192.0.2.42',broker.start('demo',req,trial=True))
+                with patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust), \
+                        patch.object(broker,'reap'), patch.object(d,'idle'), patch.object(d,'all_idle'), \
+                        patch.object(d,'listener',side_effect=lambda port:port==1096), \
+                        patch.object(d,'ns_exists',return_value=False), patch.object(d,'cmd',side_effect=cmd), \
+                        patch.object(d,'pin_programs',return_value=(root/'pin',{})), patch.object(d,'verify',return_value='six'), \
+                        patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit), \
+                        patch.object(broker,'start_tun',side_effect=tun), patch.object(broker,'wait'), \
+                        patch.object(d,'state',return_value={'ActiveState':'active'}), \
+                        patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')), \
+                        patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove), \
+                        patch.object(d,'browser_present',return_value=False):
+                    if uot:
+                        auto=dict(op='probe-auto',endpoint=req['endpoint'],udp_mode='uot-v2')
+                        ready=False
+                        proof.write_text('stale')
+                        with self.assertRaisesRegex(ValueError,'Missing UDP startup proof'):
+                            broker.automatic_probe(auto)
+                        self.assertFalse(proof.exists())
+                        self.assertFalse(list(runs.iterdir()))
+                        self.assertEqual(events[-2:],['stop','remove'])
+                        events.clear()
+                        ready=True
+                        result=broker.automatic_probe(auto)
+                        self.assertIn('with UoT v2',result)
+                    else:
+                        result=broker.start('demo',req,trial=True)
+                    self.assertIn('EXTERNAL_IP=192.0.2.42',result)
             finally:os.umask(old_umask)
             self.assertEqual(events,['dns','relay-host','relay-netns','proxy-test','tun-test','stop','remove'])
             self.assertEqual(proof.stat().st_mode&0o777,0o600)
             self.assertEqual(json.loads(proof.read_bytes())['authorization'],runtime.sha(runtime.canonical(self.record)))
             with patch.multiple(admin,CAND=candidate,PROOF=proof):
-                self.assertEqual(admin.authorized_change(runtime,self.record,'activate',self.b)['active'],self.b)
+                action='activate-uot' if uot else 'activate'
+                self.assertEqual(admin.authorized_change(runtime,self.record,action,self.b)['active'],self.b)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)
