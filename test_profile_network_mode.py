@@ -73,8 +73,13 @@ with patch.object(manage,'validate_target'),patch.object(manage,'idle') as idle:
         assert backend.run(read).returncode!=0
     with patch.dict(os.environ,{'CASTOM_NETWORK_MODE':'tun','CASTOM_UDP_MODE':'uot-v2'}):
         assert backend.run(read).returncode==0
-    assert 'user_pref("media.peerconnection.enabled", false);' in (home/'firefox/user.js').read_text()
-    assert 'user_pref("network.http.http3.enable", false);' in (home/'firefox/user.js').read_text()
+    prefs=(home/'firefox/user.js').read_text()
+    assert 'user_pref("network.proxy.type", 0);' in prefs
+    assert 'user_pref("network.trr.mode", 3);' in prefs
+    assert 'user_pref("network.trr.uri", "https://dns.quad9.net/dns-query");' in prefs
+    assert 'user_pref("network.trr.bootstrapAddr", "9.9.9.9");' in prefs
+    assert 'user_pref("media.peerconnection.enabled", false);' in prefs
+    assert 'user_pref("network.http.http3.enable", false);' in prefs
     args.network_mode='socks'; args.udp_mode=None
     try: manage.edit(profile,args)
     except ValueError: pass
@@ -89,6 +94,38 @@ with patch.object(manage,'validate_target'),patch.object(manage,'idle') as idle:
     manage.edit(profile,args)
     disabled,_=profile.load('tunnel')
     assert 'udp_mode' not in disabled and disabled['network_mode']=='socks'
+''')
+
+    def test_tun_dashboard_reports_fresh_gateway_ipv4_and_active_dns(self):
+        self.python(r'''
+from types import SimpleNamespace
+from unittest.mock import patch
+import backend, dns_probe, manager_shell as shell, profile_dashboard as dashboard
+from dns_settings import PRESETS
+from network_mode import start_order
+
+status=dict(managed=True, browser_present=True, network_mode='tun', gateway=1106,
+            gateway_uid=62001, tun_uid=62002, ip_mode='dual', dns=PRESETS['Quad9'],
+            external_ip_at_start='192.0.2.1', namespace='castom-firefox4-tunnel',
+            services={part:'active' for part in start_order('tun')},
+            bpf='\n'.join(f'{i} {hook} {name}' for i,(hook,name) in enumerate(shell.HOOKS.items(),1)))
+for live in (status, dict(status, udp_mode='uot-v2', udp_verified_at_start=True)):
+    result=SimpleNamespace(stdout='GATEWAY=127.0.0.1:1106 MODE=dual\n192.0.2.2\n',stderr='',returncode=0)
+    with patch.object(shell,'read_json',return_value=live), \
+            patch.object(backend,'run',return_value=result) as run, \
+            patch.object(dns_probe,'probe',return_value='OK') as probe:
+        rows,_=dashboard.network_check(backend,'tunnel')
+        run.assert_called_once_with(['/usr/bin/bash',backend.HERE/'check-ip-mode.sh','tunnel'],timeout=85)
+        probe.assert_called_once_with('tunnel',live['dns'])
+        values=dict(rows)
+        assert values[dashboard.tr('Внешний IPv4 (тест)')]=='192.0.2.2'
+        assert values[dashboard.tr('DNS активного шлюза')]=='dns.quad9.net (9.9.9.9)'
+        assert values[dashboard.tr('Проверяемый транспорт')].startswith('SOCKS gateway')
+        # A failed request must never substitute the startup address.
+        result.returncode=1
+        result.stdout='GATEWAY=127.0.0.1:1106 MODE=dual\n'
+        rows,_=dashboard.network_check(backend,'tunnel')
+        assert dict(rows)[dashboard.tr('Внешний IPv4 (тест)')]=='—'
 ''')
 
     def test_profile_edits_and_legacy_launcher_gate(self):
