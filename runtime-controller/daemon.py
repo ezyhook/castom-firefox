@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-user, local privileged broker. Never import or execute user code as root."""
 import json
+import errno
 import fcntl
 import hashlib
 import contextlib
@@ -768,6 +769,31 @@ TUN_STUN_HOST = 'stun.cloudflare.com'
 TUN_STUN_PORT = 3478
 STUN_COOKIE = 0x2112a442
 TUN_CAPS = 1 << 12
+# sing-tun can write non-global unicast packets back before UDP routing.
+# Reject IPv4 link-local UDP inside the profile namespace before tun0.
+LINK_LOCAL_RULE = ('priority','1','to','169.254.0.0/16','ipproto','udp','prohibit')
+
+
+def check_link_local_rule(rules):
+    require(type(rules) is list and len(rules)>=2 and
+            all(type(row) is dict and type(row.get('priority')) is int for row in rules),
+            'Invalid IPv4 policy rules')
+    local,guard=rules[:2]
+    require(local.get('table') in ('local','255',255) and local.get('src')=='all'
+            and local['priority']==0 and set(local)<={'priority','src','table','protocol'}
+            and all(row['priority']>1 for row in rules[2:]),
+            'Unexpected rule ahead of the link-local UDP guard')
+    require(guard.get('ipproto') in ('udp','17',17) and
+            {k:v for k,v in guard.items() if k not in ('protocol','ipproto')} ==
+            dict(priority=1,src='all',dst='169.254.0.0',dstlen=16,action='prohibit'),
+            'Missing or modified link-local UDP guard')
+
+
+def verify_link_local_denial():
+    # UDP connect does a route lookup without transmitting a datagram.
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        require(sock.connect_ex(('169.254.1.42',19042))==errno.EACCES,
+                'Expected kernel refusal of link-local UDP')
 
 
 def tun_config(dns, mode, udp='off'):
@@ -1142,6 +1168,7 @@ def stun_mapped_ipv4(packet, transaction):
 
 def tun_udp_readiness_probe(expected_net):
     verify_probe_identity(expected_net)
+    verify_link_local_denial()
     address=ipaddress.IPv4Address(tun_dns_address(host=TUN_STUN_HOST))
     require(public_ipv4(address),'Unexpected STUN target')
     import secrets
@@ -1333,6 +1360,8 @@ class Broker:
                                 self.project,record['regions'],digest,binary=binary)
         record.update(invocation=invocation,uid=uid)
         self.tun_sessions[name]=record
+        if udp=='uot-v2':
+            cmd('ip','-4','-n',ns(name),'rule','add',*LINK_LOCAL_RULE)
         for family in ['-4']+(['-6'] if session['ip_mode']=='dual' else []):
             cmd('ip',family,'-n',ns(name),'route','add','default','dev',TUN_INTERFACE)
         self.verify_tun(name,session,gateway_uid)
@@ -1361,6 +1390,8 @@ class Broker:
         for part in BASE_NETWORK:
             require(state(name,part)['ActiveState']=='active','TUN relay or gateway lost: '+part)
         verify_tun_topology(name,session['ip_mode'])
+        if record.get('udp_mode')=='uot-v2':
+            check_link_local_rule(json.loads(cmd('ip','-j','-4','-n',ns(name),'rule','show').stdout))
         identity,uid=verify_tun_process(name,self.uid,gateway_uid,record['net'],self.home,
                   self.project,record['regions'],record['digest'],record['invocation'],record['binary'])
         require(identity==record['invocation'] and uid==record['uid'],'TUN worker identity changed')

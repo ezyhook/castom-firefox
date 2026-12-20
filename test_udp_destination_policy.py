@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import socket
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,58 @@ ROOT = Path(__file__).resolve().parent
 
 
 class DestinationPolicy(unittest.TestCase):
+    def test_candidate_rule_is_namespace_only_and_preserves_tcp(self):
+        rules = [dict(priority=0, src='all', table='local'),
+                 dict(priority=1, src='all', dst='169.254.0.0', dstlen=16,
+                      ipproto='udp', action='prohibit'),
+                 dict(priority=32766, src='all', table='main')]
+        fixture = Mock()
+        fixture.IP = '/usr/bin/ip'
+        fixture.output.side_effect = [json.dumps(rules), '[{"dev":"tun0"}]']
+        with tempfile.TemporaryDirectory() as tmp:
+            policy.install_rule(fixture, 'fixture', policy.candidate_rules(tmp))
+        fixture.run.assert_called_once_with('/usr/bin/ip', '-4', '-n', 'fixture',
+                                            'rule', 'add', *D.LINK_LOCAL_RULE, root=True)
+        self.assertEqual(fixture.output.call_args.args[-2:], ('ipproto', 'tcp'))
+        for change in (dict(dstlen=32), dict(ipproto='tcp'), dict(action='blackhole'),
+                       dict(dport=19042), dict(priority=2), {'not': None}):
+            with self.assertRaises(ValueError):
+                D.check_link_local_rule([rules[0], dict(rules[1], **change), rules[2]])
+        for bad in ([], rules[:1], [rules[0], *rules], rules + rules[1:]):
+            with self.assertRaises(ValueError):
+                D.check_link_local_rule(bad)
+
+    def test_kernel_guard_requires_both_errors_and_quiet_outbound(self):
+        with patch.object(socket, 'socket') as make, patch.object(policy.select, 'select') as ready:
+            sock = make.return_value.__enter__.return_value
+            ready.return_value = ([], [], [])
+            sock.connect_ex.return_value = errno.EACCES
+            sock.sendto.side_effect = PermissionError(errno.EACCES, 'fixture')
+            policy.kernel_denial(Mock())
+            sock.connect_ex.assert_called_once_with(('169.254.1.42', 19042))
+            self.assertEqual(sock.sendto.call_args.args[1], ('169.254.1.42', 19042))
+            ready.return_value = ([Mock()], [], [])
+            with self.assertRaisesRegex(ValueError, 'Outbound'):
+                policy.kernel_denial(Mock())
+            sock.sendto.side_effect = None
+            with self.assertRaisesRegex(ValueError, 'unexpectedly succeeded'):
+                policy.kernel_denial(Mock())
+            sock.connect_ex.return_value = 0
+            with self.assertRaisesRegex(ValueError, 'connect'):
+                policy.kernel_denial(Mock())
+
+    def test_only_link_local_client_uses_kernel_guard(self):
+        for role in ('client', 'gateway'):
+            links = [(1, 'lo')] + ([(2, 'tun0')] if role == 'client' else [])
+            with patch.object(policy, 'verify_identity'), patch.object(socket, 'if_nameindex', return_value=links), \
+                    patch.object(socket, 'socket'), patch.object(policy, 'kernel_denial') as kernel, \
+                    patch.object(policy, 'sample') as sample:
+                self.assertEqual(policy.exercise('net:[100]', role, guarded=True), [])
+            self.assertEqual(kernel.call_count, int(role == 'client'))
+            self.assertEqual(kernel.call_count + sample.call_count, len(policy.cases(role)) + 2)
+            self.assertEqual(any(c.args[2] == policy.LINK_LOCAL for c in sample.call_args_list),
+                             role == 'gateway')
+
     def test_controller_configs_and_off_default(self):
         with patch.object(D, 'LIB', ROOT / 'payload/system/controller'):
             configs = dict(policy.configs(vars(D)))
@@ -103,7 +156,7 @@ class DestinationPolicy(unittest.TestCase):
         output = io.StringIO()
         with patch.object(lab, 'Lab', return_value=instance), patch.object(lab, 'wait'), \
                 patch.object(lab, 'verified_binary', return_value='digest') as binary, \
-                patch.object(policy, 'launch_tun'), patch.object(policy.runpy, 'run_path', return_value=vars(D)), \
+                patch.object(policy, 'launch_tun'), patch.object(policy.runpy, 'run_path', return_value={k:v for k,v in vars(D).items() if k != 'LINK_LOCAL_RULE'}), \
                 patch.object(D, 'LIB', ROOT / 'payload/system/controller'), patch.object(lab, 'run', side_effect=run), \
                 redirect_stdout(output), redirect_stderr(output), self.assertRaises(SystemExit) as result:
             instance.proxy.return_value = 'fixture.service'
@@ -199,7 +252,7 @@ class DestinationPolicy(unittest.TestCase):
         instance.created = {'client': 'net:[101]'}
         with patch.object(lab, 'Lab', return_value=instance), patch.object(
                 lab, 'verified_binary'), patch.object(policy, 'launch_tun'), patch.object(
-                policy.runpy, 'run_path', return_value=vars(D)), patch.object(
+                policy.runpy, 'run_path', return_value={k:v for k,v in vars(D).items() if k != 'LINK_LOCAL_RULE'}), patch.object(
                 D, 'LIB', ROOT / 'payload/system/controller'), patch.object(lab, 'run') as command:
             command.return_value.returncode = 1
             command.return_value.stderr = 'probe failed'

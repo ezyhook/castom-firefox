@@ -1,4 +1,5 @@
 """Managed UDP capability, route policy and startup proof without host changes."""
+import errno
 import ipaddress
 import json
 from pathlib import Path
@@ -192,14 +193,27 @@ class ManagedUdp(unittest.TestCase):
 
     def test_stun_probe_uses_two_datagrams_and_only_numeric_destination(self):
         sock=Mock();sock.__enter__=Mock(return_value=sock);sock.__exit__=Mock()
+        sock.connect_ex.return_value=errno.EACCES
         sock.recv.side_effect=lambda n:self.answer(sock.sendall.call_args.args[0][8:20])
         with patch.object(D,'verify_probe_identity') as verify,              patch.object(D,'tun_dns_address',return_value='8.8.4.4') as dns,              patch.object(D.socket,'socket',return_value=sock),              patch('secrets.token_bytes',side_effect=[b'a'*12,b'b'*12]):
             self.assertEqual(D.tun_udp_readiness_probe('net:[789]'),{'stun':['8.8.8.8']*2})
         verify.assert_called_once_with('net:[789]')
         dns.assert_called_once_with(host=D.TUN_STUN_HOST)
+        sock.connect_ex.assert_called_once_with(('169.254.1.42',19042))
         sock.connect.assert_called_once_with(('8.8.4.4',3478))
         self.assertEqual(sock.sendall.call_count,2)
         self.assertNotEqual(sock.sendall.call_args_list[0],sock.sendall.call_args_list[1])
+
+    def test_link_local_guard_fails_before_network_probes(self):
+        for code in (0, errno.ENETUNREACH, errno.ECONNREFUSED):
+            with patch.object(D,'verify_probe_identity'), patch.object(D.socket,'socket') as make, \
+                    patch.object(D,'tun_dns_address') as dns:
+                sock = make.return_value.__enter__.return_value
+                sock.connect_ex.return_value = code
+                with self.assertRaisesRegex(ValueError, 'kernel refusal'):
+                    D.tun_udp_readiness_probe('net:[789]')
+                dns.assert_not_called()
+                sock.sendall.assert_not_called()
 
     def test_dns_chain_only_accepts_reachable_a(self):
         sock=Mock();sock.__enter__=Mock(return_value=sock);sock.__exit__=Mock()

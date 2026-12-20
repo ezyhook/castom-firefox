@@ -230,8 +230,13 @@ The TUN worker and host gateway carry UDP inside the existing TCP/Unix
 relay chain. The host gateway remains strictly confined by its fixed
 TCP endpoint BPF policy. Public numeric IPv4 UDP is allowed; local,
 special-purpose and multicast targets, IPv6 UDP and external DNS/DoT,
-mDNS and LLMNR UDP ports are rejected. Port 53 in TUN is intercepted
-for protected DoH. Before launching Firefox, the controller verifies two
+mDNS and LLMNR UDP ports are rejected. On this branch, UoT profiles
+also require an IPv4 policy rule in their own namespace. Linux prohibits
+UDP to 169.254.0.0/16 before it enters the TUN stack, including port 53.
+The controller checks for an explicit permission error at startup and
+audits the rule while the profile runs. This requires iproute2 and kernel
+support for the UDP protocol selector. Other port 53 traffic entering
+TUN is intercepted for protected DoH. Before launching Firefox, the controller verifies two
 real STUN exchanges with the same mapped IPv4 as the SOCKS HTTPS exit.
 No fallback to native UDP, direct egress or silent TCP-only downgrade.
 The result is a startup capability test, not a continuous liveness check

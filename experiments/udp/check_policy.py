@@ -27,6 +27,8 @@ DENIED = ('10.0.0.42', '172.16.0.42', '192.168.0.42', '100.64.0.42',
           '169.254.1.42', '192.0.2.42', '198.18.0.42', '2001:db8::42',
           '2606:4700:4700::1111')
 CONTROLLER = '/var/cache/castom-firefoxd/trusted/controller/daemon.py'
+LINK_LOCAL = '169.254.1.42'
+RULE = ('priority', '1', 'to', '169.254.0.0/16', 'ipproto', 'udp', 'prohibit')
 
 
 class QuietProbe(ValueError):
@@ -122,7 +124,21 @@ def sample(listener, role, address, port, allowed):
                 raise QuietProbe(f'{exc}, {detail}, no outbound connection observed') from None
 
 
-def exercise(identity, role):
+def kernel_denial(listener):
+    target = (LINK_LOCAL, PORT)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        require(sock.connect_ex(target) == errno.EACCES, 'Expected EACCES on link-local UDP connect')
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.sendto(secrets.token_bytes(32), target)
+        except OSError as exc:
+            require(exc.errno == errno.EACCES, 'Wrong error on link-local UDP sendto')
+        else:
+            raise ValueError('Link-local UDP sendto unexpectedly succeeded')
+    require(not select.select([listener], [], [], .10)[0], 'Outbound connection during kernel denial')
+
+
+def exercise(identity, role, guarded=False):
     verify_identity(identity)
     require(role in ('client', 'gateway'), 'Unknown lab role')
     links = {'lo', 'tun0'} if role == 'client' else {'lo'}
@@ -134,6 +150,9 @@ def exercise(identity, role):
         listener.settimeout(5)
         sample(listener, role, PUBLIC, PORT, True)
         for ip, port in cases(role):
+            if guarded and role == 'client' and ip == LINK_LOCAL:
+                kernel_denial(listener)
+                continue
             try:
                 sample(listener, role, ip, port, False)
             except QuietProbe as exc:
@@ -228,7 +247,7 @@ def check_defaults(profile, ping):
                 'Unexpected default profile UDP fields')
 
 
-def live(project):
+def live(project, candidate=False):
     require(os.getuid() and os.geteuid(), 'Run as the desktop user after sudo -v')
     core = project / 'app/core'
     sys.path.insert(0, str(core))
@@ -238,17 +257,46 @@ def live(project):
         from rpc import call
         check_defaults(profile, call('ping'))
         print('PASS: installed profile and launch defaults omit UDP opt-in', flush=True)
-        run_lab(project)
+        run_lab(project, candidate)
 
 
-def run_lab(project):
+def candidate_rules(tmp):
+    # Import the checkout as the desktop user, just as in the source tests.
+    # Only the rule validator is used. The lab's privileged argv is fixed here.
+    root = HERE.parents[2]
+    for path in (root / 'runtime-controller/daemon.py', root / 'payload/system/controller/dns_settings.py'):
+        (Path(tmp) / path.name).write_bytes(path.read_bytes())
+    return runpy.run_path(str(Path(tmp) / 'daemon.py'))
+
+
+def install_rule(lab, namespace, source):
+    require(source.get('LINK_LOCAL_RULE') == RULE, 'Lab and controller link-local rules differ')
+    lab.run(lab.IP, '-4', '-n', namespace, 'rule', 'add', *RULE, root=True)
+    rows = json.loads(lab.output(lab.IP, '-j', '-4', '-n', namespace, 'rule', 'show', root=True))
+    try:
+        source['check_link_local_rule'](rows)
+    except ValueError as exc:
+        raise ValueError(f'{exc} in disposable namespace: {rows[:2]}') from None
+    tcp = json.loads(lab.output(lab.IP, '-j', '-4', '-n', namespace,
+                                'route', 'get', LINK_LOCAL, 'ipproto', 'tcp', root=True))
+    require(len(tcp) == 1 and tcp[0].get('dev') == 'tun0', 'TCP route changed by UDP guard')
+
+
+def run_lab(project, candidate=False):
     import live_uot_lab as lab
     digest = lab.verified_binary(project)
     instance = lab.Lab()
     incomplete = 0
     print('Disposable policy lab:', instance.prefix, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
-        for role, config in configs(runpy.run_path(CONTROLLER)):
+        installed = runpy.run_path(CONTROLLER)
+        source = candidate_rules(tmp) if candidate else installed
+        guarded = 'LINK_LOCAL_RULE' in source
+        require(not candidate or guarded, 'Candidate guard is missing')
+        if guarded:
+            print('Link-local UDP guard:', 'checkout candidate' if candidate else 'installed controller',
+                  flush=True)
+        for role, config in configs(installed):
             path = Path(tmp) / (role + '.json')
             path.write_text(json.dumps(config))
             path.chmod(0o600)
@@ -262,6 +310,8 @@ def run_lab(project):
                 unit = instance.proxy(role)
                 if role == 'client':
                     launch_tun(lab, instance, unit)
+                    if guarded:
+                        install_rule(lab, instance.names[role], source)
                 else:
                     lab.wait(lambda: instance.listener(role, INBOUND))
                 instance.topology(role, tun=role == 'client')
@@ -269,12 +319,16 @@ def run_lab(project):
                                  '--reuid='+str(os.getuid()), '--regid='+str(os.getgid()),
                                  '--clear-groups', '--inh-caps=-all', '--ambient-caps=-all',
                                  '--bounding-set=-all', '--no-new-privs', '/usr/bin/python3',
-                                 '-I', '-B', HERE, '--child', instance.created[role], role,
+                                 '-I', '-B', HERE, '--guarded-child' if guarded and role == 'client' else '--child',
+                                 instance.created[role], role,
                                  root=True, check=False, timeout=90)
                 require(result.returncode == 0, role + ' failed: ' + result.stderr.strip())
                 instance.topology(role, tun=role == 'client')
                 instance.verify_process(role, unit, tun=role == 'client')
                 incomplete += report(role, result.stdout, lab, unit)
+                if guarded and role == 'client':
+                    print('PASS: link-local UDP connect and sendto returned EACCES, TCP route preserved',
+                          flush=True)
         finally:
             instance.cleanup()
     require(lab.verified_binary(project) == digest, 'Managed binary changed during lab')
@@ -287,11 +341,14 @@ def run_lab(project):
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv) == 4 and sys.argv[1] == '--child':
-            print(json.dumps(exercise(*sys.argv[2:])))
+        if len(sys.argv) == 4 and sys.argv[1] in ('--child', '--guarded-child'):
+            print(json.dumps(exercise(*sys.argv[2:], guarded=sys.argv[1] == '--guarded-child')))
         else:
             parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
             parser.add_argument('project', type=Path)
-            live(parser.parse_args().project.resolve())
+            parser.add_argument('--candidate-link-local', action='store_true',
+                                help='Test the checkout guard in the disposable TUN namespace before upgrading')
+            args = parser.parse_args()
+            live(args.project.resolve(), args.candidate_link_local)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f'FAIL: {error}')

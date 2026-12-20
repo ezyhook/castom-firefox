@@ -76,7 +76,7 @@ class ManagedTun(unittest.TestCase):
                      patch.object(D,'protected_roots',return_value={'home'}),patch.object(D,'mount_table',return_value=[]), \
                      patch.object(D,'private_regions',return_value={'region'}), \
                      patch.object(D,'tun_properties',return_value=([],[str(D.BIN)])), \
-                     patch.object(D,'cmd',return_value=SimpleNamespace(stdout='')),patch.object(self.broker,'wait'), \
+                     patch.object(D,'cmd',return_value=SimpleNamespace(stdout='')) as command,patch.object(self.broker,'wait'), \
                      patch.object(self.broker,'verify_gateway',return_value=('six',62002)), \
                      patch.object(D,'verify_tun_process',return_value=((123,'b'*32),62001)), \
                      patch.object(self.broker,'verify_tun'), \
@@ -92,6 +92,9 @@ class ManagedTun(unittest.TestCase):
                         self.assertIs(session['udp_verified_at_start'],True)
                         self.assertFalse((self.run/'tun.json').exists())
                 self.assertEqual(events,['tcp','udp'])
+                self.assertEqual(command.call_args_list[1].args,
+                                 ('ip','-4','-n',D.ns('demo'),'rule','add',*D.LINK_LOCAL_RULE))
+                self.assertEqual(command.call_args_list[2].args[4:6],('route','add'))
                 self.assertEqual(self.broker.tun_sessions['demo']['udp_mode'],'uot-v2')
 
     def test_audit_worker_loss_stops_entire_network(self):
@@ -103,6 +106,19 @@ class ManagedTun(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'network stopped'):
                     self.broker.verify_network('demo',dict(self.session,network_mode=mode))
                 stop.assert_called_once_with('demo')
+
+    def test_removed_link_local_rule_stops_udp_network(self):
+        session=dict(self.session,udp_mode='uot-v2',udp_verified_at_start=True)
+        self.broker.tun_sessions['demo']=dict(net='net:[789]',gateway_uid=62002,udp_mode='uot-v2')
+        with patch.object(self.broker,'verify_gateway',return_value=('six',62002)), \
+                patch.object(D,'namespace_identity',return_value='net:[789]'), \
+                patch.object(D,'state',return_value={'ActiveState':'active'}), \
+                patch.object(D,'verify_tun_topology'), patch.object(self.broker,'stop_network') as stop, \
+                patch.object(D,'cmd',return_value=SimpleNamespace(stdout='[]')) as command:
+            with self.assertRaisesRegex(ValueError,'network stopped'):
+                self.broker.verify_network('demo',session)
+            command.assert_called_once_with('ip','-j','-4','-n',D.ns('demo'),'rule','show')
+            stop.assert_called_once_with('demo')
 
     def test_audit_compares_record_and_namespace_routes(self):
         record=dict(net='net:[789]',regions={'region'},digest='c'*64,invocation=(123,'b'*32),
