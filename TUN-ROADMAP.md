@@ -27,30 +27,37 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults, 15/15 isolated gateway and 11/12 TUN denials verified | IPv4 link-local UDP guard, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway) | Controller upgrade and managed guard audit, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Verify the kernel link-local UDP guard.
-Check the UDP guard in the disposable lab before upgrading the controller.
-Use the updated checkout as the desktop user with the existing controller.
-Browsers can stay open. The proxy panel is optional.
+**Immediate next action** — Upgrade and verify the managed link-local rule.
+Close Manager and all managed Firefox sessions. Run as the desktop user
+from the updated development checkout. Keep the installation separate
+from the checkout. Use the existing installation path.
 
 ```bash
-git rev-parse --short HEAD
-/var/cache/castom-firefoxd/trusted/bin/sing-box version | sed -n '1p'
+ROOT="$HOME/main/castom_firefox/rc4"
 sudo -v &&
-python3 -I -B experiments/udp/check_policy.py "$HOME/main/castom_firefox/rc4" --candidate-link-local
+bash install.sh --upgrade --project "$ROOT" &&
+bash install.sh --check --project "$ROOT"
 ```
 
-This uses the installed configurations and protected binary with the
-candidate policy rule in the temporary client namespace only. It checks
-the rule order, a TCP route lookup via tun0, and explicit EACCES for
-link-local UDP connect and sendto. The other 11 TUN cases and all 15
-gateway cases retain the previous criteria and public IPv4 controls.
-An incomplete probe stays inconclusive. Confirm cleanup and the binary
-digest. A pass here still requires a separate managed upgrade, launch
-and audit on Ubuntu. No host routing table changes are needed.
+Confirm `tun-managed-v1-udp-link-local`, active and enabled. Start both
+upstream proxies and open `udp-test` and `release-test` with Manager.
+Close Manager while leaving the browsers open. Its status polling can
+postpone the controller's periodic checks. Run the following from the
+same checkout.
+
+```bash
+sudo -v &&
+python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test --check-link-local
+```
+
+This checks the installed controller against the checkout, the scoped
+rule and UDP connect denial, TCP routes, a fresh periodic audit for each
+session and live transport. The managed probe sends no link-local data.
+Keep browser DNS acceptance and UDP component promotion/rollback separate.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -746,9 +753,28 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   UDP-off sessions retain their prior routing. The previous controller
   revision remains recognized. All 38 current suites completed with
   339 tests passed and 7 privileged tests skipped.
-- [ ] Confirm the candidate rule and both full matrices in the isolated
-  Ubuntu lab, then verify the upgraded controller on managed UoT startup.
-  Keep the original timeout separate from the new kernel rejection.
+- [x] Ubuntu isolated candidate guard, 2026-12-21, diagnostic checkout
+  [0e5f0f8](https://github.com/ezyhook/castom-firefox/commit/0e5f0f888a16ac57fed6da729b278e6ee667dfe0).
+  The maintainer reported sing-box 1.14.9, kernel 7.0.0-48-generic,
+  iproute2 6.19.0 and libbpf 1.6.3. The disposable namespace with
+  `--candidate-link-local` passed 12/12 TUN and 15/15 gateway denials
+  with public IPv4 controls. Both UDP connect and sendto returned
+  EACCES for 169.254.1.42. The TCP route stayed on tun0. Defaults,
+  configured rejection, cleanup and unchanged binary digest passed.
+  [sing-box 1.14.9](https://github.com/SagerNet/sing-box/blob/v1.14.9/go.mod#L58)
+  selects [sing-tun 9920e84](https://github.com/SagerNet/sing-tun/blob/9920e8469dfcd801b16c6f91c22d8c06df0d6556/stack_gvisor_filter.go#L71-L75)
+  with the same early writeback path. The earlier unguarded timeout
+  remains distinct from this verified kernel denial.
+- [x] Managed guard diagnostic [f6efee6](https://github.com/ezyhook/castom-firefox/commit/f6efee6063239a6c81b8bb11e38f482f30398328),
+  2026-12-21. All 38 current suites completed with 344 tests passed
+  and 7 privileged tests skipped. Three additional simulations with
+  the ae1fab7 payload and previous UDP controller passed upgrade,
+  service failure rollback and interrupted publication recovery.
+  The legacy Firefox update harness passed after refreshing the local
+  test copy from GitHub. Legacy Flatpak migration tests could not run
+  successfully here because /usr/bin/rsync was missing.
+- [ ] Verify the actual controller upgrade and both managed sessions on
+  Ubuntu, including fresh periodic audits, BPF hooks, DNS, HTTPS and STUN.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
