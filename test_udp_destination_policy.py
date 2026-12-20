@@ -1,0 +1,143 @@
+"""Offline and loopback tests for the disposable destination policy check."""
+from concurrent.futures import ThreadPoolExecutor
+import errno
+import ipaddress
+from pathlib import Path
+import runpy
+import socket
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+from experiments.udp import check_policy as policy
+from test_mount_aliases import D
+import live_uot_lab as lab
+
+ROOT = Path(__file__).resolve().parent
+
+
+class DestinationPolicy(unittest.TestCase):
+    def test_controller_configs_and_off_default(self):
+        with patch.object(D, 'LIB', ROOT / 'payload/system/controller'):
+            configs = dict(policy.configs(vars(D)))
+            self.assertEqual(configs['client'], D.tun_config(D._dns.PRESETS['Cloudflare'], 'dual', 'uot-v2'))
+            gateway = configs['gateway']
+            self.assertEqual(gateway['inbounds'][0]['listen_port'], policy.INBOUND)
+            self.assertEqual(gateway['outbounds'][0]['server_port'], policy.PEER)
+            self.assertEqual(gateway['route']['rules'][:5], D.udp_rules('firefox-in', 'upstream'))
+            with patch.object(D, 'tun_config', return_value=configs['client']):
+                with self.assertRaisesRegex(ValueError, 'default UDP policy'):
+                    list(policy.configs(vars(D)))
+
+    def test_profile_defaults(self):
+        with patch.object(sys, 'path', [str(ROOT / 'payload/app/core'), *sys.path]):
+            profile = runpy.run_path(str(ROOT / 'payload/app/core/profile.py'))
+        ping = dict(network_contract=1, network_modes=['socks', 'tun'],
+                    udp_contract=1, udp_modes=['off', 'uot-v2'])
+        policy.check_defaults(profile, ping)
+        with patch.dict(profile, mode_args=lambda args: dict(network_mode='tun', udp_mode='uot-v2')):
+            with self.assertRaisesRegex(ValueError, 'default profile'):
+                policy.check_defaults(profile, ping)
+
+    def test_targets_and_positive_controls(self):
+        for role, count in (('client', 12), ('gateway', 15)):
+            matrix = policy.cases(role)
+            self.assertEqual(len(set(matrix)), count)
+            self.assertNotIn((policy.PUBLIC, policy.PORT), matrix)
+            self.assertEqual((policy.PUBLIC, 53) in matrix, role == 'gateway')
+            self.assertTrue(all((policy.PUBLIC, port) in matrix for port in (853, 5353, 5355)))
+            self.assertTrue(any(ipaddress.ip_address(ip).version == 6 for ip, _ in matrix))
+            links = [(1, 'lo')] + ([(2, 'tun0')] if role == 'client' else [])
+            with patch.object(policy, 'verify_identity') as verify, patch.object(
+                    socket, 'if_nameindex', return_value=links), patch.object(
+                    socket, 'socket'), patch.object(policy, 'sample') as sample:
+                policy.exercise('net:[100]', role)
+            verify.assert_called_once_with('net:[100]')
+            calls = [c.args[2:] for c in sample.call_args_list]
+            positive = (policy.PUBLIC, policy.PORT, True)
+            self.assertEqual(calls, [positive] + [(ip, port, False) for ip, port in matrix] + [positive])
+
+    def test_no_packets_on_unexpected_interface(self):
+        with patch.object(policy, 'verify_identity'), patch.object(
+                socket, 'if_nameindex', return_value=[(1, 'lo'), (2, 'eth0')]), patch.object(
+                policy, 'sample') as sample:
+            with self.assertRaisesRegex(ValueError, 'interfaces'):
+                policy.exercise('net:[100]', 'gateway')
+            sample.assert_not_called()
+
+    def test_denial_requires_explicit_error_and_quiet_listener(self):
+        listener, sock = Mock(), Mock()
+        sock.recv.side_effect = ConnectionRefusedError(errno.ECONNREFUSED, 'rejected')
+        for first, later, passes in (([sock], [], True), ([], [], False),
+                                     ([listener, sock], [], False), ([sock], [listener], False)):
+            with patch.object(policy.select, 'select', side_effect=[(first, [], []), (later, [], [])]):
+                if passes:
+                    policy.expect_denial(listener, sock, 'client', 'fixture')
+                else:
+                    with self.assertRaises(ValueError):
+                        policy.expect_denial(listener, sock, 'client', 'fixture')
+        sock.recv.side_effect = None
+        sock.recv.return_value = b'x'
+        with patch.object(policy.select, 'select', return_value=([sock], [], [])):
+            with self.assertRaisesRegex(ValueError, 'unexpected reply'):
+                policy.expect_denial(listener, sock, 'gateway', 'fixture')
+
+    def test_gateway_frame_and_loopback_observer(self):
+        with socket.socket() as listener, socket.socket() as gateway:
+            for server in (listener, gateway):
+                server.bind((policy.LOCAL, 0))
+                server.listen()
+                server.settimeout(3)
+
+            def peer(positive):
+                with gateway.accept()[0] as conn:
+                    stream = policy.Stream(conn, seconds=3)
+                    self.assertEqual(stream.recv(3), b'\x05\x01\x00')
+                    stream.send(b'\x05\x00')
+                    request = b'\x05\x01\x00' + policy.domain_address(policy.MAGIC, 0)
+                    self.assertEqual(stream.recv(len(request)), request)
+                    stream.send(b'\x05\x00\x00\x01' + bytes(6))
+                    ip = ipaddress.ip_address(policy.PUBLIC if positive else '2001:db8::42')
+                    expected = bytes([1, 1 if positive else 4]) + ip.packed + policy.PORT.to_bytes(2, 'big')
+                    self.assertEqual(stream.recv(len(expected)), expected)
+                    self.assertEqual(stream.recv(2), b'\x00\x20')
+                    stream.recv(32)
+                    if positive:
+                        with socket.create_connection(listener.getsockname(), timeout=3) as out:
+                            out.sendall(b'\x05\x01\x00')
+                            self.assertEqual(policy.Stream(out).recv(2), b'\x05\x00')
+                            out.sendall(request)
+
+            with patch.object(policy, 'INBOUND', gateway.getsockname()[1]), ThreadPoolExecutor(1) as pool:
+                for allowed in (True, False, True):
+                    future = pool.submit(peer, allowed)
+                    policy.sample(listener, 'gateway', policy.PUBLIC if allowed else '2001:db8::42',
+                                  policy.PORT, allowed)
+                    future.result(timeout=4)
+
+    def test_lab_cleanup_even_on_probe_error(self):
+        instance = Mock(configs={}, names={"client": "cf-fixture-client"})
+        instance.created = {'client': 'net:[101]'}
+        with patch.object(lab, 'Lab', return_value=instance), patch.object(
+                lab, 'verified_binary'), patch.object(policy, 'launch_tun'), patch.object(
+                policy.runpy, 'run_path', return_value=vars(D)), patch.object(
+                D, 'LIB', ROOT / 'payload/system/controller'), patch.object(lab, 'run') as command:
+            command.return_value.returncode = 1
+            command.return_value.stderr = 'probe failed'
+            with self.assertRaisesRegex(ValueError, 'probe failed'):
+                policy.run_lab(Path('/fixture'))
+            instance.cleanup.assert_called_once()
+            args = command.call_args.args
+            self.assertIn('--bounding-set=-all', args)
+            self.assertLess(args.index('--no-new-privs'), args.index('/usr/bin/python3'))
+
+    def test_namespace_removal_verified_with_privileged_test(self):
+        instance = lab.Lab()
+        instance.created['client'] = 'net:[101]'
+        with patch.object(lab, 'output', side_effect=['net:[101]', '']), patch.object(lab, 'run') as run:
+            instance.cleanup()
+        run.assert_called_with('/usr/bin/test', '!', '-e', '/run/netns/' + instance.names['client'], root=True)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

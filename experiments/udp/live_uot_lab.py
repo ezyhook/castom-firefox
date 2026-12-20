@@ -239,7 +239,8 @@ class Lab:
                                '/proc/self/ns/net', root=True)==identity, 'Namespace identity not verified')
                 require(not output(IP, 'netns', 'pids', ns, root=True), 'Lab namespace still occupied')
                 run(IP, 'netns', 'delete', ns, root=True)
-                require(not Path('/run/netns', ns).exists(), 'Lab namespace not removed')
+                # The namespace directory can be inaccessible to the desktop user.
+                run('/usr/bin/test', '!', '-e', '/run/netns/'+ns, root=True)
             except Exception as exc:
                 errors.append(str(exc))
         if self.root_created and not errors:

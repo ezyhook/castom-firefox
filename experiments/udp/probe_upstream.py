@@ -105,7 +105,7 @@ class Stream:
         return bytes(data)
 
 
-def connect_uot(stream, target=None):
+def open_uot(stream):
     stream.send(b'\x05\x01\x00')  # SOCKS5, no authentication.
     require(stream.recv(2) == b'\x05\x00', 'SOCKS5 no-auth method not accepted')
     # Only CONNECT to the UoT v2 sentinel, never UDP ASSOCIATE.
@@ -124,6 +124,10 @@ def connect_uot(stream, target=None):
     else:
         raise ValueError('Invalid SOCKS5 address type')
     stream.recv(2)
+
+
+def connect_uot(stream, target=None):
+    open_uot(stream)
     # UoT v2 connected mode: destination is sent once, then length+data.
     if target is None:
         address = domain_address(STUN_HOST, STUN_PORT)
