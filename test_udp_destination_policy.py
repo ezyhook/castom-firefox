@@ -1,7 +1,10 @@
 """Offline and loopback tests for the disposable destination policy check."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout, redirect_stderr
 import errno
+import io
 import ipaddress
+import json
 from pathlib import Path
 import runpy
 import socket
@@ -38,6 +41,82 @@ class DestinationPolicy(unittest.TestCase):
         with patch.dict(profile, mode_args=lambda args: dict(network_mode='tun', udp_mode='uot-v2')):
             with self.assertRaisesRegex(ValueError, 'default profile'):
                 policy.check_defaults(profile, ping)
+
+    def test_link_local_rule_cannot_be_missing_or_shadowed(self):
+        for shadow in (False, True):
+            config = D.tun_config(D._dns.PRESETS['Cloudflare'], 'dual', 'uot-v2')
+            rules = config['route']['rules']
+            if shadow:
+                rules.insert(1, dict(inbound='tun-in', network='udp', action='route'))
+            else:
+                rules[3]['ip_cidr'].remove('169.254.0.0/16')
+            with self.assertRaises(ValueError):
+                policy.check_link_local(config, 'tun-in', rules[:1])
+
+    def test_silence_collects_route_and_interface_deltas_without_passing(self):
+        def counters(tx, rx):
+            return f'tun0: 0 {rx} 0 0 0 0 0 0 0 {tx} 0 0 0 0 0 0'
+        with patch.object(Path, 'read_text', side_effect=[counters(13, 9), counters(14, 9)]), \
+                patch.object(socket, 'socket'), patch.object(policy.subprocess, 'run') as command, \
+                patch.object(policy.select, 'select', return_value=([], [], [])):
+            command.return_value.stdout = '[{"dev":"tun0"}]'
+            with self.assertRaisesRegex(policy.QuietProbe, 'route=tun0 TX_delta=1 RX_delta=0'):
+                policy.sample(Mock(), 'client', '169.254.1.42', 19042, False)
+            self.assertEqual(command.call_args.args[0][-3:], ['route', 'get', '169.254.1.42'])
+
+    def test_quiet_sample_does_not_hide_delayed_connection_or_wrong_route(self):
+        listener = Mock()
+        with patch.object(policy, 'tun_counts', return_value=(1, 0)), patch.object(
+                socket, 'socket'), patch.object(policy.subprocess, 'run') as command:
+            for dev, message in (('lo', 'Unexpected route'), ('tun0', 'delayed outbound')):
+                command.return_value.stdout = json.dumps([dict(dev=dev)])
+                with patch.object(policy.select, 'select', side_effect=[([], [], []), ([listener], [], [])]):
+                    with self.assertRaisesRegex(ValueError, message) as caught:
+                        policy.sample(listener, 'client', '169.254.1.42', 19042, False)
+                    self.assertNotIsInstance(caught.exception, policy.QuietProbe)
+
+    def test_quiet_case_preserves_other_denials_and_trailing_control(self):
+        events = []
+        def send(listener, role, address, port, allowed):
+            events.append((address, allowed))
+            if address == '169.254.1.42':
+                raise policy.QuietProbe('client 169.254.1.42 inconclusive timeout')
+        with patch.object(policy, 'verify_identity'), patch.object(
+                socket, 'if_nameindex', return_value=[(1, 'lo'), (2, 'tun0')]), patch.object(
+                socket, 'socket'), patch.object(policy, 'sample', side_effect=send):
+            quiet = policy.exercise('net:[100]', 'client')
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(len(events), 14)
+        self.assertEqual(events[-1], (policy.PUBLIC, True))
+
+    def test_inconclusive_client_still_checks_gateway_and_cleanup(self):
+        instance = Mock(configs={}, names={'client': 'c', 'gateway': 'g'},
+                        created={'client': 'net:[101]', 'gateway': 'net:[102]'})
+        dispatch = []
+        def run(*args, **kwargs):
+            if '--child' in args:
+                dispatch.append(args[-1])
+                quiet = ['client 169.254.1.42 inconclusive timeout'] if args[-1] == 'client' else []
+                return Mock(returncode=0, stdout=json.dumps(quiet), stderr='')
+            if args[0] == '/usr/bin/journalctl':
+                return Mock(stdout='private log entry 169.254.1.42:19042')
+        output = io.StringIO()
+        with patch.object(lab, 'Lab', return_value=instance), patch.object(lab, 'wait'), \
+                patch.object(lab, 'verified_binary', return_value='digest') as binary, \
+                patch.object(policy, 'launch_tun'), patch.object(policy.runpy, 'run_path', return_value=vars(D)), \
+                patch.object(D, 'LIB', ROOT / 'payload/system/controller'), patch.object(lab, 'run', side_effect=run), \
+                redirect_stdout(output), redirect_stderr(output), self.assertRaises(SystemExit) as result:
+            instance.proxy.return_value = 'fixture.service'
+            policy.run_lab(Path('/fixture'))
+        self.assertEqual(result.exception.code, 2)
+        self.assertEqual(dispatch, ['client', 'gateway'])
+        self.assertIn('PARTIAL: client rejected 11/12', output.getvalue())
+        self.assertIn('PASS: gateway rejected 15/15', output.getvalue())
+        self.assertIn('journal: yes', output.getvalue())
+        self.assertNotIn('private log entry', output.getvalue())
+        self.assertNotIn('PASS: isolated destination', output.getvalue())
+        self.assertEqual(binary.call_count, 2)
+        instance.cleanup.assert_called_once()
 
     def test_targets_and_positive_controls(self):
         for role, count in (('client', 12), ('gateway', 15)):

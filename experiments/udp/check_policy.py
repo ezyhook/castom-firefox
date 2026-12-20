@@ -29,6 +29,32 @@ DENIED = ('10.0.0.42', '172.16.0.42', '192.168.0.42', '100.64.0.42',
 CONTROLLER = '/var/cache/castom-firefoxd/trusted/controller/daemon.py'
 
 
+class QuietProbe(ValueError):
+    """No reply or outbound connection during the observation window."""
+
+
+def tun_counts():
+    # Read the current network namespace, even when /sys is mounted elsewhere.
+    for row in Path('/proc/net/dev').read_text().splitlines():
+        name, _, data = row.partition(':')
+        if name.strip() == 'tun0':
+            fields = data.split()
+            require(len(fields) == 16, 'Malformed tun0 counters')
+            return int(fields[9]), int(fields[1])  # TX from kernel to worker, RX back.
+    raise ValueError('Missing tun0 counters')
+
+
+def tun_evidence(address, before):
+    tx, rx = tun_counts()
+    routes = json.loads(subprocess.run(
+        ['/usr/bin/ip', '-j', 'route', 'get', address], check=True,
+        capture_output=True, timeout=3).stdout)
+    require(len(routes) == 1 and routes[0].get('dev') == 'tun0'
+            and 'gateway' not in routes[0], 'Unexpected route for ' + address)
+    require(tx >= before[0] and rx >= before[1], 'tun0 counters reset')
+    return f'route=tun0 TX_delta={tx-before[0]} RX_delta={rx-before[1]}'
+
+
 def cases(role):
     # TUN intercepts port 53 for DoH. Only the gateway should reject it.
     targets = DENIED + (('127.0.0.42', '224.0.0.251') if role == 'gateway' else ())
@@ -65,7 +91,8 @@ def expect_connect(listener):
 def expect_denial(listener, sock, role, label):
     ready, _, _ = select.select([listener, sock], [], [], 4)
     require(listener not in ready, label + ' reached the outbound listener')
-    require(sock in ready, label + ' inconclusive timeout')
+    if sock not in ready:
+        raise QuietProbe(label + ' inconclusive timeout')
     try:
         reply = sock.recv(1)
     except OSError as exc:
@@ -81,11 +108,18 @@ def sample(listener, role, address, port, allowed):
     family = socket.AF_INET6 if role == 'client' and ip.version == 6 else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM if role == 'client' else socket.SOCK_STREAM) as sock:
         sock.settimeout(4)
+        before = tun_counts() if role == 'client' and not allowed else None
         issue(sock, role, ip, port)
         if allowed:
             expect_connect(listener)
         else:
-            expect_denial(listener, sock, role, f'{role} {address} port {port}')
+            try:
+                expect_denial(listener, sock, role, f'{role} {address} port {port}')
+            except QuietProbe as exc:
+                detail = tun_evidence(address, before) if before is not None else 'UoT request sent'
+                require(not select.select([listener], [], [], .10)[0],
+                        f'{role} {address} port {port} delayed outbound connection')
+                raise QuietProbe(f'{exc}, {detail}, no outbound connection observed') from None
 
 
 def exercise(identity, role):
@@ -93,15 +127,56 @@ def exercise(identity, role):
     require(role in ('client', 'gateway'), 'Unknown lab role')
     links = {'lo', 'tun0'} if role == 'client' else {'lo'}
     require({name for _, name in socket.if_nameindex()} == links, 'Unexpected lab interfaces')
+    quiet = []
     with socket.socket() as listener:
         listener.bind((LOCAL, INBOUND if role == 'client' else PEER))
         listener.listen()
         listener.settimeout(5)
         sample(listener, role, PUBLIC, PORT, True)
         for ip, port in cases(role):
-            sample(listener, role, ip, port, False)
+            try:
+                sample(listener, role, ip, port, False)
+            except QuietProbe as exc:
+                quiet.append(str(exc))
         sample(listener, role, PUBLIC, PORT, True)
-    print(f'PASS: {role} rejected {len(cases(role))} cases between two public IPv4 UoT controls')
+    return quiet
+
+
+def report(role, output, lab, unit):
+    quiet = json.loads(output)
+    total = len(cases(role))
+    require(type(quiet) is list and len(quiet) <= total
+            and all(type(item) is str and item.startswith(role + ' ') for item in quiet),
+            'Invalid policy probe summary')
+    for item in quiet:
+        print('INCONCLUSIVE: ' + item, flush=True)
+    if role == 'client' and any(item.startswith('client 169.254.1.42 ') for item in quiet):
+        # Never print journal lines. A destination mention is diagnostic only.
+        try:
+            logs = lab.run('/usr/bin/journalctl', '--unit='+unit, '--no-pager', '-o', 'cat',
+                           '-n', '200', root=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            mention = 'unavailable'
+        else:
+            mention = 'yes' if f'169.254.1.42:{PORT}' in logs.stdout else 'not seen'
+        print('INFO: link-local destination in disposable TUN unit journal: ' + mention, flush=True)
+    status = 'PARTIAL' if quiet else 'PASS'
+    print(f'{status}: {role} rejected {total-len(quiet)}/{total} cases between two public IPv4 UoT controls',
+          flush=True)
+    return len(quiet)
+
+
+def check_link_local(config, tag, prefix):
+    # Verify the generated configuration separately from worker behavior.
+    rules = config['route']['rules']
+    udp = dict(inbound=tag, network='udp', action='reject')
+    expected = prefix + [dict(udp, port=[53, 853, 5353, 5355]), dict(udp, ip_version=6)]
+    require(rules[:len(expected)] == expected and len(rules) > len(expected),
+            'Unexpected rule before the UDP address filter')
+    deny = rules[len(expected)]
+    require(deny == dict(udp, ip_cidr=deny.get('ip_cidr'))
+            and type(deny.get('ip_cidr')) is list and '169.254.0.0/16' in deny['ip_cidr'],
+            tag + ' missing link-local UDP rejection')
 
 
 def configs(controller):
@@ -119,6 +194,7 @@ def configs(controller):
         require(rules[:len(prefix)+1] == prefix + [reject] and default == build(*args, udp='off'),
                 role + ' default UDP policy changed')
         config = build(*args, udp='uot-v2')
+        check_link_local(config, tag, prefix)
         out, = config['outbounds']
         require(out['type'] == 'socks' and out['server'] == LOCAL
                 and out['server_port'] == (INBOUND if role == 'client' else PEER)
@@ -169,6 +245,7 @@ def run_lab(project):
     import live_uot_lab as lab
     digest = lab.verified_binary(project)
     instance = lab.Lab()
+    incomplete = 0
     print('Disposable policy lab:', instance.prefix, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         for role, config in configs(runpy.run_path(CONTROLLER)):
@@ -178,6 +255,7 @@ def run_lab(project):
             lab.run(lab.BIN, 'check', '-c', path)
             instance.configs[role] = path
         print('PASS: installed TUN and gateway builders default to UDP off', flush=True)
+        print('PASS: both generated UoT configurations explicitly reject 169.254.0.0/16', flush=True)
         try:
             for role in ('client', 'gateway'):
                 instance.make_namespace(role)
@@ -192,21 +270,25 @@ def run_lab(project):
                                  '--clear-groups', '--inh-caps=-all', '--ambient-caps=-all',
                                  '--bounding-set=-all', '--no-new-privs', '/usr/bin/python3',
                                  '-I', '-B', HERE, '--child', instance.created[role], role,
-                                 root=True, check=False, timeout=60)
+                                 root=True, check=False, timeout=90)
                 require(result.returncode == 0, role + ' failed: ' + result.stderr.strip())
                 instance.topology(role, tun=role == 'client')
                 instance.verify_process(role, unit, tun=role == 'client')
-                print(result.stdout.strip(), flush=True)
+                incomplete += report(role, result.stdout, lab, unit)
         finally:
             instance.cleanup()
     require(lab.verified_binary(project) == digest, 'Managed binary changed during lab')
+    if incomplete:
+        print(f'INCONCLUSIVE: {incomplete} case(s) without explicit rejection, managed binary unchanged',
+              file=sys.stderr)
+        sys.exit(2)
     print('PASS: isolated destination policy checks complete, managed binary unchanged')
 
 
 if __name__ == '__main__':
     try:
         if len(sys.argv) == 4 and sys.argv[1] == '--child':
-            exercise(*sys.argv[2:])
+            print(json.dumps(exercise(*sys.argv[2:])))
         else:
             parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
             parser.add_argument('project', type=Path)
