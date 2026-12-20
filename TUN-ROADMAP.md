@@ -27,19 +27,30 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu | Default policy, destination policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed UDP-off defaults verified | Destination policy (link-local timeout), upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Verify installed UDP defaults and destination rules.
-Run the isolated destination policy check from the updated development
-checkout as the desktop user. The installed controller must be available.
+**Immediate next action** — Investigate the TUN link-local timeout.
+Repeat the isolated policy check from the updated development checkout
+as the desktop user. The installed controller must be available.
 No open browser, proxy panel or application upgrade is required.
 
 ```bash
+git rev-parse --short HEAD
 sudo -v &&
 python3 -I -B experiments/udp/check_policy.py "$HOME/main/castom_firefox/rc4"
 ```
+
+Record both role summaries and any INCONCLUSIVE lines. Exit 2 means at
+least one missing explicit rejection after completing both series and
+checking cleanup and the binary digest. A client timeout includes the
+route and namespace-local tun0 packet counter deltas. TX counts packets
+from the kernel towards the worker, RX counts packets in the other
+direction. These counters cover the whole interface. A journal mention
+of the link-local destination is supporting information only. Neither
+proves which rule handled an individual datagram. An unexpected outbound
+connection, response, broken control or failed cleanup still fails the run.
 
 The check evaluates installed profile defaults and controller configuration
 builders. It runs the verified sing-box binary in two disposable namespaces
@@ -709,9 +720,24 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   Eight new tests include loopback framing, control ordering, refusal
   criteria, startup defaults, namespace guards and cleanup. Namespace
   removal is now verified as root when `/run/netns` restricts access.
-- [ ] Ubuntu installed defaults and isolated dual-stack rule checks for
-  both hops (12 TUN and 15 gateway denials with positive controls).
-  These checks do not exercise Manager profile creation or browser DNS.
+- [x] Ubuntu installed defaults, 2026-12-21, diagnostic checkout
+  [9001dd8](https://github.com/ezyhook/castom-firefox/commit/9001dd8121b14b81da7b423b2bb901ca19842da8).
+  The installed profile and launch builders omitted the UDP opt-in.
+  The installed TUN and gateway builders defaulted to UDP off.
+  This did not exercise Manager profile creation or re-attest the installation.
+- [ ] Isolated dual-stack destination rules (12 TUN and 15 gateway denials
+  with positive controls). The same Ubuntu run stopped at the fifth TUN
+  case, 169.254.1.42 port 19042. Neither an explicit socket rejection
+  nor an outbound connection was observed within four seconds. The
+  remaining cases, trailing control, gateway and final binary digest
+  comparison were not reached. Disposable cleanup passed.
+- [x] Diagnostic update [ea2320a](https://github.com/ezyhook/castom-firefox/commit/ea2320a4b0339bc357c8bf76755d9aebef65eace),
+  2026-12-21. Keep silent cases inconclusive, continue through both
+  matrices and expose route, counter and scoped journal evidence.
+  Check for the installed link-local reject rule on both hops. All
+  38 current suites completed with 334 tests passed and 7 privileged
+  tests skipped. Local socket tests distinguished silence from an
+  outbound connection. The updated Ubuntu run remains pending.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
