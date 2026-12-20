@@ -27,29 +27,28 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery and explicit UDP-off rejection with concurrent TCP controls verified on Ubuntu | Default policy, incompatible upstream, destination policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Compare UDP enabled and disabled on Ubuntu.
-After the gateway fault, close and relaunch the disconnected `udp-test`
-browser. Keep `release-test` active with UDP off. From the updated checkout
-run the following as the desktop user.
+**Immediate next action** — Verify incompatible upstream refusal on Ubuntu.
+Keep both managed browsers open. From the updated development checkout,
+run the following as the desktop user in the Wayland session.
 
 ```bash
 sudo -v &&
-python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test --check-udp-off
+python3 -I -B experiments/udp/check_incompatible.py "$HOME/main/castom_firefox/rc4" udp-test release-test
 ```
 
-This check leaves services and settings intact. It uses one public IPv4
-STUN destination resolved through the enabled profile's protected DNS.
-Two validated responses must match its HTTPS exit both before and after
-the two independent attempts from the TCP-only profile. The latter must
-receive explicit socket errors and retain protected DNS and HTTPS.
-Any returned datagram on the TCP-only side fails the check. A receive
-timeout is inconclusive. The two profiles can use different upstreams,
-so this comparison alone cannot establish where packets were rejected
-or prove that no packet left the host.
+The check expects the UDP profile's local SOCKS5 upstream to accept
+unauthenticated requests outside ports 1101–1199 and its DoH server to use
+TCP 443. A temporary password-protected loopback listener forwards only
+public IPv4 TCP 443 through that upstream and refuses the UoT v2 CONNECT.
+The installed controller receives a start request under a fresh name
+with no browser profile. Acceptance requires the specific UDP readiness
+failure, an observed UoT refusal, idle units, no namespace, run directory
+or BPF pins, and fresh checks of both original sessions. A proxy timeout
+alone cannot pass. No installed update or profile edit is required.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -677,9 +676,23 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   adds an opt-in comparison of enabled and disabled UDP on 2026-12-20.
   All 22 targeted source tests passed. A separate simulation exercised
   the namespace guard and controller DNS/STUN parsers with synthetic data.
-- [ ] Ubuntu UDP-off comparison with positive STUN controls and working HTTPS.
-- [ ] Verify default UDP policy, incompatible upstream refusal, and
-  public/private/IPv6 policy on the host.
+- [x] Ubuntu UDP-off comparison, reported 2026-12-20. The maintainer ran
+  the [paired diagnostic](https://github.com/ezyhook/castom-firefox/blob/8ec7f6c85dee349a7fed71a5789bb5f62103dcba/experiments/udp/check_managed.py)
+  with `--check-udp-off`. At one numeric IPv4 STUN destination, `release-test`
+  received `ECONNREFUSED` twice on separate sockets and passed protected
+  DNS and matching SOCKS/TUN HTTPS before and after the attempts.
+  In `udp-test`, both pairs of STUN responses matched its HTTPS exit.
+  The original sessions retained separate namespaces and BPF hooks.
+  The checkout reported up to date without printing a SHA. The link pins
+  the diagnostic at review, not the installed runtime. Different upstreams
+  are possible, so the exact rejection point and host egress remain unproven.
+- [x] [e732358](https://github.com/ezyhook/castom-firefox/commit/e7323588ba9f4717a6c1a1267fdab451140b86ef)
+  adds an incompatible upstream diagnostic on 2026-12-20. All 37 current
+  suites completed with 321 tests passed and 7 privileged tests skipped.
+  Eight tests cover loopback SOCKS traffic and simulated controller outcomes.
+- [ ] Ubuntu refusal of an incompatible upstream before browser launch and
+  cleanup of the temporary session with both controls still active.
+- [ ] Verify default UDP policy and public/private/IPv6 policy on the host.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
