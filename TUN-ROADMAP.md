@@ -10,7 +10,7 @@ fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
 **Tracking issue:** [#3 — Development roadmap and release acceptance](https://github.com/ezyhook/castom-firefox/issues/3).
 
-**Last evidence review:** 2026-12-18. This is the versioned development plan;
+**Last evidence review:** 2026-12-20. This is the versioned development plan;
 the issue is the visible progress checklist. Read both before continuing work.
 Keep completed evidence with the exact revision and test platform. Mark only the
 specific acceptance gate that was exercised; a source test, live desktop test
@@ -19,7 +19,7 @@ checks, scope decisions and the next step. Update the issue and this file after
 each implementation milestone or maintainer acceptance report. Keep the issue
 open until all required gates pass or the maintainer explicitly revises scope.
 
-| Stage | Status on 2026-12-18 | Remaining acceptance |
+| Stage | Status on 2026-12-20 | Remaining acceptance |
 | --- | --- | --- |
 | RC4 baseline | Published candidate; preserved | Do not modify the published RC4 tag |
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
@@ -27,28 +27,31 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup, relaunch state and concurrent TCP-only profile evidenced on Ubuntu | Fresh UDP/HTTPS delivery after relaunch, other faults, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Worker, namespace relay and gateway loss, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Keep the relaunched `udp-test` and the existing
-TCP-only `release-test` running. From the updated development checkout,
-including the namespace permission fix
-[5fdb45c](https://github.com/ezyhook/castom-firefox/commit/5fdb45c3a058e58c2f2c67e0f857e0980a50d405),
-run the following as the desktop user against the existing installation.
+**Immediate next action** — Test managed UDP worker loss on Ubuntu.
+Run both test browsers, close the Manager window to avoid status polling
+and leave both Firefox windows open until the check finishes. Run this
+from the updated development checkout as the desktop user.
 
 ```bash
 sudo -v &&
-python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test
+python3 -I -B experiments/udp/check_fault.py "$HOME/main/castom_firefox/rc4" udp-test release-test --stop tun
 ```
 
-The check uses the installed controller's unprivileged network probes. It
-compares fresh SOCKS and transparent TUN HTTPS exits within each profile,
-checks two real STUN replies only on the opted-in profile, and rechecks
-both sessions. It prints no exit addresses. Leave the installation and
-profiles unchanged during the check. Browser DNS/browsing, upstream VPN
-selection and the other fault paths each require separate evidence.
-Keep HTTP/3 and WebRTC disabled and SOCKS/TCP-only the default.
+This deliberately disconnects `udp-test`. The check first verifies fresh
+transport for both profiles. It stops only the selected network service
+of the current UDP session and observes all four units through systemd
+before asking the controller for status again. It checks for a live browser,
+loopback only and six rejected direct TCP/UDP probes in the original network
+namespace. It then verifies fresh protected DNS and HTTPS in `release-test`.
+
+After the result, close the disconnected Firefox window and relaunch
+`udp-test` to restore access. Test `--stop relay-netns` and `--stop dns`
+in separate fresh sessions. Keep the TCP-only control running throughout.
+The read-only `check_managed.py` command remains available for recovery checks.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -614,21 +617,32 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   is confined to layout 1. The source suite completed all 35 current
   suites with 306 tests passing and seven root simulations skipped.
   Source integrity review passed. Live activation and rollback remain open.
-- [ ] Ubuntu post-relaunch delivery. Verify fresh protected DNS and
-  matching SOCKS/TUN HTTPS results for each profile and two real UoT
-  STUN responses matching the UDP profile's current HTTPS exit.
-  The maintainer's 2026-12-18 attempt with checkout `3811122` stopped
-  before the first network probe because the desktop user could not
-  stat the protected namespace path. No fresh transport result was obtained.
+- [x] Ubuntu post-relaunch delivery, reviewed 2026-12-20 at checkout
+  [f80fdfd](https://github.com/ezyhook/castom-firefox/commit/f80fdfd4ce5987ece18bdb0f8f9bc9bbae9c4dc9).
+  The initial 2026-12-18 attempt at `3811122` lacked permission to read
+  the namespace path. The maintainer reran the corrected check and all
+  four checks passed. Both profiles had protected DNS and matching SOCKS
+  and transparent TUN HTTPS exits within each profile. Two distinct STUN
+  transactions matched the UDP profile's current HTTPS exit. Both sessions
+  remained active with separate namespaces and BPF hooks. The checkout
+  identifies the diagnostic code. This run did not independently verify
+  the installed revision, Firefox DNS behavior or upstream VPN selection.
 - [x] Development check permission fix (2026-12-18,
   [5fdb45c](https://github.com/ezyhook/castom-firefox/commit/5fdb45c3a058e58c2f2c67e0f857e0980a50d405)).
   Read the namespace inode with `sudo -n stat` and validate its value.
   Network probes still run as the desktop user with capabilities removed.
   Reproduced the reported permission error in a targeted regression,
-  then all ten managed UDP tests passed. The host rerun remains pending.
+  then all ten managed UDP tests passed. The host rerun is recorded above.
+- [x] Managed fault check added on 2026-12-20 in
+  [4a80298](https://github.com/ezyhook/castom-firefox/commit/4a80298662267315fc1146a9b7d536fb26ba5105).
+  All 20 targeted source tests passed, including simulated shutdown,
+  session replacement, a stalled shutdown and inconclusive packet probes.
+  The three remaining live fault cases are tracked below.
+- [ ] Ubuntu managed UDP TUN worker loss.
+- [ ] Ubuntu managed UDP namespace relay loss.
+- [ ] Ubuntu managed UDP gateway loss.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
-  refusal, public/private/IPv6 policy and other fault paths (worker,
-  namespace relay and gateway).
+  refusal and public/private/IPv6 policy.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
