@@ -27,37 +27,33 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway) | Controller upgrade and managed guard audit, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed | Firefox browsing and DNS, upstream route and UDP component promotion/rollback. External IPv6 remains separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Upgrade and verify the managed link-local rule.
-Close Manager and all managed Firefox sessions. Run as the desktop user
-from the updated development checkout. Keep the installation separate
-from the checkout. Use the existing installation path.
+**Immediate next action** — Verify HTTPS and DNS in Firefox.
 
-```bash
-ROOT="$HOME/main/castom_firefox/rc4"
-sudo -v &&
-bash install.sh --upgrade --project "$ROOT" &&
-bash install.sh --check --project "$ROOT"
-```
+Keep both managed Firefox windows and both proxies running. Use the
+installed Manager without reinstalling. For each profile in turn
+(`udp-test`, then `release-test`), use its own Firefox window.
 
-Confirm `tun-managed-v1-udp-link-local`, active and enabled. Start both
-upstream proxies and open `udp-test` and `release-test` with Manager.
-Close Manager while leaving the browsers open. Its status polling can
-postpone the controller's periodic checks. Run the following from the
-same checkout.
+1. Open [BrowserLeaks DNS](https://browserleaks.com/dns) and wait for
+   the DNS test to finish. Record the resolver operators under **Your DNS
+   Servers** separately from the ISP under **Your IP Address**.
+2. Select the same active profile in Manager and run **Check network**.
+   Compare the browser IPv4 with **External IPv4 (test)** from this fresh
+   gateway request. If the page shows IPv6, open [ipify](https://api.ipify.org/)
+   in the same window for an IPv4 comparison. Ignore the startup IP.
+3. Compare resolver operators with the intended provider for **Active
+   gateway DNS**. Multiple addresses can belong to one provider. Report
+   only the profile, page success, IPv4 agreement and resolver operators.
+   Omit IP addresses, screenshots and logs.
 
-```bash
-sudo -v &&
-python3 -I -B experiments/udp/check_managed.py "$HOME/main/castom_firefox/rc4" udp-test release-test --check-link-local
-```
-
-This checks the installed controller against the checkout, the scoped
-rule and UDP connect denial, TCP routes, a fresh periodic audit for each
-session and live transport. The managed probe sends no link-local data.
-Keep browser DNS acceptance and UDP component promotion/rollback separate.
+Treat missing results or a restarted session as inconclusive. Investigate
+any mismatch or unexpected operator before accepting that profile. Manager
+checks the SOCKS gateway and DoH reachability. Only the browser observation
+covers Firefox here. This sample cannot establish leak freedom, intended
+upstream route selection or external IPv6 support.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -773,8 +769,29 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   The legacy Firefox update harness passed after refreshing the local
   test copy from GitHub. Legacy Flatpak migration tests could not run
   successfully here because /usr/bin/rsync was missing.
-- [ ] Verify the actual controller upgrade and both managed sessions on
-  Ubuntu, including fresh periodic audits, BPF hooks, DNS, HTTPS and STUN.
+- [x] Ubuntu/GNOME managed upgrade and guard acceptance, 2026-12-21,
+  [ffb3037](https://github.com/ezyhook/castom-firefox/commit/ffb3037312d842285f0295836f39cc5bf017ae37).
+  With both profiles idle the installer backed up the application and
+  upgraded `tun-managed-v1-udp` to `tun-managed-v1-udp-link-local`.
+  User data was retained. The final state was active and enabled with
+  no pending transaction. The installed controller matched the checkout.
+  The installation check passed, including the independent Firefox store
+  and all three profile launchers. Both protected binary digests stayed
+  unchanged and sing-box reported 1.14.9.
+  After launch, `check_managed.py --check-link-local` observed EACCES
+  for a link-local UDP connect in the UoT session, no priority 1 rule in
+  the TCP-only session and TCP routes via tun0 in both. Each session
+  completed a fresh periodic audit and retained separate namespaces,
+  BPF hooks, protected DNS and matching SOCKS/TUN HTTPS. Two UoT STUN
+  replies matched the current HTTPS IPv4. The earlier disposable run
+  covers sendto. The managed run did not send link-local data.
+- [x] Browser acceptance preparation, 2026-12-21,
+  [ddec2f6](https://github.com/ezyhook/castom-firefox/commit/ddec2f66584dd9583dea2cafd7dfad6396df03bf).
+  The staged UoT launcher test checks Firefox proxy and DoH settings.
+  Simulated Manager reports for both TUN modes use the current gateway
+  IPv4 and active resolver and leave IPv4 unavailable on request failure.
+  All 38 current suites completed with 345 passes and 7 root-only skips.
+  Live browser observations are still required.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
