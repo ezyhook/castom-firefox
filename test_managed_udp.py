@@ -100,6 +100,48 @@ class ManagedUdp(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'uses caller namespace'):snapshot(b'100\n')
         with self.assertRaisesRegex(RuntimeError,'namespace identity failed'):snapshot(b'not an inode')
 
+    def test_udp_off_sampling_distinguishes_denial_silence_and_delivery(self):
+        import errno
+        from experiments.udp import check_managed as live
+        with patch.object(live.socket, 'socket') as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.recv.side_effect = [ConnectionRefusedError(errno.ECONNREFUSED, 'rejected'),
+                                     TimeoutError(), b'']
+            result = live.stun_sample(vars(D), '1.1.1.1', False)
+            self.assertEqual(result['results'], ['ECONNREFUSED', 'timeout'])
+            self.assertEqual(factory.call_count, 2)
+            self.assertIn('error', live.stun_sample(vars(D), '1.1.1.1', False))
+            sock.recv.side_effect = OSError(errno.ENETUNREACH, 'no route')
+            with self.assertRaises(OSError):
+                live.stun_sample(vars(D), '1.1.1.1', False)
+
+    def test_udp_off_requires_same_target_positive_controls_and_working_https(self):
+        from experiments.udp import check_managed as live
+        udp=('udp','net:[101]',1,2)
+        tcp=('tcp','net:[102]',3,4)
+        target='1.1.1.1'
+        address='192.0.2.1'
+        good=dict(target=target,results=[address]*2)
+        rejected=dict(target=target,results=['ECONNREFUSED']*2)
+        def run(negative, last=good, https=None):
+            with patch.object(live.os,'getuid',return_value=1000), patch.object(live.os,'geteuid',return_value=1000), \
+                 patch.object(live,'snapshot',side_effect=[udp,tcp,udp,tcp]), \
+                 patch.object(live,'check_https',side_effect=https or [address]*3), \
+                 patch.object(live,'run_in_namespace',side_effect=[good,negative,last]) as sample, patch('builtins.print'):
+                live.check('fixture','udp','tcp',check_off=True)
+                return [(c.args[0],*c.args[-2:]) for c in sample.call_args_list]
+        self.assertEqual(run(rejected), [(udp,'on','resolve'),(tcp,'off',target),(udp,'on',target)])
+        with self.assertRaisesRegex(SystemExit,'INCONCLUSIVE'):
+            run(dict(target=target,results=['timeout','ECONNREFUSED']))
+        with self.assertRaisesRegex(RuntimeError,'Unexpected UDP'):
+            run({'error':'reply'})
+        with self.assertRaisesRegex(RuntimeError,'Invalid STUN'):
+            run(rejected,dict(good,target='8.8.8.8'))
+        with self.assertRaisesRegex(RuntimeError,'mismatch'):
+            run(rejected,dict(good,results=[address,'192.0.2.2']))
+        with self.assertRaisesRegex(RuntimeError,'HTTPS lost'):
+            run(rejected,https=[address,address,RuntimeError('HTTPS lost')])
+
     def test_only_uot_outbounds_and_exact_udp_policy(self):
         for mode in ('dual','ipv4'):
             legacy=D.gateway_config(self.endpoint,1104,self.dns,mode)
