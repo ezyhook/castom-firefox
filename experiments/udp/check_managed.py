@@ -38,22 +38,43 @@ def snapshot(cli, name, udp):
     gateway, worker = status.get('gateway_uid'), status.get('tun_uid')
     require(all(type(uid) is int and uid > 0 for uid in (gateway, worker))
             and gateway != worker, name + ' invalid gateway/worker UIDs')
+    return ns, namespace_id(ns, name), gateway, worker
+
+
+def namespace_id(ns, name):
     # The controller's namespace directory may be accessible only to root.
     inode = read_json(name + ' namespace identity', '/usr/bin/sudo', '-n', '/usr/bin/stat',
                       '--dereference', '--format=%i', '--', '/run/netns/' + ns)
     require(type(inode) is int and inode > 0, name + ' invalid namespace inode')
     net = f'net:[{inode}]'
     require(net != os.readlink('/proc/self/ns/net'), name + ' uses caller namespace')
-    return ns, net, gateway, worker
+    return net
 
 
-def probe(session, option):
+def run_in_namespace(session, *args):
     ns, net, _, _ = session
-    return read_json(ns + ' ' + option, '/usr/bin/sudo', '-n', '/usr/bin/ip',
+    return read_json(ns + ' ' + str(args[-1]), '/usr/bin/sudo', '-n', '/usr/bin/ip',
                      'netns', 'exec', ns, '/usr/bin/setpriv',
                      f'--reuid={os.getuid()}', f'--regid={os.getgid()}', '--clear-groups',
                      '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all',
-                     '--no-new-privs', '/usr/bin/python3', '-I', '-B', CONTROLLER, option, net)
+                     '--no-new-privs', '/usr/bin/python3', '-I', '-B', *args, net)
+
+
+def probe(session, option):
+    return run_in_namespace(session, CONTROLLER, option)
+
+
+def check_https(name, session):
+    pair = probe(session, '--tun-readiness')
+    require(type(pair) is dict and set(pair) == {'socks', 'tun'}
+            and type(pair['tun']) is str and pair['socks'] == pair['tun'],
+            name + ' SOCKS/TUN HTTPS mismatch')
+    try:
+        ipaddress.IPv4Address(pair['tun'])
+    except ValueError:
+        raise RuntimeError(name + ' invalid HTTPS IPv4') from None
+    print(f'PASS: {name} protected DNS and matching SOCKS/TUN HTTPS', flush=True)
+    return pair['tun']
 
 
 def check(cli, udp, control):
@@ -64,22 +85,15 @@ def check(cli, udp, control):
     sessions = [snapshot(cli, *profile) for profile in profiles]
     require(sessions[0][1] != sessions[1][1], 'Profiles share a network namespace')
     for (name, mode), session in zip(profiles, sessions):
-        pair = probe(session, '--tun-readiness')
-        require(type(pair) is dict and set(pair) == {'socks', 'tun'}
-                and type(pair['tun']) is str and pair['socks'] == pair['tun'],
-                name + ' SOCKS/TUN HTTPS mismatch')
-        try:
-            ipaddress.IPv4Address(pair['tun'])
-        except ValueError:
-            raise RuntimeError(name + ' invalid HTTPS IPv4') from None
-        print(f'PASS: {name} protected DNS and matching SOCKS/TUN HTTPS', flush=True)
+        exit_ip = check_https(name, session)
         if mode == 'uot-v2':
             reply = probe(session, '--tun-udp-readiness')
-            require(reply == {'stun': [pair['tun']] * 2}, name + ' STUN/HTTPS mismatch')
+            require(reply == {'stun': [exit_ip] * 2}, name + ' STUN/HTTPS mismatch')
             print(f'PASS: {name} two STUN replies match current HTTPS', flush=True)
     require(sessions == [snapshot(cli, *profile) for profile in profiles],
             'Managed session changed during checks')
     print('PASS: both managed profiles remain active with separate namespaces and BPF hooks')
+    return sessions
 
 
 if __name__ == '__main__':
