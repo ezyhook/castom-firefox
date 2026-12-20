@@ -31,7 +31,17 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Test managed UDP worker loss on Ubuntu.
+**Immediate next action** — Restore the TCP-only control before testing faults.
+On 2026-12-20 the maintainer reported a closed control profile with
+`ip: curl: (28)` after 8002 ms while the UDP profile was active. In the
+[reviewed controller](https://github.com/ezyhook/castom-firefox/blob/205cc856d372e24cb4bf3654d25fabada0aee329/runtime-controller/daemon.py#L1585)
+this identifies the required SOCKS HTTPS exit lookup before TUN creation.
+The installed revision was not independently verified. Check the selected
+SOCKS5 upstream and the configured DoH endpoint through that upstream,
+then retry the normal launch. Keep the existing exit check and isolation.
+No fault result can be inferred from this launch failure.
+
+**After recovery** — Test managed UDP worker loss on Ubuntu.
 Run both test browsers, close the Manager window to avoid status polling
 and leave both Firefox windows open until the check finishes. Run this
 from the updated development checkout as the desktop user.
@@ -638,6 +648,7 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   All 20 targeted source tests passed, including simulated shutdown,
   session replacement, a stalled shutdown and inconclusive packet probes.
   The three remaining live fault cases are tracked below.
+- [ ] Restore and verify control-profile startup after the 2026-12-20 timeout.
 - [ ] Ubuntu managed UDP TUN worker loss.
 - [ ] Ubuntu managed UDP namespace relay loss.
 - [ ] Ubuntu managed UDP gateway loss.
