@@ -36,10 +36,14 @@ On 2026-12-20 the maintainer reported a closed control profile with
 `ip: curl: (28)` after 8002 ms while the UDP profile was active. In the
 [reviewed controller](https://github.com/ezyhook/castom-firefox/blob/205cc856d372e24cb4bf3654d25fabada0aee329/runtime-controller/daemon.py#L1585)
 this identifies the required SOCKS HTTPS exit lookup before TUN creation.
-The installed revision was not independently verified. Check the selected
-SOCKS5 upstream and the configured DoH endpoint through that upstream,
-then retry the normal launch. Keep the existing exit check and isolation.
-No fault result can be inferred from this launch failure.
+The follow-up showed a listening local SOCKS5 process, but both the
+HTTPS exit lookup and the pinned-address DoH request timed out through
+that upstream outside the profile. Both endpoints returned HTTP 200
+through the other proxy. The controller remained active. The maintainer
+identified a proxy panel startup issue. Restore the selected proxy in
+its panel and verify IPv4 through the Manager's Proxies page. Relaunch
+the control with its original settings and verify both sessions before
+injecting a fault. The installed revision was not independently verified.
 
 **After recovery** — Test managed UDP worker loss on Ubuntu.
 Run both test browsers, close the Manager window to avoid status polling
@@ -648,7 +652,15 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   All 20 targeted source tests passed, including simulated shutdown,
   session replacement, a stalled shutdown and inconclusive packet probes.
   The three remaining live fault cases are tracked below.
-- [ ] Restore and verify control-profile startup after the 2026-12-20 timeout.
+- [x] On 2026-12-20, reproduced the control timeout outside Firefox via
+  the selected upstream. A listening socket alone did not establish
+  forwarding. The other upstream passed both HTTP checks.
+- [x] [e7a99c7](https://github.com/ezyhook/castom-firefox/commit/e7a99c737c26b9fd83302241fb51f15254f5515f)
+  adds localized Manager guidance for initial IP check timeouts while
+  retaining the original curl detail. Verified both languages in a simulated
+  launch failure. All six Manager health and eight application update tests
+  passed along with source integrity review. Live UI verification remains open.
+- [ ] Verify control-profile startup after restoring the upstream.
 - [ ] Ubuntu managed UDP TUN worker loss.
 - [ ] Ubuntu managed UDP namespace relay loss.
 - [ ] Ubuntu managed UDP gateway loss.
