@@ -78,6 +78,61 @@ class ManagedUdp(unittest.TestCase):
             with self.assertRaises(RuntimeError):run(bad)
         with self.assertRaises(RuntimeError):run([pair,replies,other],after=udp)
 
+    def test_live_guard_distinguishes_profiles_without_sending_udp(self):
+        from experiments.udp import check_managed as live
+        controller = dict(verify_probe_identity=Mock(), check_link_local_rule=Mock(),
+                          verify_link_local_denial=Mock())
+        rule = [{'priority': 1}]
+        route = [{'dev': 'tun0'}]
+        with patch.object(live.runpy, 'run_path', return_value=controller), \
+                patch.object(live, 'read_json', side_effect=[rule, route, [{'priority': 0}], route,
+                                                             rule, [{'priority': 0}], [{'dev': 'lo'}]]), \
+                patch.object(live.socket, 'socket') as create:
+            for mode in ('uot-v2', 'off'):
+                self.assertEqual(live.guard_child(mode, 'net:[101]'), dict(mode=mode, net='net:[101]'))
+            with self.assertRaisesRegex(RuntimeError, 'TCP-only'):
+                live.guard_child('off', 'net:[102]')
+            with self.assertRaisesRegex(RuntimeError, 'TCP route'):
+                live.guard_child('off', 'net:[102]')
+        create.assert_not_called()
+        controller['check_link_local_rule'].assert_called_once_with(rule)
+        controller['verify_link_local_denial'].assert_called_once_with()
+
+    def test_guard_waits_for_both_audits_and_rejects_stale_results(self):
+        from experiments.udp import check_managed as live
+        profiles = [('udp', 'uot-v2'), ('control', 'off')]
+        sessions = [('ns-a', 'net:[11]', 1, 2), ('ns-b', 'net:[12]', 3, 4)]
+        replies = [dict(mode=mode, net=s[1]) for (_, mode), s in zip(profiles, sessions)]
+        def verify(counters, responses=replies):
+            with patch.object(Path, 'read_bytes', return_value=b'fixture'), \
+                    patch.object(live, 'run_in_namespace', side_effect=responses), \
+                    patch.object(live, 'audit_counts', side_effect=counters) as counts, \
+                    patch.object(live.time, 'monotonic', side_effect=[0, 1, 2, 21]), \
+                    patch.object(live.time, 'sleep'), patch('builtins.print'):
+                live.check_guard('fixture', profiles, sessions)
+                return counts.call_count
+        self.assertEqual(verify([(2, 3), (3, 3), (3, 4)]), 3)
+        with self.assertRaisesRegex(RuntimeError, 'No fresh'):
+            verify([(2, 3), (3, 3), (4, 3)])
+        with self.assertRaisesRegex(RuntimeError, 'reset'):
+            verify([(2, 3), (1, 4)])
+        with self.assertRaisesRegex(RuntimeError, 'mismatch'):
+            verify([(2, 3)], replies[::-1])
+        with patch.object(Path, 'read_bytes', side_effect=[b'old', b'new']), \
+                self.assertRaisesRegex(RuntimeError, 'differs'):
+            live.check_guard('fixture', profiles, sessions)
+
+    def test_live_audit_counters_require_integers_and_ping(self):
+        from experiments.udp import check_managed as live
+        with patch.object(live, 'read_json', side_effect=[
+                dict(periodic_audit_counts=dict(udp=3)), {},
+                dict(periodic_audit_counts=dict(udp=True))]) as read:
+            self.assertEqual(live.audit_counts('fixture', ['udp', 'control']), (3, 0))
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    live.audit_counts('fixture', ['udp', 'control'])
+            self.assertTrue(all(c.args[-1] == 'ping' for c in read.call_args_list))
+
     def test_live_snapshot_reads_namespace_inaccessible_to_desktop_user(self):
         from experiments.udp import check_managed as live
         ns='castom-firefox4-demo'

@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'payload/app/core'))
 from network_mode import check_active_status
@@ -67,6 +68,58 @@ def run_in_namespace(session, *args):
 
 def probe(session, option):
     return run_in_namespace(session, CONTROLLER, option)
+
+
+def guard_child(mode, net):
+    controller = runpy.run_path(CONTROLLER)
+    controller['verify_probe_identity'](net)
+    require(mode in ('uot-v2', 'off'), 'Unexpected UDP mode')
+    rules = read_json('IPv4 rules', '/usr/bin/ip', '-j', '-4', 'rule', 'show')
+    require(type(rules) is list and rules and all(type(row) is dict and
+            type(row.get('priority')) is int for row in rules), 'Invalid IPv4 rules')
+    if mode == 'uot-v2':
+        controller['check_link_local_rule'](rules)
+        # The installed check only connects a UDP socket. It sends no datagram.
+        controller['verify_link_local_denial']()
+    else:
+        require(not any(row['priority'] == 1 for row in rules), 'Guard in TCP-only profile')
+    route = read_json('TCP route', '/usr/bin/ip', '-j', '-4', 'route', 'get',
+                      '169.254.1.42', 'ipproto', 'tcp')
+    require(type(route) is list and len(route) == 1 and route[0].get('dev') == 'tun0'
+            and 'gateway' not in route[0], 'Unexpected link-local TCP route')
+    return {'mode': mode, 'net': net}
+
+
+def audit_counts(cli, names):
+    ping = read_json('Controller audit counters', cli, 'ping')
+    counts = ping.get('periodic_audit_counts')
+    require(type(counts) is dict, 'Missing periodic audit counters')
+    values = tuple(counts.get(name, 0) for name in names)
+    require(all(type(n) is int and n >= 0 for n in values), 'Invalid periodic audit counters')
+    return values
+
+
+def check_guard(cli, profiles, sessions):
+    checkout = Path(__file__).resolve().parents[2] / 'runtime-controller/daemon.py'
+    require(Path(CONTROLLER).read_bytes() == checkout.read_bytes(),
+            'Installed controller differs from checkout, verify the upgrade')
+    names = [name for name, _ in profiles]
+    before = audit_counts(cli, names)
+    for (name, mode), session in zip(profiles, sessions):
+        reply = run_in_namespace(session, str(Path(__file__).resolve()), '--guard', mode)
+        require(reply == {'mode': mode, 'net': session[1]}, name + ' guard probe mismatch')
+    print('PASS: UoT link-local UDP connect returned EACCES, '
+          'no priority 1 rule in the TCP-only profile, both TCP routes via tun0', flush=True)
+    # Status performs an immediate audit and postpones periodic work. Poll ping only.
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        after = audit_counts(cli, names)
+        require(all(y >= x for x, y in zip(before, after)), 'Periodic audit counters reset')
+        if all(y > x for x, y in zip(before, after)):
+            print('PASS: both profiles completed a fresh periodic controller audit', flush=True)
+            return
+    raise RuntimeError('No fresh periodic audits for both profiles, close Manager and retry')
 
 
 def check_https(name, session):
@@ -144,13 +197,15 @@ def compare_udp(udp, control, sessions, exit_ip):
     return 'timeout' not in denied
 
 
-def check(cli, udp, control, check_off=False):
+def check(cli, udp, control, check_off=False, check_link_local=False):
     require(os.getuid() != 0 and os.geteuid() != 0, 'Run as the desktop user after sudo -v')
     require(udp != control and all(re.fullmatch('[a-z][a-z0-9-]{0,19}', name)
                                    for name in (udp, control)), 'Expected two distinct profile names')
     profiles = [(udp, 'uot-v2'), (control, 'off')]
     sessions = [snapshot(cli, *profile) for profile in profiles]
     require(sessions[0][1] != sessions[1][1], 'Profiles share a network namespace')
+    if check_link_local:
+        check_guard(cli, profiles, sessions)
     exit_ip = check_https(udp, sessions[0])
     if check_off:
         check_https(control, sessions[1])
@@ -171,17 +226,23 @@ def check(cli, udp, control, check_off=False):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--guard':
+        print(json.dumps(guard_child(*sys.argv[2:])))
+        sys.exit(0)
     if len(sys.argv) == 5 and sys.argv[1] == '--sample':
         print(json.dumps(sample_child(*sys.argv[2:])))
         sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--check-udp-off', action='store_true',
                         help='Compare STUN delivery and rejection at the same numeric target')
+    parser.add_argument('--check-link-local', action='store_true',
+                        help='Verify the upgraded guard and wait for both periodic audits with Manager closed')
     parser.add_argument('project', type=Path)
     parser.add_argument('udp_profile')
     parser.add_argument('tcp_profile')
     args = parser.parse_args()
     try:
-        check(args.project.resolve() / 'castom-firefox', args.udp_profile, args.tcp_profile, args.check_udp_off)
+        check(args.project.resolve() / 'castom-firefox', args.udp_profile, args.tcp_profile,
+              args.check_udp_off, args.check_link_local)
     except (OSError, ValueError, RuntimeError) as error:
         sys.exit(f'FAIL: {error}')
