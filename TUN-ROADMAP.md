@@ -27,42 +27,30 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed UDP-off defaults verified | Destination policy (link-local timeout), upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults, 15/15 isolated gateway and 11/12 TUN denials verified | IPv4 link-local UDP guard, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Investigate the TUN link-local timeout.
-Repeat the isolated policy check from the updated development checkout
-as the desktop user. The installed controller must be available.
-No open browser, proxy panel or application upgrade is required.
+**Immediate next action** — Verify the kernel link-local UDP guard.
+Check the UDP guard in the disposable lab before upgrading the controller.
+Use the updated checkout as the desktop user with the existing controller.
+Browsers can stay open. The proxy panel is optional.
 
 ```bash
 git rev-parse --short HEAD
+/var/cache/castom-firefoxd/trusted/bin/sing-box version | sed -n '1p'
 sudo -v &&
-python3 -I -B experiments/udp/check_policy.py "$HOME/main/castom_firefox/rc4"
+python3 -I -B experiments/udp/check_policy.py "$HOME/main/castom_firefox/rc4" --candidate-link-local
 ```
 
-Record both role summaries and any INCONCLUSIVE lines. Exit 2 means at
-least one missing explicit rejection after completing both series and
-checking cleanup and the binary digest. A client timeout includes the
-route and namespace-local tun0 packet counter deltas. TX counts packets
-from the kernel towards the worker, RX counts packets in the other
-direction. These counters cover the whole interface. A journal mention
-of the link-local destination is supporting information only. Neither
-proves which rule handled an individual datagram. An unexpected outbound
-connection, response, broken control or failed cleanup still fails the run.
-
-The check evaluates installed profile defaults and controller configuration
-builders. It runs the verified sing-box binary in two disposable namespaces
-without a host uplink, testing each hop independently. Only the TUN lab
-has dual-stack default routes via tun0. A loopback listener observes UoT
-CONNECT requests for synthetic public IPv4 controls before and after each
-series. It never forwards traffic. Each denied case must produce an explicit
-socket refusal or stream closure with no outbound connection observed.
-Timeouts are inconclusive and fail the run. The matrix includes private,
-shared, special and IPv6 destinations, plus ports 853, 5353 and 5355.
-Gateway tests add loopback, multicast and port 53. TUN intercepts DNS
-before normal UDP routing. Browser DNS and real external IPv6 remain separate.
+This uses the installed configurations and protected binary with the
+candidate policy rule in the temporary client namespace only. It checks
+the rule order, a TCP route lookup via tun0, and explicit EACCES for
+link-local UDP connect and sendto. The other 11 TUN cases and all 15
+gateway cases retain the previous criteria and public IPv4 controls.
+An incomplete probe stays inconclusive. Confirm cleanup and the binary
+digest. A pass here still requires a separate managed upgrade, launch
+and audit on Ubuntu. No host routing table changes are needed.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -725,8 +713,7 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   The installed profile and launch builders omitted the UDP opt-in.
   The installed TUN and gateway builders defaulted to UDP off.
   This did not exercise Manager profile creation or re-attest the installation.
-- [ ] Isolated dual-stack destination rules (12 TUN and 15 gateway denials
-  with positive controls). The same Ubuntu run stopped at the fifth TUN
+- First isolated dual-stack policy check. The same Ubuntu run stopped at the fifth TUN
   case, 169.254.1.42 port 19042. Neither an explicit socket rejection
   nor an outbound connection was observed within four seconds. The
   remaining cases, trailing control, gateway and final binary digest
@@ -737,7 +724,31 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   Check for the installed link-local reject rule on both hops. All
   38 current suites completed with 334 tests passed and 7 privileged
   tests skipped. Local socket tests distinguished silence from an
-  outbound connection. The updated Ubuntu run remains pending.
+  outbound connection.
+- [x] Ubuntu isolated gateway 15/15 and 11 explicit TUN denials on
+  2026-12-21 at diagnostic checkout [598aabb](https://github.com/ezyhook/castom-firefox/commit/598aabbc5cfeecb26799dde4595b9bc719f97dba).
+  Public IPv4 controls passed before and after each series. The TUN
+  link-local probe remained inconclusive. Both configurations had the
+  reject rule. The route used tun0 with TX and RX deltas of two each.
+  No outbound connection or journal destination mention was observed.
+  Interface counters cannot identify this datagram. Cleanup and the
+  protected binary digest comparison passed. The installed version was
+  not printed.
+- [x] Source analysis and fix [e74b41e](https://github.com/ezyhook/castom-firefox/commit/e74b41e4cf5fa4835f8dd0c2d95853bbfe73387d),
+  2026-12-21. [sing-box v1.14.8](https://github.com/SagerNet/sing-box/blob/v1.14.8/go.mod#L58)
+  selects [sing-tun 5ecc80f](https://github.com/SagerNet/sing-tun/blob/5ecc80f39d21a450778c3ed461c70c947e7e01e4/stack_gvisor_filter.go#L71-L75).
+  Its gVisor link filter writes non-global-unicast packets back before
+  normal forwarding. This is consistent with the timeout. The new
+  controller revision `tun-managed-v1-udp-link-local` installs a priority 1
+  IPv4 UDP prohibit rule for 169.254.0.0/16 in UoT profile namespaces,
+  including port 53. It audits the rule and requires a permission denial
+  on a datagram-free socket connect before the STUN check. TCP and
+  UDP-off sessions retain their prior routing. The previous controller
+  revision remains recognized. All 38 current suites completed with
+  339 tests passed and 7 privileged tests skipped.
+- [ ] Confirm the candidate rule and both full matrices in the isolated
+  Ubuntu lab, then verify the upgraded controller on managed UoT startup.
+  Keep the original timeout separate from the new kernel rejection.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
