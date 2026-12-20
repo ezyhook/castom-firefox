@@ -27,45 +27,26 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay fail-closed, cleanup, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Worker, namespace relay and gateway loss, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, host-relay and worker loss, cleanup, post-relaunch delivery and concurrent TCP-only control verified on Ubuntu | Namespace relay and gateway loss, negative UDP policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Restore the TCP-only control before testing faults.
-On 2026-12-20 the maintainer reported a closed control profile with
-`ip: curl: (28)` after 8002 ms while the UDP profile was active. In the
-[reviewed controller](https://github.com/ezyhook/castom-firefox/blob/205cc856d372e24cb4bf3654d25fabada0aee329/runtime-controller/daemon.py#L1585)
-this identifies the required SOCKS HTTPS exit lookup before TUN creation.
-The follow-up showed a listening local SOCKS5 process, but both the
-HTTPS exit lookup and the pinned-address DoH request timed out through
-that upstream outside the profile. Both endpoints returned HTTP 200
-through the other proxy. The controller remained active. The maintainer
-identified a proxy panel startup issue. Restore the selected proxy in
-its panel and verify IPv4 through the Manager's Proxies page. Relaunch
-the control with its original settings and verify both sessions before
-injecting a fault. The installed revision was not independently verified.
-
-**After recovery** — Test managed UDP worker loss on Ubuntu.
-Run both test browsers, close the Manager window to avoid status polling
-and leave both Firefox windows open until the check finishes. Run this
-from the updated development checkout as the desktop user.
+**Immediate next action** — Test namespace relay loss, then gateway loss.
+Keep the TCP-only `release-test` running. Close the disconnected `udp-test`
+browser and relaunch that profile before each check. Close the Manager
+window to avoid polling and keep both Firefox windows open during each run.
+From the development checkout, run the following as the desktop user.
 
 ```bash
 sudo -v &&
-python3 -I -B experiments/udp/check_fault.py "$HOME/main/castom_firefox/rc4" udp-test release-test --stop tun
+python3 -I -B experiments/udp/check_fault.py "$HOME/main/castom_firefox/rc4" udp-test release-test --stop relay-netns
 ```
 
-This deliberately disconnects `udp-test`. The check first verifies fresh
-transport for both profiles. It stops only the selected network service
-of the current UDP session and observes all four units through systemd
-before asking the controller for status again. It checks for a live browser,
-loopback only and six rejected direct TCP/UDP probes in the original network
-namespace. It then verifies fresh protected DNS and HTTPS in `release-test`.
-
-After the result, close the disconnected Firefox window and relaunch
-`udp-test` to restore access. Test `--stop relay-netns` and `--stop dns`
-in separate fresh sessions. Keep the TCP-only control running throughout.
-The read-only `check_managed.py` command remains available for recovery checks.
+After a successful result, close and relaunch only `udp-test` again, close
+the Manager and repeat the command with `--stop dns`. The `dns` unit is
+the profile's sing-box gateway. Each run deliberately disconnects the UDP
+profile after confirming fresh transport on both profiles. Stop on failure
+and retain the output. After the last run, relaunch `udp-test` for normal use.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -651,7 +632,7 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   [4a80298](https://github.com/ezyhook/castom-firefox/commit/4a80298662267315fc1146a9b7d536fb26ba5105).
   All 20 targeted source tests passed, including simulated shutdown,
   session replacement, a stalled shutdown and inconclusive packet probes.
-  The three remaining live fault cases are tracked below.
+  Live fault results are tracked below.
 - [x] On 2026-12-20, reproduced the control timeout outside Firefox via
   the selected upstream. A listening socket alone did not establish
   forwarding. The other upstream passed both HTTP checks.
@@ -660,8 +641,21 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   retaining the original curl detail. Verified both languages in a simulated
   launch failure. All six Manager health and eight application update tests
   passed along with source integrity review. Live UI verification remains open.
-- [ ] Verify control-profile startup after restoring the upstream.
-- [ ] Ubuntu managed UDP TUN worker loss.
+- [x] TCP-only control recovered on Ubuntu, reported 2026-12-20.
+  After the earlier 8002 ms timeout and proxy panel issue, `release-test`
+  was again managed with BPF and passed protected DNS and matching SOCKS
+  and TUN HTTPS checks both before and after the UDP worker stop.
+- [x] Ubuntu managed UDP TUN worker loss, reported 2026-12-20 with
+  [diagnostic checkout 191e563](https://github.com/ezyhook/castom-firefox/commit/191e563523fc182e21289fa0fa4593b0f1ed7af6).
+  Before the fault, both profiles passed fresh DNS and HTTPS checks.
+  Two STUN replies matched the UDP profile's HTTPS exit. The script stopped
+  only the current `udp-test` TUN unit. It observed all four network units
+  inactive in systemd before its first post-fault status request. The
+  browser remained active with only loopback in the original namespace.
+  All six direct IPv4/IPv6 probes (TCP 443, UDP 53 and 443) were denied.
+  The TCP-only control retained its session and passed fresh HTTPS checks.
+  This run did not independently verify the installed revision or test
+  cleanup after closing the disconnected browser.
 - [ ] Ubuntu managed UDP namespace relay loss.
 - [ ] Ubuntu managed UDP gateway loss.
 - [ ] Ubuntu: prove UDP disabled by default, incompatible upstream
