@@ -27,33 +27,31 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed | Firefox browsing and DNS, upstream route and UDP component promotion/rollback. External IPv6 remains separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT candidate checks implemented | Fresh browser IPv4 comparison, upstream route, live UoT trial, promotion and rollback. External IPv6 remains separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Verify HTTPS and DNS in Firefox.
+**Immediate next action** — Exercise the protected UoT update trial.
 
-Keep both managed Firefox windows and both proxies running. Use the
-installed Manager without reinstalling. For each profile in turn
-(`udp-test`, then `release-test`), use its own Firefox window.
+Close Manager and all managed Firefox sessions. Keep the SOCKS5 proxy
+assigned to the UoT profile available. Upgrade the development installation
+with `install.sh --upgrade --project "$ROOT"` and run the matching
+`--check`. Confirm `tun-managed-v1-udp-trial`, active and enabled.
 
-1. Open [BrowserLeaks DNS](https://browserleaks.com/dns) and wait for
-   the DNS test to finish. Record the resolver operators under **Your DNS
-   Servers** separately from the ISP under **Your IP Address**.
-2. Select the same active profile in Manager and run **Check network**.
-   Compare the browser IPv4 with **External IPv4 (test)** from this fresh
-   gateway request. If the page shows IPv6, open [ipify](https://api.ipify.org/)
-   in the same window for an IPv4 comparison. Ignore the startup IP.
-3. Compare resolver operators with the intended provider for **Active
-   gateway DNS**. Multiple addresses can belong to one provider. Report
-   only the profile, page success, IPv4 agreement and resolver operators.
-   Omit IP addresses, screenshots and logs.
+For a trial without switching binaries, first confirm that the candidate
+slot is empty and that the previous authorized hash is available and
+different from the active one. Stage that retained digest with the protected
+administrator. Run `"$ROOT/castom-firefox" updates trial` as the desktop
+user. Require a UoT v2 success and the `activate-uot` instruction for
+that same digest. Leave the activation command unexecuted. Verify that
+both authorized hashes remain unchanged and no disposable session remains.
+This leaves the staged candidate and time-limited proof for inspection.
+Preserve any existing staged work. Report failures without sharing addresses,
+credentials or raw status.
 
-Treat missing results or a restarted session as inconclusive. Investigate
-any mismatch or unexpected operator before accepting that profile. Manager
-checks the SOCKS gateway and DoH reachability. Only the browser observation
-covers Firefox here. This sample cannot establish leak freedom, intended
-upstream route selection or external IPv6 support.
+A successful rehearsal still leaves actual component promotion, rollback
+and post-switch browser checks open. Separately compare each Firefox IPv4
+with a fresh Manager gateway result and verify the intended upstream route.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -570,7 +568,7 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   `udp_verified_at_start=true`. The latter attests successful startup
   protected DNS, HTTPS parity and two matching STUN transactions according
   to the pinned controller's startup gate. No endpoint IPs or credentials
-  are recorded. Browser-site/DNS acceptance remains outstanding.
+  are recorded. Browser observations are recorded separately below.
 - [x] Ubuntu post-start managed transport (2026-12-17, `ae1fab7`):
   unprivileged installed controller probes succeeded in the active
   namespace with lo and tun0 only, IPv4 default via tun0. Protected
@@ -585,7 +583,17 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   TCP readiness probes passed on attempt 1. This is a two-launch
   observation, not a controlled comparison with the earlier different
   upstream/profile TCP-only timing.
-- [ ] Verify actual Firefox browsing and DNS (browser-side acceptance).
+- [x] Ubuntu Firefox browsing and DNS observation, 2026-12-21. The
+  maintainer reported both profiles after the [ffb3037](https://github.com/ezyhook/castom-firefox/commit/ffb3037312d842285f0295836f39cc5bf017ae37)
+  installation using the [3ca64db](https://github.com/ezyhook/castom-firefox/commit/3ca64dbae7d4021bd7b8158fba5a81ffb33159f7)
+  procedure. Both Firefox windows loaded the BrowserLeaks DNS page.
+  One run showed nine resolvers and the other eight. Each showed
+  Cloudflare as the sole resolver operator. The screenshots do not label
+  profile names. No address, location or screenshot is retained here.
+  This sample cannot establish leak freedom for all traffic or browser
+  IPv6 connectivity.
+- [ ] Compare the browser IPv4 in each session with its fresh Manager
+  gateway result. The supplied screenshots omit those Manager reports.
 - [x] Ubuntu managed host-relay fault and independent profile (reported
   2026-12-18, `ae1fab7`): both the UDP-enabled and TCP-only managed
   profiles were active with BPF before the fault; control HTTPS succeeded.
@@ -792,9 +800,25 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   IPv4 and active resolver and leave IPv4 unavailable on request failure.
   All 38 current suites completed with 345 passes and 7 root-only skips.
   Live browser observations are still required.
-- [ ] Component update and rollback: current binary candidate proof is
-  TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
-  UDP-specific candidate promotion/rollback acceptance gate before release.
+- [x] Protected UoT component trial implementation, 2026-12-21,
+  [b0d5f1b](https://github.com/ezyhook/castom-firefox/commit/b0d5f1b22d4621492f33f49d3ad1f075fc607164).
+  Manager and CLI select one available SOCKS5 proxy assigned to a
+  non-archived UoT profile when any exist. The controller runs the
+  candidate as gateway and TUN worker in a disposable IPv4 session,
+  including the link-local guard, protected DNS, HTTPS and two STUN
+  replies. No fallback to a TCP trial after failure. The administrator
+  matches the requested activation mode to a fresh protected proof
+  bound to the binary digest and current authorization. Existing
+  TCP-only installations keep their automatic trial. Rollback retains
+  its offline recovery path. See [ROOT-RUNTIME.md](ROOT-RUNTIME.md).
+  All 38 current suites completed with 349 passes and seven root-only
+  skips. Simulations covered missing UDP readiness, cleanup, mixed-mode
+  proxy selection, proof mismatch, activation and rollback. Three
+  additional simulations covered the installed link-local revision
+  upgrade, service failure recovery and interrupted publication.
+- [ ] On Ubuntu, verify the disposable UoT trial with a retained binary,
+  followed separately by actual component activation, rollback and
+  managed browser readiness on both versions.
 - [ ] Confirm intended upstream outbound, actual external IPv6 (separate
   feature), Arch/Hyprland acceptance and real HTTP/3/WebRTC decisions.
 
