@@ -10,7 +10,7 @@ fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
 **Tracking issue:** [#3 — Development roadmap and release acceptance](https://github.com/ezyhook/castom-firefox/issues/3).
 
-**Last evidence review:** 2026-12-20. This is the versioned development plan;
+**Last evidence review:** 2026-12-21. This is the versioned development plan;
 the issue is the visible progress checklist. Read both before continuing work.
 Keep completed evidence with the exact revision and test platform. Mark only the
 specific acceptance gate that was exercised; a source test, live desktop test
@@ -19,7 +19,7 @@ checks, scope decisions and the next step. Update the issue and this file after
 each implementation milestone or maintainer acceptance report. Keep the issue
 open until all required gates pass or the maintainer explicitly revises scope.
 
-| Stage | Status on 2026-12-20 | Remaining acceptance |
+| Stage | Status on 2026-12-21 | Remaining acceptance |
 | --- | --- | --- |
 | RC4 baseline | Published candidate; preserved | Do not modify the published RC4 tag |
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
@@ -27,28 +27,31 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery and explicit UDP-off rejection with concurrent TCP controls verified on Ubuntu | Default policy, incompatible upstream, destination policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu | Default policy, destination policy, upstream route, browser DNS/browsing and update acceptance; external IPv6 separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Verify incompatible upstream refusal on Ubuntu.
-Keep both managed browsers open. From the updated development checkout,
-run the following as the desktop user in the Wayland session.
+**Immediate next action** — Verify installed UDP defaults and destination rules.
+Run the isolated destination policy check from the updated development
+checkout as the desktop user. The installed controller must be available.
+No open browser, proxy panel or application upgrade is required.
 
 ```bash
 sudo -v &&
-python3 -I -B experiments/udp/check_incompatible.py "$HOME/main/castom_firefox/rc4" udp-test release-test
+python3 -I -B experiments/udp/check_policy.py "$HOME/main/castom_firefox/rc4"
 ```
 
-The check expects the UDP profile's local SOCKS5 upstream to accept
-unauthenticated requests outside ports 1101–1199 and its DoH server to use
-TCP 443. A temporary password-protected loopback listener forwards only
-public IPv4 TCP 443 through that upstream and refuses the UoT v2 CONNECT.
-The installed controller receives a start request under a fresh name
-with no browser profile. Acceptance requires the specific UDP readiness
-failure, an observed UoT refusal, idle units, no namespace, run directory
-or BPF pins, and fresh checks of both original sessions. A proxy timeout
-alone cannot pass. No installed update or profile edit is required.
+The check evaluates installed profile defaults and controller configuration
+builders. It runs the verified sing-box binary in two disposable namespaces
+without a host uplink, testing each hop independently. Only the TUN lab
+has dual-stack default routes via tun0. A loopback listener observes UoT
+CONNECT requests for synthetic public IPv4 controls before and after each
+series. It never forwards traffic. Each denied case must produce an explicit
+socket refusal or stream closure with no outbound connection observed.
+Timeouts are inconclusive and fail the run. The matrix includes private,
+shared, special and IPv6 destinations, plus ports 853, 5353 and 5355.
+Gateway tests add loopback, multicast and port 53. TUN intercepts DNS
+before normal UDP routing. Browser DNS and real external IPv6 remain separate.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -690,9 +693,25 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   adds an incompatible upstream diagnostic on 2026-12-20. All 37 current
   suites completed with 321 tests passed and 7 privileged tests skipped.
   Eight tests cover loopback SOCKS traffic and simulated controller outcomes.
-- [ ] Ubuntu refusal of an incompatible upstream before browser launch and
-  cleanup of the temporary session with both controls still active.
-- [ ] Verify default UDP policy and public/private/IPv6 policy on the host.
+- [x] Ubuntu incompatible upstream refusal, reported 2026-12-21, diagnostic
+  checkout [bdc20af](https://github.com/ezyhook/castom-firefox/commit/bdc20af6cfc6cbeec328aa3b36c27db4e9b9b6fe).
+  The temporary SOCKS5 peer explicitly rejected UoT v2 CONNECT. The
+  controller reported the mandatory UDP readiness failure before the
+  browser launch step. The probe confirmed idle units and no remaining
+  namespace, session directory or BPF pins. Both original profiles kept
+  their distinct namespaces, worker identities and BPF hooks. Protected
+  DNS and matching SOCKS/TUN HTTPS passed on each side before and after,
+  with two matching STUN responses per round for the enabled profile.
+  The reported SHA identifies the diagnostic checkout only.
+- [x] [5d68240](https://github.com/ezyhook/castom-firefox/commit/5d68240c4eaf58ecfb819981e597a487f4e8b571)
+  adds an isolated policy check on 2026-12-21. The 38 current suites
+  completed with 329 tests passed and 7 privileged tests skipped.
+  Eight new tests include loopback framing, control ordering, refusal
+  criteria, startup defaults, namespace guards and cleanup. Namespace
+  removal is now verified as root when `/run/netns` restricts access.
+- [ ] Ubuntu installed defaults and isolated dual-stack rule checks for
+  both hops (12 TUN and 15 gateway denials with positive controls).
+  These checks do not exercise Manager profile creation or browser DNS.
 - [ ] Component update and rollback: current binary candidate proof is
   TCP/DoH only. Enabled UDP profiles revalidate on every launch; add a
   UDP-specific candidate promotion/rollback acceptance gate before release.
