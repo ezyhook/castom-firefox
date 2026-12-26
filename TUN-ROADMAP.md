@@ -28,38 +28,43 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Firefox features disabled; HTTP/3 transport diagnostic implemented | Live HTTP/3-only transport and browser acceptance; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Firefox features disabled; first host curl lacks HTTP3; protected sing-box compatibility diagnostic implemented | Live HTTP/3-only transport and browser acceptance; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Confirm upstream selection and exercise HTTP/3 transport.
+**Immediate next action** — Exercise HTTP/3 without replacing system curl.
 
 Keep both managed Firefox windows running with the same proxies. No
-application or controller upgrade is required for this diagnostic. Pull the
-development checkout only.
+application or controller upgrade or curl replacement is required.
+The Ubuntu curl 8.18.0 build reported HTTP2 but not HTTP3 and the first
+diagnostic stopped before network probes.
 
-1. In each Firefox session open https://api.ipify.org/ and compare its
-   IPv4 with the fresh Manager network check (External IPv4 (test)) for
-   that profile. Report match or mismatch, not addresses.
-2. In the external proxy panel confirm the intended protected outbound
-   selected for the sing-box SOCKS5 listener on port 1099, including its
-   outbound type, without credentials or endpoint identifiers. Equal
-   observed exits do not establish this policy.
-3. Close Manager and leave both Firefox windows running. Run:
+Close Manager and run the updated checkout-only diagnostic using the
+already authorized sing-box QUIC build:
 
-   ```sh
-   git pull --ff-only origin develop/tun-network
-   sudo -v
-   python3 -I -B experiments/udp/check_quic.py \
-       "$HOME/main/castom_firefox/rc4" udp-test release-test
-   ```
+```sh
+git pull --ff-only origin develop/tun-network
+sudo -v
+python3 -I -B experiments/udp/check_quic.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test --engine sing-box
+```
 
-The check requires a system curl with HTTP3 support and the Cloudflare
-DoH preset on both profiles. Require two HTTP/3-only replies in the UoT
-session, a bounded negative HTTP/3-only sample in the TCP-only control,
-HTTP/2 replies and preserved managed identities. Report unsupported curl
-or missing positive controls as inconclusive. No Firefox preference,
-WebRTC policy or production service is changed. The Stage 4C retained
-artifact rehearsal does not exercise downloading a new upstream release.
+Require two HTTP/3-only Cloudflare trace responses in the UoT session
+with matching HTTP/2 exit IPv4, a bounded negative HTTP/3 sample in the
+TCP-only session with working HTTP/2 before and after, preserved
+namespace/BPF identities and unchanged protected binary authorization
+and digest. This compatibility path uses the same service address as
+the original DoH check but verifies trace responses, not HTTP/3 DoH
+answers. Missing positive controls remain inconclusive. The Firefox
+HTTP/3 and WebRTC settings stay unchanged.
+
+Separately, compare each Firefox IPv4 from https://api.ipify.org/ with
+its own fresh Manager network check (External IPv4 (test)). Report
+match or mismatch, not addresses. In the external proxy panel confirm
+the intended protected outbound selected for the sing-box SOCKS5
+listener on port 1099, including its type, without credentials or
+endpoint identifiers. Equal observed exits do not establish this policy.
+The Stage 4C retained-artifact rehearsal did not exercise downloading
+a new upstream release.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -919,8 +924,35 @@ recording at a website.
   HTTP/3. A timeout is a bounded negative observation, not an explicit
   rejection. All 39 current suites completed with 357 passes and seven
   privileged skips, including eight new diagnostic tests.
-- [ ] Live paired HTTP/3-only DoH transport check on Ubuntu. Missing
-  HTTP3 curl support or unsuccessful positive controls are inconclusive.
+- Ubuntu diagnostic attempt, 2026-12-26, [5ceca8e](https://github.com/ezyhook/castom-firefox/commit/5ceca8e104ee5711a63653875f3d547eab64b84d).
+  System curl 8.18.0 (Ubuntu security-patched 8.18.0-1ubuntu2.9)
+  advertised HTTP2 but not HTTP3. The check returned INCONCLUSIVE at
+  feature detection before any namespace transport probes. This is
+  a tool capability limitation, not evidence of failed QUIC transport.
+- [x] Compatibility diagnostic [0123ac4](https://github.com/ezyhook/castom-firefox/commit/0123ac4263f5f63c1739d9532dcba40a9e04fd4f), 2026-12-26.
+  Review the identical upstream 1.14.8 and 1.14.9
+  [fetch](https://github.com/SagerNet/sing-box/blob/v1.14.9/cmd/sing-box/cmd_tools_fetch.go)
+  and [HTTP/3 client](https://github.com/SagerNet/sing-box/blob/v1.14.9/cmd/sing-box/cmd_tools_fetch_http3.go)
+  implementations. The `http3://` scheme uses a dedicated HTTP/3
+  transport with UDP dialing, without the TCP client. When curl lacks
+  HTTP3, the check selects a reviewed, currently authorized sing-box
+  QUIC binary and validates its digest prior to the probes, inside
+  the HTTP/3 samples and after the paired run. A minimal stdin
+  configuration has a pinned hosts mapping and no inbounds; no new
+  binary or installed configuration is needed. The short-lived fetch
+  process must return an HTTPS Cloudflare trace reporting actual
+  HTTP/3. Two UoT trace exits must match curl's HTTP/2 exit and the
+  control must retain its HTTP/2 exit. A TCP-only successful fetch
+  or response bytes fail; an attempted dial with a transport error
+  or bounded silence is only a negative sample. The original curl
+  DoH path is preserved when supported. All 39 current suites
+  completed with 365 passes and seven privileged skips, including
+  16 targeted diagnostic tests. No protected sing-box binary was
+  available for a live fetch run in the source test environment.
+- [ ] Live paired HTTP/3-only transport check on Ubuntu using the
+  installed sing-box QUIC fetch path. The compatibility path is
+  a trace test, not an HTTP/3 DoH query. Missing positive controls
+  remain inconclusive.
 - [ ] Actual Firefox HTTP/3 enablement design and browser acceptance,
   including HTTP/2 fallback and fail-closed regression checks.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
