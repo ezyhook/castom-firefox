@@ -28,42 +28,37 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample and paired live isolation passed; WebRTC disabled | Controlled HTTP/2 fallback and fail-closed regression with H3 opt-in; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 passed; WebRTC disabled | Fail-closed and browser H3 recovery regression with H3 opt-in; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Exercise controlled loss of QUIC with TCP retained.
+**Immediate next action** — Verify fail-closed and browser H3 recovery.
 
-At the installed development revision `5659bf5`, the maintainer
-observed actual Firefox HTTP/3 in the UoT profile and HTTP/2 in the
-TCP-only control at the same Cloudflare trace endpoint. BrowserLeaks
-in the UoT profile showed the same browser IPv4 as the H3 trace,
-a successful HTTP/2 request, Cloudflare-only DNS, and no reported
-IPv6 or WebRTC addresses. The paired live transport check passed
-with two explicit UDP refusals in the control. This closes actual
-Firefox H3 negotiation, not a controlled fallback or full leak audit.
-The earlier sing-box fetch remains unconfirmed and is not a browser
-regression.
+The Ubuntu controlled fallback trial passed at checkout `8609bcd`
+with the installed development application at `5659bf5`.
+UDP/443 was explicitly prohibited only in the opted-in, IPv4-only UoT
+test namespace, while both profiles retained protected DNS and
+SOCKS/TUN HTTPS, UoT STUN, distinct namespaces and BPF hooks.
+The operator supplied `h2-match` for the fresh trace while the
+rule was active, confirming HTTP/2 and unchanged browser IPv4.
+The exact original IPv4 rules were restored and UDP/443 route
+availability plus paired network checks passed again. Actual H3
+negotiation after restoration has not yet been reported.
 
-Keep the test profiles running on the installed development application.
-First confirm a fresh H3 trace in the opted-in, IPv4-only UoT Firefox.
-Use the [selective QUIC-loss test](experiments/udp/README.md#controlled-browser-http2-fallback-stage-5)
-to temporarily prohibit IPv4 UDP destination port 443 **only in the
-original UoT test namespace**, leaving TCP on tun0, STUN, both session
-identities and all existing security restrictions intact.
-Compare a fresh browser HTTP/2 trace and its IPv4 with the immediately
-preceding H3 trace. The script rechecks and removes the exact temporary
-rule and rechecks both managed profiles. No application upgrade or host
-firewall edit is needed. If cleanup is unconfirmed, close the UoT profile
-and verify idle before relaunching.
+Keep the TCP-only control and opted-in UoT profile running. First
+verify a fresh actual H3 trace in the opted-in Firefox after rule
+restoration; if necessary close and relaunch only that profile.
+Close Manager, then use the existing managed fault harness
+`check_fault.py --stop tun` once. The affected browser must
+remain open but lose network; fresh uncached browser requests
+must fail while the TCP-only control remains online. Close the
+affected Firefox, verify idle/cleanup, relaunch it and confirm
+actual H3 again with protected paired network controls. No
+application upgrade, host firewall rule change, or repeat
+selective fallback trial is required.
 
-Next perform one real fail-closed regression with the HTTP/3 opt-in
-enabled and H3 confirmed (stop the selected test profile's TUN unit
-using the existing managed fault harness); fresh browser requests
-must fail while the TCP-only control remains online. Close/relaunch
-the opted-in profile and verify recovery. Keep WebRTC disabled.
-The exact fresh Manager/browser IPv4 comparison, intended upstream
-outbound, actual new component download, and release/platform gates
-remain separate.
+Keep WebRTC disabled. A fresh exact Manager/browser IPv4
+comparison, intended upstream outbound, actual new component
+download, and release/platform gates remain separate.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -1069,10 +1064,29 @@ recording at a website.
   with 384 passes and seven privileged skips (391 tests), including
   seven new source-only fallback tests. The live rule installation
   and actual browser fallback remain untested in this environment.
-- [ ] Controlled Firefox HTTP/2 fallback under selective IPv4
-  UDP/443 refusal while ordinary TCP and STUN remain protected;
-  full fail-closed and recovery regression with H3 opt-in enabled.
-  Keep HTTP/3 off on ordinary profiles and WebRTC disabled.
+- [x] Ubuntu live selective QUIC-loss / HTTP/2 fallback acceptance,
+  2026-12-26, checkout
+  [8609bcd](https://github.com/ezyhook/castom-firefox/commit/8609bcd86cb38b4f263482f4c6d9f37f93271ced).
+  With the installed H3 opt-in from `5659bf5`, both profiles passed
+  protected DNS, matching SOCKS/TUN HTTPS, UoT STUN and separate
+  namespace/BPF checks before loss. The target's IPv4 UDP/443
+  connect returned explicit EACCES under the added rule; UDP/3478
+  and the TCP TUN route remained available. Both protected profiles
+  and UoT STUN passed again while the rule was applied. The operator
+  entered `h2-match` for a fresh trace, reporting HTTP/2 and the
+  same browser IPv4 as the preceding H3 trace. The script rechecked
+  the selective denial, restored the exact original IPv4 rules,
+  verified the UDP/443 route became available and repeated paired
+  protected network checks successfully. No new application payload
+  or host rules changed. H3 renegotiation after restoration is not
+  yet evidenced by this log; the browser protocol observation and
+  address comparison were operator-reported, not an automated trace
+  parsing or comprehensive leak test.
+- [ ] Full fail-closed and recovery regression with H3 opt-in enabled:
+  actual browser H3 before failure and after relaunch, fresh browser
+  request denial during outage, independent TCP-only control, idle
+  cleanup and paired protected network checks. Keep HTTP/3 off on
+  ordinary profiles and WebRTC disabled.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
   privacy review and acceptance. Keep disabled until those gates pass.
 
