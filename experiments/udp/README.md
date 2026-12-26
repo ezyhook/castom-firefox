@@ -239,8 +239,7 @@ IPv4 gate, not the managed UDP or upstream VPN selection gate. See the
 Once both managed Firefox profiles are active, leave their windows open
 and close Manager. Run this checkout-only diagnostic as the desktop user
 with a fresh sudo authorization. Both profiles must use the Cloudflare
-DoH preset. The system curl must advertise HTTP3 support; no installer
-dependency or browser preference is changed.
+DoH preset. No installer dependency or browser preference is changed.
 
 ```sh
 sudo -v
@@ -250,26 +249,63 @@ python3 -I -B experiments/udp/check_quic.py \
 
 The diagnostic enters each existing namespace, drops root privileges and
 capabilities, verifies the namespace identity and checks for exactly
-lo and tun0. It uses the configured numeric Cloudflare resolver address
-with normal TLS hostname verification, no explicit proxy or host DNS
-lookup, and a synthetic example.com DNS query. It requires HTTP/2 DoH
-on both profiles, HTTP/3-only DoH twice on the UoT profile with a negative
-HTTP/3-only request on the TCP-only profile in between, and another
-HTTP/2 reply on the TCP-only profile. The curl-reported HTTP version,
-HTTP status and matching DNS question/response are verified on the
-positive requests. Both session identities and BPF hooks must remain
-present.
+lo and tun0. Both session identities and BPF hooks must remain present.
+
+By default, the diagnostic selects curl if its feature list includes
+HTTP3. This path uses the numeric Cloudflare resolver address with TLS
+hostname verification, no explicit proxy or host DNS lookup, and a
+synthetic example.com DNS query. It requires HTTP/2 DoH on both profiles,
+HTTP/3-only DoH twice on the UoT profile with a negative HTTP/3-only
+request on the TCP-only profile in between, and another HTTP/2 reply
+on the TCP-only profile. The curl-reported HTTP version, HTTP status
+and matching DNS question/response are verified on positive requests.
+`--engine curl` requires this path explicitly.
+
+**Ubuntu curl compatibility:** if system curl lacks HTTP3 support, the
+default selects the already authorized sing-box 1.14.8 or 1.14.9
+QUIC build, not a downloaded replacement. It can also be selected
+explicitly with `--engine sing-box`. Its SHA-256 must match the controller's
+active authorization and its file must be root-owned and not writable
+by group or others. The digest is checked again inside each HTTP/3
+sample and after the paired run.
+
+The [fetch command](https://github.com/SagerNet/sing-box/blob/v1.14.9/cmd/sing-box/cmd_tools_fetch.go)
+and its [QUIC implementation](https://github.com/SagerNet/sing-box/blob/v1.14.9/cmd/sing-box/cmd_tools_fetch_http3.go)
+are identical in the reviewed 1.14.8 and 1.14.9 sources. The
+`http3://` scheme selects a separate HTTP/3-only client with UDP dialing
+and normal TLS verification, rather than the HTTPS/TCP client. The
+diagnostic invokes only the short-lived fetch command. A minimal
+configuration received on stdin has no inbounds, no proxy, and a hosts
+DNS transport that maps cloudflare-dns.com to 1.1.1.1 without network
+DNS lookups. The trusted binary is never modified. The endpoint is
+`/cdn-cgi/trace` rather than the DoH API because fetch does not expose
+custom request headers or HTTP status metadata.
+
+Require HTTP/2 trace responses with curl on both profiles, two actual
+HTTP/3 trace responses with sing-box in the UoT profile, a bounded
+negative HTTP/3 sample in the TCP-only profile between them, and a fresh
+HTTP/2 control. Validate each trace's hostname, reported protocol,
+HTTPS scheme and IPv4. Both UoT HTTP/3 exits must agree with the
+initial HTTP/2 exit, and the TCP-only exit must remain stable.
+Only an observed fetch dial attempt followed by a transport error or
+the bounded timeout with no output qualifies as a negative sample.
+Any successful fetch or response bytes on the TCP-only path fail;
+TLS/configuration errors or an absent attempt are inconclusive.
+A trace reply is transport evidence, not an HTTP/3 DoH reply or
+independent HTTP status verification. No addresses or raw trace bodies
+are printed.
 
 [curl --http3-only](https://curl.se/docs/manpage.html#--http3-only)
 does not fall back to HTTP/2. [Cloudflare DoH](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/)
-supports HTTP/2 and HTTP/3. If HTTP3 support or positive controls are
-unavailable, the result is inconclusive. An HTTP/3 negotiation in the
-TCP-only profile is a failure; no response within the probe budget is
-only a bounded negative sample, not proof of explicit rejection or
-absence of host leakage.
+supports HTTP/2 and HTTP/3. Engine selection occurs before network probes;
+a failed curl HTTP/3 request never triggers an alternate transport or
+HTTP/2 fallback. If neither reviewed engine is available or positive
+controls fail, the result is inconclusive. No response within the
+probe budget is only a bounded negative sample, not proof of explicit
+rejection or absence of host leakage.
 
-This is IPv4 QUIC transport acceptance using DoH, not Firefox HTTP/3
-acceptance, a general web or DNS-leak test, or a WebRTC test. It does not
-change profile settings, install the candidate, stop services or enable
+This is IPv4 QUIC transport acceptance, not Firefox HTTP/3 acceptance,
+a general web or DNS-leak test, or a WebRTC test. It does not change
+profile settings, install the candidate, stop services or enable
 browser HTTP/3. Report the diagnostic summary without private addresses
 or raw DNS data.
