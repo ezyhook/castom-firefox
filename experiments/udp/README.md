@@ -309,3 +309,66 @@ a general web or DNS-leak test, or a WebRTC test. It does not change
 profile settings, install the candidate, stop services or enable
 browser HTTP/3. Report the diagnostic summary without private addresses
 or raw DNS data.
+
+### DoH3 path comparison after an unconfirmed trace
+
+Use this targeted diagnostic when the HTTP/3 trace does not receive a
+confirmed response. Keep both profiles active with the same upstreams
+and close Manager. No application upgrade is required.
+
+```sh
+sudo -v
+python3 -I -B experiments/udp/check_quic_path.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test
+```
+
+It first checks current protected DNS/HTTPS, two small STUN datagrams
+matching the UoT exit and the independent TCP-only HTTPS control. It then
+uses the protected sing-box binary in the UoT namespace. The source of
+[the H3 DNS transport](https://github.com/SagerNet/sing-box/blob/v1.14.9/dns/transport/quic/http3.go)
+is identical for the reviewed 1.14.8 and 1.14.9 versions. It sets
+QUIC InitialPacketSize to 1200, uses UDP with ALPN h3 and TLS certificate
+verification, POSTs the DNS wire message and requires HTTP 200 before
+decoding the DNS response.
+
+The short-lived fetch command requests `https://api.ipify.org` using
+ordinary HTTPS; its fresh DNS lookup is performed by the only DNS
+transport in its stdin configuration, the H3 resolver at 1.1.1.1:443
+with the selected TLS name and path. Caching is disabled. A successful
+lookup log and public IPv4 HTTPS result matching the existing control
+are required. The HTTPS fetch itself is not HTTP/3. No new listener or
+persistent configuration is created.
+
+The diagnostic first verifies the UDP route via tun0 and the MTU. If
+the direct TUN DoH3 query is unconfirmed, it repeats the same pinned
+resolver lookup using the existing local SOCKS5 UoT v2 relay
+127.0.0.1:1080. The relay configuration uses only an explicit numeric
+H3 destination and the known local TCP relay; it does not open a
+native UDP association or contact the external proxy directly from
+the host. The subsequent HTTPS fetch still uses the TUN. Check for the
+exact UoT dial log as well as a successful DNS lookup. The comparison
+is restricted to the UoT profile; never run it through the TCP-only
+control's relay.
+
+- Direct TUN succeeds: compare a direct H3-only DNS query in the
+  TCP-only control and repeat the direct UoT lookup. Two valid DNS
+  lookups must produce matching HTTPS IPv4; a successful DNS lookup
+  or fetch response on the TCP-only control is a failure.
+- Direct TUN unconfirmed and relay succeeds: the resolver is reachable
+  by the relay path. Focus on the TUN path and differences in QUIC
+  handling, rather than weakening the host BPF policy.
+- Neither path confirms a DNS reply after an observed attempt: check
+  the common gateway/upstream path, the external proxy's UDP/443 policy
+  and resolver reachability. Small STUN success does not prove that
+  larger QUIC datagrams or UDP/443 can pass. Neither silence nor the
+  interface MTU alone identifies a specific drop or MTU defect.
+- Missing lookup/dial evidence, TLS error or an unrelated tool error:
+  keep the result inconclusive and diagnose the reported category.
+
+Both session identities, BPF hooks and the protected binary digest
+are rechecked even after an inconclusive path comparison. No raw
+trace, DNS reply, IP address or upstream log is printed. The negative
+sample establishes no confirmed H3 DNS answer under the probe budget,
+not definitive absence of an HTTP/3 handshake, explicit rejection or
+leak freedom. A successful DoH3 run remains distinct from the original
+HTTP/3 trace and actual Firefox HTTP/3 acceptance.
