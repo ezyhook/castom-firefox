@@ -233,3 +233,43 @@ host relay fault and recovery, no TUN route, cleanup and original managed
 profile/binary guard were verified. This closes the disposable external
 IPv4 gate, not the managed UDP or upstream VPN selection gate. See the
 [Stage 4C plan](../../TUN-ROADMAP.md#stage-4c--managed-optional-ipv4-udp-over-tcp-v2).
+
+## Managed HTTP/3 transport check (Stage 5)
+
+Once both managed Firefox profiles are active, leave their windows open
+and close Manager. Run this checkout-only diagnostic as the desktop user
+with a fresh sudo authorization. Both profiles must use the Cloudflare
+DoH preset. The system curl must advertise HTTP3 support; no installer
+dependency or browser preference is changed.
+
+```sh
+sudo -v
+python3 -I -B experiments/udp/check_quic.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test
+```
+
+The diagnostic enters each existing namespace, drops root privileges and
+capabilities, verifies the namespace identity and checks for exactly
+lo and tun0. It uses the configured numeric Cloudflare resolver address
+with normal TLS hostname verification, no explicit proxy or host DNS
+lookup, and a synthetic example.com DNS query. It requires HTTP/2 DoH
+on both profiles, HTTP/3-only DoH twice on the UoT profile with a negative
+HTTP/3-only request on the TCP-only profile in between, and another
+HTTP/2 reply on the TCP-only profile. The curl-reported HTTP version,
+HTTP status and matching DNS question/response are verified on the
+positive requests. Both session identities and BPF hooks must remain
+present.
+
+[curl --http3-only](https://curl.se/docs/manpage.html#--http3-only)
+does not fall back to HTTP/2. [Cloudflare DoH](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/)
+supports HTTP/2 and HTTP/3. If HTTP3 support or positive controls are
+unavailable, the result is inconclusive. An HTTP/3 negotiation in the
+TCP-only profile is a failure; no response within the probe budget is
+only a bounded negative sample, not proof of explicit rejection or
+absence of host leakage.
+
+This is IPv4 QUIC transport acceptance using DoH, not Firefox HTTP/3
+acceptance, a general web or DNS-leak test, or a WebRTC test. It does not
+change profile settings, install the candidate, stop services or enable
+browser HTTP/3. Report the diagnostic summary without private addresses
+or raw DNS data.
