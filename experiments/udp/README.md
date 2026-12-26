@@ -439,3 +439,59 @@ dual-stack browser selects an IPv6 destination; UDP remains
 IPv4-only by design. Do not weaken the restrictions to pass a
 probe. Controlled fallback, fail-closed tests with HTTP/3 enabled,
 and full release acceptance remain separate gates.
+
+
+## Controlled browser HTTP/2 fallback (Stage 5)
+
+At installed development revision `5659bf5`, the maintainer observed
+actual Firefox H3 in the UoT profile, H2 in the TCP-only control and a
+successful BrowserLeaks H2 request with the same UoT browser IPv4 as
+its H3 trace. The paired managed UDP-off check passed. A successful H2
+request to a different website is not a forced fallback test.
+
+Keep the existing opted-in IPv4-only `udp-test` and TCP-only
+`release-test` browsers running, with Manager closed. Confirm a fresh
+`http=http/3` trace at https://cloudflare.com/cdn-cgi/trace and note its
+IPv4 locally. From the checkout, as the normal desktop user:
+
+```sh
+sudo -v
+python3 -I -B experiments/udp/check_fallback.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test
+```
+
+The development-only test verifies managed preferences, independent
+session identities and current protected transport. It refuses to run
+if IPv4 rule priority 2 is occupied. It adds only the restrictive
+`priority 2 ipproto udp dport 443 prohibit` rule in the original
+UoT IPv4 namespace after checking the namespace identity inside each
+privileged operation. The existing priority 1 link-local guard remains
+unchanged. No host routing/firewall rules, controller, binary or
+preferences are changed. The rule only runs in that namespace; other
+UDP ports and TCP through tun0 remain available.
+
+The script verifies the exact rule delta, no-datagram unprivileged
+UDP connect refusal (EACCES) at port 443 but not 3478, and a TCP
+route via tun0. Both managed profiles must pass protected DNS,
+SOCKS/TUN HTTPS, UoT STUN and separate BPF/namespace checks during
+the fault. Follow its prompt: open the new unique Cloudflare trace
+URL in the UoT Firefox, and enter the actual observed result
+(`h2-match` only if it reports HTTP/2 and the same IPv4 as the
+immediately preceding H3 trace; `h2-mismatch`, `h3`,
+`no-response` or `other` otherwise). The operator comparison is
+manual; no IP address is entered or printed. The observation
+window is 90 seconds; do not close or relaunch either profile
+while the script is running.
+
+The exactly matching temporary rule is removed in a finally block
+after the observation, timeout, normal interrupt or probe failure.
+The original rules, original namespaces/BPF and current protected
+transport are then checked. If cleanup cannot be confirmed (including
+SIGKILL or loss of sudo), close the affected test profile and verify
+idle before relaunching it. Do not remove unrelated rules, weaken
+security or change global settings. If H3 does not immediately resume
+after restoration, close and relaunch only the UoT profile before
+checking its H3 trace; browsers may retain a failed-path backoff.
+A successful selective fallback is not the full fail-closed test:
+use the existing managed fault harness separately with actual H3
+confirmed.

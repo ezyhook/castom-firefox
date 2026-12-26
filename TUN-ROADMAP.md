@@ -28,40 +28,42 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox HTTP/3 opt-in installed and managed per-profile preferences verified on Ubuntu; WebRTC disabled | Actual Firefox H3 negotiation, protected HTTP/2 fallback and fail-closed regression; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample and paired live isolation passed; WebRTC disabled | Controlled HTTP/2 fallback and fail-closed regression with H3 opt-in; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Test the explicit Firefox HTTP/3 opt-in.
+**Immediate next action** — Exercise controlled loss of QUIC with TCP retained.
 
-The Ubuntu paired DoH3 test passed at `d2e7efb`: QUIC/UDP through
-the managed IPv4 TUN/UoT path is confirmed for the pinned resolver.
-The earlier web trace remains unconfirmed. The operator reported no
-explicit UDP restriction in the external proxy panel; its selected
-outbound type and egress path remain unverified.
+At the installed development revision `5659bf5`, the maintainer
+observed actual Firefox HTTP/3 in the UoT profile and HTTP/2 in the
+TCP-only control at the same Cloudflare trace endpoint. BrowserLeaks
+in the UoT profile showed the same browser IPv4 as the H3 trace,
+a successful HTTP/2 request, Cloudflare-only DNS, and no reported
+IPv6 or WebRTC addresses. The paired live transport check passed
+with two explicit UDP refusals in the control. This closes actual
+Firefox H3 negotiation, not a controlled fallback or full leak audit.
+The earlier sing-box fetch remains unconfirmed and is not a browser
+regression.
 
-The development application was upgraded successfully at `5659bf5`.
-Installation checks and six exact installed source comparisons passed.
-Both profiles' generated preferences now have the intended values:
-`udp-test` HTTP/3 enabled, `release-test` HTTP/3 disabled,
-WebRTC disabled in both. The installed controller revision and
-authorized binary pair were preserved. No additional application
-update is necessary for the browser test. See the [browser procedure](experiments/udp/README.md#experimental-firefox-http3-acceptance-stage-5).
+Keep the test profiles running on the installed development application.
+First confirm a fresh H3 trace in the opted-in, IPv4-only UoT Firefox.
+Use the [selective QUIC-loss test](experiments/udp/README.md#controlled-browser-http2-fallback-stage-5)
+to temporarily prohibit IPv4 UDP destination port 443 **only in the
+original UoT test namespace**, leaving TCP on tun0, STUN, both session
+identities and all existing security restrictions intact.
+Compare a fresh browser HTTP/2 trace and its IPv4 with the immediately
+preceding H3 trace. The script rechecks and removes the exact temporary
+rule and rechecks both managed profiles. No application upgrade or host
+firewall edit is needed. If cleanup is unconfirmed, close the UoT profile
+and verify idle before relaunching.
 
-Launch both profiles with their existing proxy/DNS settings. In each browser check a
-Cloudflare trace and the Firefox Network Monitor Protocol column
-after fresh reloads. A response must actually report HTTP/3 in the
-opt-in profile; an Alt-Svc advertisement, a successful page load or
-a configured preference alone is not proof. Report protocol and IP
-match/mismatch only; no raw trace or credentials. A normal HTTP/2
-response is not an HTTP/3 pass. Do not change host firewall rules or
-enable WebRTC.
-
-Compare each Firefox IPv4 from https://api.ipify.org/ with
-its own fresh Manager network check (External IPv4 (test)).
-Check the protected paired network controls after browser tests.
-The remaining gates include controlled HTTP/2 fallback and live
-fail-closed behavior with the opt-in enabled, browser DNS checks,
-the intended upstream route, and actual new component download.
+Next perform one real fail-closed regression with the HTTP/3 opt-in
+enabled and H3 confirmed (stop the selected test profile's TUN unit
+using the existing managed fault harness); fresh browser requests
+must fail while the TCP-only control remains online. Close/relaunch
+the opted-in profile and verify recovery. Keep WebRTC disabled.
+The exact fresh Manager/browser IPv4 comparison, intended upstream
+outbound, actual new component download, and release/platform gates
+remain separate.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -1029,10 +1031,48 @@ recording at a website.
   WebRTC false for both. The later terminal Ctrl+C interrupted the
   manager; the log does not show a save failure. Actual browser
   protocol negotiation and paired live network checks are still open.
-- [ ] Actual Firefox HTTP/3 web negotiation (original trace remains
-  unconfirmed), protected HTTP/2 fallback and fail-closed regression
-  with the opt-in enabled. Keep HTTP/3 off on ordinary profiles and
-  do not infer actual negotiation from a configured preference.
+- [x] Actual Firefox HTTP/3 web negotiation and paired live transport
+  regression on Ubuntu, 2026-12-26, installed revision
+  [5659bf5](https://github.com/ezyhook/castom-firefox/commit/5659bf5cd59883992851b64f9659215609e5da0e).
+  The paired Cloudflare trace screenshot shows `http=http/3` in
+  the UoT profile and `http=http/2` in the TCP-only control, with
+  distinct IPv4 exits. The UoT profile's BrowserLeaks screenshot
+  shows the same IPv4 as its H3 trace, a successful HTTP/2 /ip
+  request, eleven Cloudflare DNS servers in one location, and no
+  IPv6 or WebRTC addresses reported by that test. This establishes
+  H3 negotiation and H2 coexistence, not forced fallback, proof of
+  a particular upstream VPN, or all-traffic leak freedom. DNS
+  operator evidence in this new browser screenshot covers the
+  UoT profile; the earlier both-profile DNS observations and current
+  paired protected DNS checks are recorded separately. No screenshots
+  or raw IP addresses are published.
+  `check_managed.py --check-udp-off` completed successfully: both
+  protected DNS and matching SOCKS/TUN HTTPS, UoT STUN before and
+  after the control samples, two explicit ECONNREFUSED results in
+  the TCP-only control, retained independent namespaces/BPF hooks,
+  and control HTTPS working. The original standalone sing-box
+  H3 fetch remains unconfirmed. A fresh exact browser-to-Manager
+  IPv4 comparison has not yet been supplied.
+- [x] Controlled fallback source test
+  [80a7f0c](https://github.com/ezyhook/castom-firefox/commit/80a7f0c0dd889493da7327d001346854eb8e7dec).
+  Development-only namespace-pinned, additive policy routing test.
+  Require the IPv4-only H3 opt-in target and the TCP-only control;
+  verify managed preferences, unused priority, exact rule delta,
+  explicit UDP/443 EACCES, another UDP port and TCP TUN route.
+  Both paired network sessions must remain intact during the fault.
+  A bounded operator browser observation compares a new HTTP/2 trace
+  and browser IPv4 with its preceding H3 trace. Remove only the exact
+  temporary rule in a finally block and verify original rules and
+  paired network controls. If cleanup is unconfirmed, close the test
+  profile and verify idle. No installed payload, BPF or host rule
+  changes; no new dependencies. All 41 current suites completed
+  with 384 passes and seven privileged skips (391 tests), including
+  seven new source-only fallback tests. The live rule installation
+  and actual browser fallback remain untested in this environment.
+- [ ] Controlled Firefox HTTP/2 fallback under selective IPv4
+  UDP/443 refusal while ordinary TCP and STUN remain protected;
+  full fail-closed and recovery regression with H3 opt-in enabled.
+  Keep HTTP/3 off on ordinary profiles and WebRTC disabled.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
   privacy review and acceptance. Keep disabled until those gates pass.
 
