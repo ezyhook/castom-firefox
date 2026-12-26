@@ -10,7 +10,7 @@ fixed-endpoint host relay. Its current UDP policy rejects non-DNS UDP.
 
 **Tracking issue:** [#3 — Development roadmap and release acceptance](https://github.com/ezyhook/castom-firefox/issues/3).
 
-**Last evidence review:** 2026-12-21. This is the versioned development plan;
+**Last evidence review:** 2026-12-26. This is the versioned development plan;
 the issue is the visible progress checklist. Read both before continuing work.
 Keep completed evidence with the exact revision and test platform. Mark only the
 specific acceptance gate that was exercised; a source test, live desktop test
@@ -19,7 +19,7 @@ checks, scope decisions and the next step. Update the issue and this file after
 each implementation milestone or maintainer acceptance report. Keep the issue
 open until all required gates pass or the maintainer explicitly revises scope.
 
-| Stage | Status on 2026-12-21 | Remaining acceptance |
+| Stage | Status on 2026-12-26 | Remaining acceptance |
 | --- | --- | --- |
 | RC4 baseline | Published candidate; preserved | Do not modify the published RC4 tag |
 | 1 — Audio | Implemented; Ubuntu playback verified | Disabled/enabled/removal, absent service, isolation regression and other desktop acceptance |
@@ -27,31 +27,41 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT candidate checks implemented | Fresh browser IPv4 comparison, upstream route, live UoT trial, promotion and rollback. External IPv6 remains separate |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT candidate checks implemented and live trial passed on retained 1.14.8 | Fresh browser IPv4 comparison, upstream route, live promotion and rollback. External IPv6 remains separate |
 | 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Exercise the protected UoT update trial.
+**Immediate next action** — Verify actual component activation and rollback.
 
-Close Manager and all managed Firefox sessions. Keep the SOCKS5 proxy
-assigned to the UoT profile available. Upgrade the development installation
-with `install.sh --upgrade --project "$ROOT"` and run the matching
-`--check`. Confirm `tun-managed-v1-udp-trial`, active and enabled.
+Keep the same two proxies available. Close Manager and all managed Firefox
+sessions before each component switch. No controller upgrade is required for
+this documentation-only change.
 
-For a trial without switching binaries, first confirm that the candidate
-slot is empty and that the previous authorized hash is available and
-different from the active one. Stage that retained digest with the protected
-administrator. Run `"$ROOT/castom-firefox" updates trial` as the desktop
-user. Require a UoT v2 success and the `activate-uot` instruction for
-that same digest. Leave the activation command unexecuted. Verify that
-both authorized hashes remain unchanged and no disposable session remains.
-This leaves the staged candidate and time-limited proof for inspection.
-Preserve any existing staged work. Report failures without sharing addresses,
-credentials or raw status.
+The retained sing-box 1.14.8 passed the disposable UoT trial with 1.14.9
+still active. Confirm the protected candidate matches that retained hash.
+Reuse the protected trial proof while valid (at most 24 hours, bound to the
+current authorization). If it is missing or expired, refresh the trial
+for the same retained binary; preserve unrelated staged work.
 
-A successful rehearsal still leaves actual component promotion, rollback
-and post-switch browser checks open. Separately compare each Firefox IPv4
-with a fresh Manager gateway result and verify the intended upstream route.
+1. Activate the tested 1.14.8 hash via the protected administrator's
+   `activate-uot` operation through Polkit. Verify the swapped API hashes,
+   on-disk binaries, active/enabled controller and consumption of the
+   candidate and proof.
+2. Open `udp-test` and `release-test` with Manager. Close only Manager
+   and run `experiments/udp/check_managed.py` with `--check-udp-off`.
+   Confirm HTTPS/DNS parity, STUN, both active sessions and explicit
+   rejection in the TCP-only profile.
+3. Close all managed browsers and Manager. Invoke the protected
+   `rollback` operation through Polkit after confirming the swapped
+   hashes and idle state. Verify that 1.14.9 is active again and 1.14.8
+   is retained.
+4. Relaunch the same two profiles and repeat the existing paired transport
+   check on the restored binary. Keep any failed candidate check visible
+   even if rollback and the restored check succeed.
+
+Separately compare each Firefox IPv4 with a fresh Manager gateway result
+and confirm the intended upstream route. A retained-artifact rehearsal
+does not exercise downloading or staging a new upstream release.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -816,9 +826,19 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   proxy selection, proof mismatch, activation and rollback. Three
   additional simulations covered the installed link-local revision
   upgrade, service failure recovery and interrupted publication.
-- [ ] On Ubuntu, verify the disposable UoT trial with a retained binary,
-  followed separately by actual component activation, rollback and
-  managed browser readiness on both versions.
+- [x] Ubuntu/GNOME protected trial on 2026-12-26 at [dd40e2a](https://github.com/ezyhook/castom-firefox/commit/dd40e2acbb3beef3c5eed96ef7dc640fa467fe59).
+  The maintainer upgraded from the link-local revision to
+  `tun-managed-v1-udp-trial`. Installation verification, controller/admin
+  source comparison, active/enabled systemd state and data retention
+  passed. The retained sing-box 1.14.8 was staged while 1.14.9 remained
+  active. `updates trial` returned the protected SOCKS/TUN UoT v2 success
+  and an `activate-uot` instruction for the exact staged hash. Successful
+  return includes the controller's disposable cleanup gate. Both
+  authorized hashes remained unchanged; both named profiles were idle
+  afterward and the controller was active. No actual activation or
+  rollback was attempted in this run.
+- [ ] Actual protected component activation, rollback and managed
+  transport readiness on both retained versions.
 - [ ] Confirm intended upstream outbound, actual external IPv6 (separate
   feature), Arch/Hyprland acceptance and real HTTP/3/WebRTC decisions.
 
