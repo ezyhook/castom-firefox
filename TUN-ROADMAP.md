@@ -28,31 +28,31 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 and managed fail-closed/relaunch transport and old-generation retirement passed; WebRTC disabled | Confirm actual browser H3 recovery; separate WebRTC and media-capture review |
-| 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
+| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 and managed fail-closed/relaunch transport, old-generation retirement and fresh browser H3 after relaunch passed; WebRTC disabled | Exact-artifact acceptance, including browser outage and control H2; separate WebRTC and media-capture review |
+| 6 — Release acceptance | In progress: source/CI blocker corrected and feature-specific acceptance gates added | Full CI, security review, reproducible candidate, exact-artifact Ubuntu acceptance; separate Arch acceptance |
 
-**Immediate next action** — Confirm browser H3 recovery and prepare release review.
+**Immediate next action** — Stage 6 source and artifact qualification.
 
-At checkout `8609bcd` (installed development payload `5659bf5`),
-the maintainer passed live selective QUIC loss, protected fail-closed
-after stopping TUN, and post-relaunch paired protected DNS/HTTPS, STUN
-and separate namespace/BPF checks. The idle RPC had refused because the
-browser unit was not confirmed inactive. The subsequent read-only
-generation check passed: the replacement generation differs, all five
-old systemd units are inactive with zero MainPID or collected, the new
-browser unit is active with a positive MainPID and the generation
-remained stable during the check. No repeat fault test is needed.
+Ubuntu development H3, controlled fallback to H2, managed TUN failure,
+paired transport recovery, old-generation retirement and fresh browser H3
+after manual relaunch are confirmed. The new browser trace reports HTTP/3
+with the same IPv4 as the earlier trace. A fresh control H2 trace on this
+particular relaunch and browser request during the full TUN outage are not
+shown; retain those specific observations for exact-artifact acceptance.
+Keep WebRTC disabled and the default SOCKS/TCP-only policy unchanged.
 
-In the recovered UoT Firefox, confirm a fresh `http=http/3` trace
-and TCP-only control H2. Report fresh browser-request behavior during
-the already completed outage if observed; otherwise keep that specific
-browser observation open for exact-artifact acceptance. A separate
-browser-to-Manager IPv4 comparison, intended upstream outbound and
-actual new component download remain unconfirmed. Keep WebRTC off.
-
-Proceed with Stage 6 source and packaging review in parallel with
-the remaining browser observation; do not treat development-checkout
-evidence as exact-artifact acceptance. Preserve the published RC4 tag.
+The first Stage 6 review inspected the branch against published RC4;
+the tree is 70 commits ahead at the review baseline `a9639fe`.
+The GitHub Actions run at that baseline failed the current source
+and root simulation jobs because `test_runtime_update.py` exceeded
+CPython's static block limit in its multi-mock fixture. The artifact job
+was skipped. Refactor the fixture with ExitStack and preserve the original
+assertions. Require the expanded documented feature-specific acceptance
+keys in the stable builder. Verify CI, review security and packaging,
+build a reproducible candidate, then accept the exact artifact on the
+target desktop. A new component download, intended upstream route and
+fresh Manager/browser IP comparison are separate gates. Do not republish
+or move the RC4 tag, and do not claim readiness based on development tests.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -1107,15 +1107,60 @@ recording at a website.
   This resolves the old-unit retirement question without another
   stop, does not independently reconstruct the earlier idle
   RPC timing, and does not establish a fresh browser H3 trace.
-- [ ] Verify fresh actual Firefox H3 after recovery with TCP-only H2
-  control. Obtain the operator's fresh browser-request observation
-  during the completed outage if available; otherwise retain it as
-  an exact-artifact browser acceptance check. Keep HTTP/3 off on
-  ordinary profiles and WebRTC disabled.
+- [x] Actual Firefox H3 after managed TUN fault/relaunch, Ubuntu,
+  2026-12-26. The maintainer verified the restored browser at
+  Cloudflare's DNS trace endpoint: `http=http/3`, same external
+  IPv4 as the earlier H3 screenshot. No raw address or screenshot
+  is published. Previous paired H2 control, protected DNS/HTTPS, STUN
+  and UDP-off results remain recorded above; the new screenshot
+  covers only the UoT browser, not a simultaneous new H2 trace.
+- [ ] Include fresh browser request denial during full TUN outage
+  and contemporaneous H2 control in exact-artifact acceptance.
+  Keep HTTP/3 off on ordinary profiles and WebRTC disabled.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
   privacy review and acceptance. Keep disabled until those gates pass.
 
 ## Stage 6 — Release and platform acceptance
+
+### Initial release qualification review — 2026-12-26
+
+- Baseline [a9639fe](https://github.com/ezyhook/castom-firefox/commit/a9639fec8448d3a3ed933a021fccfb62d191522b)
+  is 70 commits ahead of the published RC4 tag, with 70 changed files
+  (41 additions and no deletions). A separate local source snapshot
+  was reconstructed and every tracked blob checked against the baseline
+  GitHub tree; the existing working directory was not overwritten.
+- [x] Diagnose the blocking [CI run](https://github.com/ezyhook/castom-firefox/actions/runs/52002947789):
+  legacy job passed; current job and root simulations failed to import
+  `test_runtime_update.py` with `SyntaxError: too many statically nested
+  blocks`; the artifact job was skipped. The fixture now uses
+  ExitStack to enter the unchanged mocks and release them in reverse
+  order. The 19 targeted tests compile and run (16 passed, three
+  root-only skips on an unprivileged source host). Root CI remains required.
+- [x] Expand stable acceptance from the original 10 scenarios to 17:
+  audio permissions, safe network defaults, managed TUN, UoT isolation,
+  UDP destination policy, HTTP/3 fallback/recovery and UoT component
+  update. A missing or unverified new scenario must reject stable
+  qualification. The development probes remain excluded from the archive;
+  run exact-source helpers against the matching installed artifact.
+  These gates do not change runtime code or enable any feature.
+- [x] Local current-suite regression: 41 suites, 392 tests, 385 passed,
+  seven privileged skips and zero failures (Python 3.12.16).
+  The full 50-suite run had one failed legacy suite,
+  `test_flatpak_migration.py`, because `/usr/bin/rsync` is absent;
+  do not count its ten failures/errors as passes. The baseline CI legacy
+  job with its dependencies installed passed. Root CI and updated
+  all-suite CI are still required; no privileged simulation was
+  executed on the local unprivileged source host.
+- [x] Preliminary local source/package integrity and reproducibility:
+  source path, payload/original manifest and controller source pins
+  passed; two archive builds from the same clean local source commit verified extraction/staging
+  and byte equality, with 109 regular files and no experiments,
+  test suites, fixtures or live profile data. This is a local
+  reconstruction check, not a published candidate or the exact
+  GitHub artifact. CI must qualify the final branch commit.
+- [ ] Verify updated CI, inspect the final package inventory and
+  complete production security review; source checks do not substitute
+  for real desktop acceptance.
 
 - [ ] Review the final change set and security boundary; run all source tests,
   review skips, source integrity, dependency and licence checks.

@@ -18,7 +18,8 @@ class ReleaseArtifact(unittest.TestCase):
         for name in ('application_update.py', 'release_lifecycle.py', 'runtime_stage.py',
                      'repair_noexec.py', 'original/VERSION', 'runtime-controller/daemon.py'):
             self.assertTrue(release.included(name), name)
-        for name in ('fixtures/rc2-payload.tar.xz', 'tests/core/daemon.py', 'test_fresh_profiles.py',
+        for name in ('experiments/udp/check_managed.py', 'experiments/tun/live_probe.py',
+                     'fixtures/rc2-payload.tar.xz', 'tests/core/daemon.py', 'test_fresh_profiles.py',
                      'audit/report.md', 'gen_manifest.py', 'run_tests.py', 'build_release.py',
                      'data/profiles/demo/config.json', 'release-acceptance.json', 'github-transcript.json',
                      'payload/data/profiles/demo/config.json', 'payload/app/ui/__pycache__/manager.pyc',
@@ -43,6 +44,23 @@ class ReleaseArtifact(unittest.TestCase):
         record['supported_platforms'].append('arch-hyprland')
         with self.assertRaisesRegex(ValueError, 'Unverified desktop acceptance'):
             release.validate_acceptance(record, 'a'*64, '6.0')
+
+    def test_new_network_and_audio_gates_cannot_be_omitted_or_unverified(self):
+        new_gates = ('audio-permissions', 'network-defaults', 'managed-tun',
+                     'uot-v2-isolation', 'udp-destination-policy',
+                     'http3-fallback-recovery', 'uot-component-update')
+        for gate in new_gates:
+            with self.subTest(gate=gate):
+                record = self.acceptance()
+                scenarios = record['systems']['ubuntu-gnome']['scenarios']
+                del scenarios[gate]
+                with self.assertRaisesRegex(ValueError, 'Unverified desktop acceptance'):
+                    release.validate_acceptance(record, 'a'*64, '6.0')
+                scenarios[gate] = 'not-run'
+                with self.assertRaisesRegex(ValueError, 'Unverified desktop acceptance'):
+                    release.validate_acceptance(record, 'a'*64, '6.0')
+                scenarios[gate] = 'passed'
+                release.validate_acceptance(record, 'a'*64, '6.0')
 
 
 if __name__ == '__main__':

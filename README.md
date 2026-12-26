@@ -249,9 +249,11 @@ downloading and accepting a new release is a separate gate.
 
 ### Experimental Firefox HTTP/3
 
-The managed DoH3 test confirmed QUIC delivery over the IPv4 TUN/UoT
-path. It did not confirm the earlier HTTP/3 web trace or actual Firefox
-negotiation. To test Firefox, edit an idle TUN/UoT profile and separately
+Ubuntu development tests confirmed QUIC delivery over IPv4 TUN/UoT,
+actual Firefox HTTP/3, controlled fallback to HTTP/2 with the same IPv4,
+and HTTP/3 recovery after managed TUN failure and relaunch. These are
+development-checkout results, not exact-archive desktop acceptance.
+To try HTTP/3, edit an idle TUN/UoT profile and separately
 select **Allow HTTP/3 (experimental)**. The equivalent create/edit option
 is `--http3` (disable with `--no-http3`). It is off by default, including
 existing UDP profiles, SOCKS and TCP-only TUN. Disabling UDP removes the
@@ -263,8 +265,8 @@ configuration, not a negotiated protocol.
 Only the managed Firefox HTTP/3 preference changes. WebRTC remains
 disabled, the protected DNS settings and existing controller/BPF rules
 are unchanged, and the browser may use HTTP/2 through the same confined
-TCP path. Do not enable HTTP/3 for production use until actual browser
-negotiation, protected fallback and fail-closed checks are accepted.
+TCP path. The opt-in remains experimental until the exact candidate
+archive passes the required desktop acceptance scenarios.
 Before reverting to an older application payload without HTTP/3 support,
 disable this setting in every enabled profile (including archived
 profiles; restore, disable and rearchive). Backups containing the field

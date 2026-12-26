@@ -28,7 +28,9 @@ PRIMARY_PLATFORM = 'ubuntu-gnome'
 SCENARIOS = ('fresh-install', 'authenticated-proxy', 'independent-profiles',
              'browser-start-stop', 'dns-ip-modes', 'fail-closed',
              'backup-restore-transfer', 'update-rollback', 'reboot-recovery',
-             'deactivate-reactivate')
+             'deactivate-reactivate', 'audio-permissions', 'network-defaults',
+             'managed-tun', 'uot-v2-isolation', 'udp-destination-policy',
+             'http3-fallback-recovery', 'uot-component-update')
 
 
 def included(name):

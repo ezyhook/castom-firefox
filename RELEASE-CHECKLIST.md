@@ -39,7 +39,9 @@ the Ubuntu release and must not be described as verified support.
 ## Desktop acceptance and publication
 
 - [ ] Complete the scenarios in [RELEASE-ACCEPTANCE.md](RELEASE-ACCEPTANCE.md)
-  using this archive on Ubuntu/GNOME/Wayland. Add Arch/Hyprland only when
+  using this archive on Ubuntu/GNOME/Wayland, including the explicit audio,
+  network-default, managed TUN, UoT v2, UDP policy, HTTP/3 recovery and
+  protected UoT component-update gates. Add Arch/Hyprland only when
   promoting it from experimental to declared supported status.
 - [ ] Retain the environment, operator, date and logs for each declared supported system. Record
   failures and untested steps explicitly. Mocked tests do not satisfy this step.

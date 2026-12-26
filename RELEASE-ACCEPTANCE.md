@@ -446,6 +446,25 @@ Use test credentials rather than publishing live proxy secrets in evidence.
 | `update-rollback` | Update the application/Firefox/sing-box using documented commands/UI, check the selected versions, and exercise available rollback and an interrupted/failed update. |
 | `reboot-recovery` | Reboot or interrupt at the documented recovery points, then verify the controller reconstructs a consistent runtime and profiles still launch. |
 | `deactivate-reactivate` | Deactivate/reactivate, check launcher behavior and service state, and confirm that all retained user data remains available. |
+| `audio-permissions` | Default off; opt in while idle, observe the recording-access warning, play audio, remove permission and relaunch. Check missing audio socket fails closed, clone/import does not inherit permission, and network isolation remains intact. Do not claim playback-only isolation or microphone/camera support. |
+| `network-defaults` | A new profile defaults to SOCKS, UDP off, HTTP/3 off and WebRTC disabled. Verify idle-only opt-ins, unsupported combinations refused, proxy-change/clone/import reset rules and restore of the same profile. No global firewall, route, DNS or Flatpak override changes. |
+| `managed-tun` | Exercise both IP policies with protected DoH, matching SOCKS/TUN HTTPS and separate network worker/gateway identities, exact namespace interfaces/routes and BPF. Verify the browser exit matches current protected HTTPS and Manager's fresh network check, including the intended upstream outbound. Test TUN, DNS and each relay loss; fresh browser requests during outage must fail, the independent profile remains online, all old services retire and protected network returns on relaunch. |
+| `uot-v2-isolation` | Run an opted-in IPv4 UoT v2 profile beside a TCP-only control. Require two STUN replies matching fresh protected HTTPS, explicit UDP rejection in the control while HTTPS works, incompatible upstream refusal with cleanup and no direct/native UDP or silent downgrade. Verify both profiles' DNS and network identity. |
+| `udp-destination-policy` | Validate the installed default and active candidate enforcement of local/private, special-purpose, multicast and IPv6 UDP restrictions, prohibited external DNS/DoT/mDNS/LLMNR, and the link-local UDP guard. Verify explicit denials using controlled destinations and positive public IPv4 UoT controls; ensure the TCP route is unchanged. |
+| `http3-fallback-recovery` | Opt in separately on the UoT profile. Observe real Firefox HTTP/3 and TCP-only control HTTP/2. With only UDP/443 selectively denied in the target namespace, observe fresh HTTP/2 with unchanged IPv4, retain protected DNS/HTTPS, STUN and control availability, remove only the test rule, confirm original routes and HTTP/3 recovery. Verify fail-closed and H3 relaunch; WebRTC stays disabled. |
+| `uot-component-update` | Download and stage a verified compatible sing-box candidate, trial protected SOCKS and TUN plus real UoT delivery, consume the bound proof on Polkit activation, exercise retained-binary rollback and verify paired managed profiles on both authorized versions. Confirm failed/incompatible trials never change the active authorization or leave test resources. |
+
+For the development branch's new features, use the matching source checkout's
+reviewed helpers under [experiments/udp](https://github.com/ezyhook/castom-firefox/tree/develop/tun-network/experiments/udp) where
+appropriate, against the installed exact candidate archive. The helpers are
+not shipped in the installation archive. Verify installed source and binary
+identity before a privileged test; use disposable profiles and controlled
+destinations, and compare host state before and after. No production upstream
+configuration or personal address is required in public evidence.
+Actual external IPv6 forwarding, native UDP ASSOCIATE, WebRTC and media
+capture remain deferred and are not required to pass as enabled features;
+do not declare them supported. IPv4/dual policy and rejection of disallowed
+IPv6 paths must still be verified.
 
 A failed or unavailable scenario stays unverified. If a target is not tested,
 do not describe its support as validated. Rerun scenarios affected by changes,

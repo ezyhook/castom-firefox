@@ -281,17 +281,23 @@ class RuntimeUpdate(unittest.TestCase):
                 shutil.rmtree(runs/name)
             old_umask=os.umask(0o077)
             try:
-                with patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust), \
-                        patch.object(broker,'reap'), patch.object(d,'idle'), patch.object(d,'all_idle'), \
-                        patch.object(d,'listener',side_effect=lambda port:port==1096), \
-                        patch.object(d,'ns_exists',return_value=False), patch.object(d,'cmd',side_effect=cmd), \
-                        patch.object(d,'pin_programs',return_value=(root/'pin',{})), patch.object(d,'verify',return_value='six'), \
-                        patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit), \
-                        patch.object(broker,'start_tun',side_effect=tun), patch.object(broker,'wait'), \
-                        patch.object(d,'state',return_value={'ActiveState':'active'}), \
-                        patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')), \
-                        patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove), \
-                        patch.object(d,'browser_present',return_value=False):
+                # Enter each patch through ExitStack instead of nesting a
+                # with-block for every mock (CPython limits static block depth).
+                with contextlib.ExitStack() as stack:
+                    for protection in (
+                        patch.multiple(d,RUNS=runs,PINROOT=root/'pins',CANDIDATE=candidate,PROOF=proof,TRUST=trust),
+                        patch.object(broker,'reap'), patch.object(d,'idle'), patch.object(d,'all_idle'),
+                        patch.object(d,'listener',side_effect=lambda port:port==1096),
+                        patch.object(d,'ns_exists',return_value=False), patch.object(d,'cmd',side_effect=cmd),
+                        patch.object(d,'pin_programs',return_value=(root/'pin',{})), patch.object(d,'verify',return_value='six'),
+                        patch.object(d,'verify_process'),patch.object(broker,'run_unit',side_effect=unit),
+                        patch.object(broker,'start_tun',side_effect=tun), patch.object(broker,'wait'),
+                        patch.object(d,'state',return_value={'ActiveState':'active'}),
+                        patch.object(broker,'stop_network',side_effect=lambda n:events.append('stop')),
+                        patch.object(d,'pids',return_value=[]),patch.object(broker,'remove_run',side_effect=remove),
+                        patch.object(d,'browser_present',return_value=False),
+                    ):
+                        stack.enter_context(protection)
                     if uot:
                         auto=dict(op='probe-auto',endpoint=req['endpoint'],udp_mode='uot-v2')
                         ready=False
