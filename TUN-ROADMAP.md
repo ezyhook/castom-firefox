@@ -28,43 +28,52 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Firefox features disabled; first host curl lacks HTTP3; protected sing-box compatibility diagnostic implemented | Live HTTP/3-only transport and browser acceptance; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Firefox features disabled; HTTP/2 controls passed, first sing-box HTTP/3 trace unconfirmed; DoH3 path comparison implemented | Live HTTP/3-only transport and browser acceptance; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Exercise HTTP/3 without replacing system curl.
+**Immediate next action** — Localize the missing QUIC response.
 
-Keep both managed Firefox windows running with the same proxies. No
-application or controller upgrade or curl replacement is required.
-The Ubuntu curl 8.18.0 build reported HTTP2 but not HTTP3 and the first
-diagnostic stopped before network probes.
+Keep both managed Firefox windows running with the same proxies and
+close Manager. No application upgrade, binary switch or firewall change
+is required. The initial sing-box HTTP/3 trace was unconfirmed even
+though the HTTP/2 trace controls succeeded.
 
-Close Manager and run the updated checkout-only diagnostic using the
-already authorized sing-box QUIC build:
+Check the selected protected outbound for the external SOCKS5 listener
+on port 1099, especially whether the external panel rejects UDP/443 or
+QUIC. Report only the outbound type and whether an explicit rule exists.
+Do not publish credentials or upstream endpoint identifiers, and do
+not remove an intended security rule merely to pass this test.
+
+Run the targeted DoH3 path comparison:
 
 ```sh
 git pull --ff-only origin develop/tun-network
 sudo -v
-python3 -I -B experiments/udp/check_quic.py \
-    "$HOME/main/castom_firefox/rc4" udp-test release-test --engine sing-box
+python3 -I -B experiments/udp/check_quic_path.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test
 ```
 
-Require two HTTP/3-only Cloudflare trace responses in the UoT session
-with matching HTTP/2 exit IPv4, a bounded negative HTTP/3 sample in the
-TCP-only session with working HTTP/2 before and after, preserved
-namespace/BPF identities and unchanged protected binary authorization
-and digest. This compatibility path uses the same service address as
-the original DoH check but verifies trace responses, not HTTP/3 DoH
-answers. Missing positive controls remain inconclusive. The Firefox
-HTTP/3 and WebRTC settings stay unchanged.
+Check fresh protected DNS/HTTPS, small STUN datagrams matching HTTPS,
+the UDP route/MTU and two paths to the same pinned H3 resolver.
+The short-lived HTTPS fetch uses a single H3 DNS resolver; it is the
+DNS request, not the subsequent HTTPS fetch, that uses HTTP/3.
+If TUN DoH3 is unconfirmed, compare the local protected SOCKS5 UoT
+relay path while remaining in the same managed namespace. A successful
+relay result narrows the issue to the TUN path or implementation
+differences; if neither path returns a confirmed response, investigate
+the shared gateway/upstream or resolver path. No-response alone is
+not proof of a blocked port or MTU defect. If direct DoH3 succeeds,
+test the TCP-only negative sample and repeat the positive UoT lookup.
+Preserve both session/BPF identities and the protected binary digest.
+
+The earlier HTTP/3 trace and actual Firefox HTTP/3 acceptance remain
+open. Do not enable HTTP/3 or WebRTC on production profiles yet.
 
 Separately, compare each Firefox IPv4 from https://api.ipify.org/ with
 its own fresh Manager network check (External IPv4 (test)). Report
-match or mismatch, not addresses. In the external proxy panel confirm
-the intended protected outbound selected for the sing-box SOCKS5
-listener on port 1099, including its type, without credentials or
-endpoint identifiers. Equal observed exits do not establish this policy.
-The Stage 4C retained-artifact rehearsal did not exercise downloading
-a new upstream release.
+match or mismatch, not addresses. Equal observed exits do not establish
+the intended upstream outbound. The Stage 4C retained-artifact rehearsal
+did not exercise downloading a new upstream release.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -949,10 +958,42 @@ recording at a website.
   completed with 365 passes and seven privileged skips, including
   16 targeted diagnostic tests. No protected sing-box binary was
   available for a live fetch run in the source test environment.
-- [ ] Live paired HTTP/3-only transport check on Ubuntu using the
-  installed sing-box QUIC fetch path. The compatibility path is
-  a trace test, not an HTTP/3 DoH query. Missing positive controls
-  remain inconclusive.
+- Ubuntu sing-box HTTP/3 trace attempt, 2026-12-26,
+  [bedd6ef](https://github.com/ezyhook/castom-firefox/commit/bedd6efd2351f5edfa0eefee19bbb1b9f1065da5).
+  The diagnostic recognized authorized sing-box 1.14.9 and passed
+  both initial HTTP/2 trace controls. The first UoT profile H3 trace
+  did not return a confirmed response (`no-response`). The script
+  stopped before its TCP-only negative, second H3 positive or final
+  session/digest checks. This is inconclusive, not proof of UDP/443
+  blocking, MTU failure, or a regression in the previously verified
+  small STUN delivery. The installed policy permits numeric public IPv4
+  UDP/443 and denies the previously reviewed excluded destinations;
+  no production network permission is changed.
+- [x] Targeted DoH3 path comparison [6a22485](https://github.com/ezyhook/castom-firefox/commit/6a2248553b58febc3e61d5324d427302c76cd4fc), 2026-12-26.
+  Review the [upstream H3 DNS transport](https://github.com/SagerNet/sing-box/blob/v1.14.9/dns/transport/quic/http3.go)
+  (identical for 1.14.8 and 1.14.9), including numeric UDP dialing,
+  h3 ALPN, TLS validation, 1200-byte InitialPacketSize and HTTP 200
+  DNS wire response parsing. A short-lived HTTPS fetch forces a fresh
+  lookup through the only configured H3 resolver with no network DNS
+  fallback or cache. The protected binary and namespace are verified.
+  Compare direct TUN lookup with explicit local SOCKS5 UoT v2
+  detour if the TUN lookup is unconfirmed; the exact relay dial log
+  and lookup success are required for relay confirmation. The relay
+  bypasses the TUN worker only for the DNS UDP flow and retains the
+  managed gateway and host BPF restrictions. The subsequent HTTPS
+  IPv4 must match the initial protected HTTPS/STUN exit. On a
+  successful direct lookup require a TCP-only negative sample between
+  independent positive UoT lookups. Preserve both namespaces, BPF,
+  authorization and exact binary digest and recheck control HTTPS.
+  No new service, packages or browser preferences. All 40 current
+  source suites completed with 376 passes and seven privileged skips,
+  including eleven targeted path tests. This environment did not have
+  a protected sing-box installation for live path execution.
+- [ ] Live paired DoH3 path comparison and HTTP/3 trace investigation.
+  A DoH3 answer confirms QUIC transport but does not erase the
+  unconfirmed trace attempt. A bounded negative sample proves no
+  confirmed DNS answer in that interval, not absence of a handshake,
+  explicit rejection or leak freedom.
 - [ ] Actual Firefox HTTP/3 enablement design and browser acceptance,
   including HTTP/2 fallback and fail-closed regression checks.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
