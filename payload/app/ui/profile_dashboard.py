@@ -98,9 +98,9 @@ def facts(p):
         (tr('DNS активного шлюза'),shell.dns_label(s.get('dns')) if safe else '—'),
         (tr('IP-режим'),str(p.get('ip_mode','—'))+' · '+str(p.get('network_mode','socks')).upper()),
         (tr('IP-режим шлюза'),str(s.get('ip_mode','—')) if safe else '—'),
-        ('UDP',('UoT v2 · IPv4' + (' · verified at start' if safe and s.get('udp_mode')=='uot-v2'
+        ('UDP / HTTP/3',('UoT v2 · ' + ('H3 opt-in' if p.get('http3') is True else 'H3 off') + (' · IPv4 · verified at start' if safe and s.get('udp_mode')=='uot-v2'
                                       and s.get('udp_verified_at_start') is True else ''))
-                if p.get('udp_mode')=='uot-v2' else 'Off'),
+                if p.get('udp_mode')=='uot-v2' else 'Off · H3 off'),
         (tr('Прокси'),str(p.get('proxy_label',p.get('upstream','—')))),
         ('Gateway',f"127.0.0.1:{p.get('gateway','—')}"),
         (tr('Часовой пояс'),str(p.get('timezone','—'))),

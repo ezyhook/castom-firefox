@@ -20,6 +20,17 @@ def udp_mode(data):
     return udp
 
 
+def http3_enabled(data):
+    """Browser-only opt-in; it never grants an additional network capability."""
+    udp = udp_mode(data)
+    enabled = data.get('http3', False)
+    if type(enabled) is not bool:
+        raise ValueError('Invalid HTTP/3 opt-in')
+    if enabled and udp != 'uot-v2':
+        raise ValueError('HTTP/3 requires TUN with UDP over TCP v2')
+    return enabled
+
+
 def supports_udp(ping):
     return (supports_tun(ping) and type(ping.get('udp_contract')) is int
             and ping['udp_contract']==UDP_CONTRACT and ping.get('udp_modes')==list(UDP_MODES))
@@ -47,7 +58,7 @@ def edit_mode(profile, requested, *, verify_idle):
     previous = network_mode(profile)
     result = dict(profile)
     if requested is None:
-        udp_mode(result)
+        http3_enabled(result)
         return result
     wanted = validate_mode(requested)
     if wanted != previous:
@@ -55,7 +66,7 @@ def edit_mode(profile, requested, *, verify_idle):
         # Explicit SOCKS after TUN is distinct from an old absent field:
         # its preferences must reset the persistent Firefox TRR overrides.
         result['network_mode'] = wanted
-    udp_mode(result)
+    http3_enabled(result)
     return result
 
 
@@ -74,6 +85,7 @@ def start_fields(profile, ping):
     """Build only the network-mode extension to an existing start RPC."""
     mode = network_mode(profile)
     udp = udp_mode(profile)
+    http3_enabled(profile)
     if mode == 'socks':
         # The legacy controller must continue receiving its exact old request.
         return {}
@@ -153,7 +165,7 @@ def network_preferences(profile):
         'network.dns.disablePrefetch': True,
         'network.prefetch-next': False,
         'network.http.speculative-parallel-limit': 0,
-        'network.http.http3.enable': False,
+        'network.http.http3.enable': http3_enabled(profile),
         'network.captive-portal-service.enabled': False,
         'network.connectivity-service.enabled': False,
         'network.manage-offline-status': False,

@@ -243,6 +243,7 @@ def main():
         p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
         p.add_argument('--network-mode', choices=('socks','tun'))
         p.add_argument('--udp-mode', choices=('off','uot-v2'))
+        p.add_argument('--http3', action=argparse.BooleanOptionalAction, default=None)
     legacy=subs.add_parser('legacy')
     legacy.add_argument('name')
     legacy.add_argument('--upstream',type=int,choices=(1096,1099),required=True)
@@ -279,7 +280,7 @@ def maintenance(m,args,name):
         old=verified_files(m,path,name)
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None); c.pop('http3',None)
         replace_config(m,path,old,c)
     elif args.action=='legacy':
         path=ROOT/name
@@ -287,7 +288,7 @@ def maintenance(m,args,name):
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
         c.pop('proxy_id',None)
-        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None)
+        c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None); c.pop('http3',None)
         c['upstream_port']=args.upstream
         replace_config(m,path,old,c)
     else:

@@ -243,8 +243,33 @@ TUN is intercepted for protected DoH. Before launching Firefox, the controller v
 real STUN exchanges with the same mapped IPv4 as the SOCKS HTTPS exit.
 No fallback to native UDP, direct egress or silent TCP-only downgrade.
 The result is a startup capability test, not a continuous liveness check
-or proof of the operator's proxy/VPN outbound. HTTP/3 and WebRTC remain
-disabled. Live component activation and rollback acceptance for UDP is pending.
+or proof of the operator's proxy/VPN outbound. The retained sing-box 1.14.8
+activation and rollback to 1.14.9 passed the Ubuntu managed UDP checks;
+downloading and accepting a new release is a separate gate.
+
+### Experimental Firefox HTTP/3
+
+The managed DoH3 test confirmed QUIC delivery over the IPv4 TUN/UoT
+path. It did not confirm the earlier HTTP/3 web trace or actual Firefox
+negotiation. To test Firefox, edit an idle TUN/UoT profile and separately
+select **Allow HTTP/3 (experimental)**. The equivalent create/edit option
+is `--http3` (disable with `--no-http3`). It is off by default, including
+existing UDP profiles, SOCKS and TCP-only TUN. Disabling UDP removes the
+HTTP/3 opt-in; changing a proxy requires an explicit HTTP/3 choice if it
+was enabled (the editor clears the checkbox on proxy changes).
+Clones and imports never inherit the opt-in. The dashboard displays
+configuration, not a negotiated protocol.
+
+Only the managed Firefox HTTP/3 preference changes. WebRTC remains
+disabled, the protected DNS settings and existing controller/BPF rules
+are unchanged, and the browser may use HTTP/2 through the same confined
+TCP path. Do not enable HTTP/3 for production use until actual browser
+negotiation, protected fallback and fail-closed checks are accepted.
+Before reverting to an older application payload without HTTP/3 support,
+disable this setting in every enabled profile (including archived
+profiles; restore, disable and rearchive). Backups containing the field
+require an application that understands it. This does not change the
+protected sing-box binary activation/rollback procedure.
 
 This is a development candidate, not an accepted stable release. See
 [TUN-ROADMAP.md](TUN-ROADMAP.md) for precise acceptance status.

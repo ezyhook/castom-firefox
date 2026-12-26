@@ -549,7 +549,7 @@ class Manager(Gtk.Application):
             self.message.set_text(tr('Сначала добавь свой прокси, затем создай профиль.'))
             return
         window, box = self.modal(tr('Редактировать профиль') if existing else tr('Новый профиль'))
-        window.set_default_size(740,650)
+        window.set_default_size(740,690)
         grid = Gtk.Grid(column_spacing=12, row_spacing=12)
         box.append(grid)
         fields = {}
@@ -597,8 +597,26 @@ class Manager(Gtk.Application):
         udp = Gtk.CheckButton(label='UDP over TCP v2 (IPv4, experimental)')
         udp.set_active(bool(existing and existing.get('udp_mode')=='uot-v2'))
         udp.set_tooltip_text('Requires TUN and a compatible SOCKS5 UoT v2 upstream. '
-                             'Startup verifies STUN; no automatic fallback. HTTP/3 and WebRTC remain disabled.')
+                             'Startup verifies STUN; no network fallback. HTTP/3 requires a separate opt-in; WebRTC stays disabled.')
         grid.attach(udp,1,10,1,1)
+        http3=Gtk.CheckButton(label=tr('Разрешить HTTP/3 (экспериментально)'))
+        http3.set_active(bool(existing and existing.get('http3') is True))
+        http3.set_tooltip_text(tr('Требуется TUN с UDP over TCP v2. HTTP/3 не гарантирован; HTTP/2 остаётся доступен через защищённый путь. WebRTC выключен.'))
+        grid.attach(http3,1,11,1,1)
+        def http3_availability(*_):
+            idx=upstream.get_selected()
+            allowed=(mode_select.get_selected()==1 and udp.get_active()
+                     and 1<=idx<=len(ids) and items[ids[idx-1]]['kind']=='SOCKS5')
+            if not allowed:
+                http3.set_active(False)
+            http3.set_sensitive(allowed)
+        def proxy_changed(*_):
+            http3.set_active(False)
+            http3_availability()
+        mode_select.connect('notify::selected',http3_availability)
+        udp.connect('toggled',http3_availability)
+        upstream.connect('notify::selected',proxy_changed)
+        http3_availability()
         audio_hint = Gtk.Label(label=tr('Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.'), xalign=0, wrap=True)
         box.append(audio_hint)
         hint = Gtk.Label(label=tr('Имя не изменяется. Для имени хоста прокси при запуске используется прямой bootstrap DoH Cloudflare; DNS сайтов — через прокси. HTTP/SOCKS5 без TLS не шифруют авторизацию.'), xalign=0, wrap=True)
@@ -627,7 +645,9 @@ class Manager(Gtk.Application):
                         raise ValueError('Controller does not support UDP contract 1')
                 previous=existing.get('network_mode','socks') if existing else 'socks'
                 requested=mode if mode!=previous or mode=='tun' else None
-                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested,udp_mode='uot-v2' if udp.get_active() else 'off')
+                if http3.get_active() and (mode!='tun' or not udp.get_active()):
+                    raise ValueError('HTTP/3 requires TUN with UDP over TCP v2')
+                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested,udp_mode='uot-v2' if udp.get_active() else 'off',http3=http3.get_active())
                 if values[1] not in available_timezones():
                     raise ValueError(tr('Неизвестный часовой пояс'))
             except (ValueError, IndexError, OSError, subprocess.SubprocessError) as exc:

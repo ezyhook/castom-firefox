@@ -38,10 +38,10 @@ def normalized_locale(value):
 
 def validate(c, name):
     base={'name','timezone','locale','browser_language','gateway_port'}
-    require(type(c) is dict and set(c)-{'audio','network_mode','udp_mode'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c) is dict and set(c)-{'audio','network_mode','udp_mode','http3'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
     require(type(c.get('audio', False)) is bool, 'Invalid audio permission')
-    net.udp_mode(c)
-    if 'network_mode' in c or 'udp_mode' in c:
+    net.http3_enabled(c)
+    if any(key in c for key in ('network_mode','udp_mode','http3')):
         require(PATHS.version == 2 and 'proxy_id' in c,
                 'Explicit network mode requires a layout-2 catalogue profile')
     settings(c)
@@ -125,7 +125,7 @@ def preferences(c, home):
         'network.dns.disablePrefetch': True,
         'network.prefetch-next': False,
         'network.http.speculative-parallel-limit': 0,
-        'network.http.http3.enable': False,
+        'network.http.http3.enable': net.http3_enabled(c),
         'network.offline-mirrors-connectivity': False,
         'network.manage-offline-status': False,
         'media.peerconnection.enabled': False,
@@ -169,15 +169,19 @@ def audio_args(args, old=None):
 def mode_args(args, old=None, *, verify_idle=None):
     requested=getattr(args,'network_mode',None)
     requested_udp=getattr(args,'udp_mode',None)
+    requested_http3=getattr(args,'http3',None)
+    require(requested_http3 is None or type(requested_http3) is bool, 'Invalid HTTP/3 opt-in')
     if old is None:
         updated={}
         if requested is not None and net.validate_mode(requested)!='socks':
             updated['network_mode']=requested
         if requested_udp is not None and requested_udp!='off':
             updated['udp_mode']=requested_udp
-        net.udp_mode(updated)
+        if requested_http3 is True:
+            updated['http3']=True
+        net.http3_enabled(updated)
         return updated
-    if (requested is not None or requested_udp is not None) and verify_idle is None:
+    if any(value is not None for value in (requested,requested_udp,requested_http3)) and verify_idle is None:
         raise ValueError('Mode edit requires an idle check')
     updated=dict(old)
     changed=False
@@ -191,14 +195,25 @@ def mode_args(args, old=None, *, verify_idle=None):
             updated.pop('udp_mode',None)
         else:
             updated['udp_mode']=requested_udp
-    if net.udp_mode(updated)!=net.udp_mode(old):
+    udp=net.udp_mode(updated)
+    if udp!=net.udp_mode(old):
         changed=True
-    if (net.udp_mode(old)!='off' and getattr(args,'proxy',old.get('proxy_id'))!=old.get('proxy_id')
-            and requested_udp is None):
+    proxy_changed=getattr(args,'proxy',old.get('proxy_id'))!=old.get('proxy_id')
+    if net.udp_mode(old)!='off' and proxy_changed and requested_udp is None:
         raise ValueError('Explicitly select UDP mode when changing the proxy')
+    if requested_http3 is True:
+        updated['http3']=True
+    elif requested_http3 is False or udp=='off':
+        updated.pop('http3',None)
+    if (net.http3_enabled(old) and proxy_changed and udp!='off'
+            and requested_http3 is None):
+        raise ValueError('Explicitly select HTTP/3 when changing the proxy')
+    if net.http3_enabled(updated)!=net.http3_enabled(old) or old.get('http3')!=updated.get('http3'):
+        changed=True
     if changed:
+        require(verify_idle is not None, 'Mode edit requires an idle check')
         verify_idle()
-    return {key:updated[key] for key in ('network_mode','udp_mode') if key in updated}
+    return {key:updated[key] for key in ('network_mode','udp_mode','http3') if key in updated}
 
 
 def create(args):
@@ -247,6 +262,7 @@ def main():
     p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
     p.add_argument('--network-mode', choices=net.NETWORK_MODES)
     p.add_argument('--udp-mode', choices=net.UDP_MODES)
+    p.add_argument('--http3', action=argparse.BooleanOptionalAction, default=None)
     for action in ('read','prefs','inspect'):
         subs.add_parser(action).add_argument('name')
     subs.add_parser('list')

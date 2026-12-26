@@ -1223,6 +1223,9 @@ EN.update({
 
 EN.update({
     'Разрешить звук': 'Allow audio',
+    'Разрешить HTTP/3 (экспериментально)': 'Allow HTTP/3 (experimental)',
+    'Требуется TUN с UDP over TCP v2. HTTP/3 не гарантирован; HTTP/2 остаётся доступен через защищённый путь. WebRTC выключен.':
+        'Requires TUN with UDP over TCP v2. HTTP/3 is not guaranteed; HTTP/2 remains available through the protected path. WebRTC stays disabled.',
     'Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.':
         'Audio server access may also permit microphone recording. Enable only for a trusted profile.',
 })

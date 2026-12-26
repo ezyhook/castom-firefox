@@ -128,6 +128,92 @@ for live in (status, dict(status, udp_mode='uot-v2', udp_verified_at_start=True)
         assert dict(rows)[dashboard.tr('Внешний IPv4 (тест)')]=='—'
 ''')
 
+    def test_http3_explicit_browser_opt_in_and_idle_gate(self):
+        self.python(r'''
+from argparse import Namespace
+from unittest.mock import patch
+import backend, manage, profile, network_mode as net
+import profile_dashboard as dashboard
+old,home=profile.load('tunnel')
+legacy,legacyhome=profile.load('legacy')
+assert not net.http3_enabled(legacy) and not net.http3_enabled(old)
+assert 'user_pref("network.http.http3.enable", false);' in profile.preferences(legacy,legacyhome)
+ping=dict(network_contract=1,network_modes=['socks','tun'],udp_contract=1,udp_modes=['off','uot-v2'])
+valid=dict(old,udp_mode='uot-v2',http3=True)
+assert net.start_fields(valid,ping)=={'network_mode':'tun','udp_mode':'uot-v2'}
+assert profile.validate(valid,'tunnel')==valid
+for bad in (dict(old,http3=True),dict(legacy,http3=True),
+            dict(valid,network_mode='socks'),dict(valid,udp_mode='off'),
+            *(dict(valid,http3=value) for value in (None,1,0,'true',[],{}))):
+    try: profile.validate(bad,bad['name'])
+    except ValueError: pass
+    else: raise AssertionError('Invalid HTTP/3 configuration accepted')
+    try: net.start_fields(bad,ping)
+    except ValueError: pass
+    else: raise AssertionError('Invalid HTTP/3 configuration accepted at launch')
+assert profile.mode_args(Namespace(network_mode='tun',udp_mode='uot-v2',http3=True))=={
+    'network_mode':'tun','udp_mode':'uot-v2','http3':True}
+assert profile.mode_args(Namespace(network_mode='tun',http3=False))=={'network_mode':'tun'}
+for args in (Namespace(http3=True),Namespace(network_mode='tun',http3=True),
+             Namespace(network_mode='tun',udp_mode='uot-v2',http3=1)):
+    try: profile.mode_args(args)
+    except ValueError: pass
+    else: raise AssertionError('Invalid HTTP/3 creation accepted')
+args=Namespace(name='tunnel',timezone='UTC',locale='en_US.UTF-8',
+               language='en-US',port=1106,proxy='a'*32,udp_mode='uot-v2',http3=True)
+with patch.object(manage,'validate_target'),patch.object(manage,'idle') as idle:
+    idle.side_effect=ValueError('active namespace')
+    try: manage.edit(profile,args)
+    except ValueError as exc: assert 'active namespace' in str(exc)
+    else: raise AssertionError('Active HTTP/3 edit accepted')
+    assert profile.load('tunnel')[0]==old
+    idle.side_effect=None;idle.reset_mock()
+    manage.edit(profile,args)
+    idle.assert_called_once_with('tunnel')
+    enabled,_=profile.load('tunnel')
+    assert enabled==valid
+    info=backend.read_profile('tunnel')
+    assert info['http3'] is True
+    assert 'H3 opt-in' in dict(dashboard.facts(info))['UDP / HTTP/3']
+    prefs=(home/'firefox/user.js').read_text()
+    assert 'user_pref("network.http.http3.enable", true);' in prefs
+    assert 'user_pref("media.peerconnection.enabled", false);' in prefs
+    assert 'user_pref("network.trr.mode", 3);' in prefs
+    assert 'user_pref("network.proxy.type", 0);' in prefs
+    assert backend.run(['/usr/bin/python3',profile.HERE/'profile.py','prefs','tunnel']).returncode==0
+    for opt,flag in ((True,'--http3'),(False,'--no-http3')):
+        assert backend.create_args('tunnel','UTC','en_US.UTF-8','en-US',
+            1106,'a'*32,http3=opt)[-1]==flag
+    args.http3=None
+    args.udp_mode=None
+    args.timezone='Europe/Warsaw'
+    manage.edit(profile,args)
+    assert profile.load('tunnel')[0]['http3'] is True
+    # A different upstream needs a fresh explicit HTTP/3 choice.
+    args.proxy='b'*32;args.udp_mode='uot-v2'
+    try: manage.edit(profile,args)
+    except ValueError as exc: assert 'Explicitly select HTTP/3' in str(exc)
+    else: raise AssertionError('HTTP/3 inherited onto a new proxy')
+    args.proxy='a'*32;args.http3=False
+    manage.edit(profile,args)
+    assert 'http3' not in profile.load('tunnel')[0]
+    assert 'user_pref("network.http.http3.enable", false);' in (home/'firefox/user.js').read_text()
+    args.http3=True
+    manage.edit(profile,args)
+    args.http3=None;args.udp_mode='off'
+    manage.edit(profile,args)
+    disabled,_=profile.load('tunnel')
+    assert 'http3' not in disabled and 'udp_mode' not in disabled
+    assert 'user_pref("network.http.http3.enable", false);' in (home/'firefox/user.js').read_text()
+    args.udp_mode='uot-v2';args.http3=True
+    manage.edit(profile,args)
+    args.http3=None;args.udp_mode='off';args.network_mode='socks'
+    manage.edit(profile,args)
+    assert not net.http3_enabled(profile.load('tunnel')[0])
+    assert 'user_pref("network.http.http3.enable", false);' in (home/'firefox/user.js').read_text()
+assert profile.load('legacy')[0]==legacy
+''')
+
     def test_profile_edits_and_legacy_launcher_gate(self):
         self.python(r'''
 from argparse import Namespace
@@ -234,12 +320,17 @@ assert profile.load('legacy')[0] == old
 from argparse import Namespace
 import contextlib
 from unittest.mock import patch
-import backup as b, manage, profile, transfer as t
+import backup as b, manage, profile, transfer as t, clone_profile
 from proxies import Catalogue
 ident = 'a'*32
 Catalogue().write({ident:dict(name='Demo',kind='SOCKS5',host='127.0.0.1',
                              port=1096,auth=False,secret_id=None)})
+args = Namespace(name='tunnel',timezone='UTC',locale='en_US.UTF-8',
+                 language='en-US',port=1106,proxy=ident,udp_mode='uot-v2',http3=True)
+with patch.object(manage,'validate_target'), patch.object(manage,'idle'):
+    manage.edit(profile,args)
 original, home = profile.load('tunnel')
+assert original['http3'] is True
 (home/'firefox/cookies.sqlite').write_bytes(b'tun browser data')
 archive = b.backup_root()/'network.cfbackup'
 password = 'synthetic-network-mode-test-123'
@@ -248,8 +339,17 @@ with patch.object(b,'offline',side_effect=lambda **kw:contextlib.nullcontext(b.n
 extracted = project.parent/'extracted'
 b.extract(archive,password,extracted)
 assert t.source_config(profile,extracted/'profiles-v4/tunnel','tunnel',result) == original
+with patch.object(b,'offline',side_effect=lambda **kw:contextlib.nullcontext(b.names(project))), \
+     patch.object(manage,'validate_target'), patch.object(manage,'command',return_value=''):
+    clone_profile.clone('tunnel','cloned')
+    t.import_profile(archive,password,'tunnel','imported',ident,port=1110)
+for name in ('cloned','imported'):
+    copied,copiedhome=profile.load(name)
+    assert copied['network_mode']=='tun'
+    assert 'udp_mode' not in copied and 'http3' not in copied
+    assert 'user_pref("network.http.http3.enable", false);' in (copiedhome/'firefox/user.js').read_text()
 args = Namespace(name='tunnel',timezone='UTC',locale='en_US.UTF-8',
-                 language='en-US',port=1106,proxy=ident,network_mode='socks')
+                 language='en-US',port=1106,proxy=ident,network_mode='socks',udp_mode='off')
 with patch.object(manage,'validate_target'), patch.object(manage,'idle'):
     manage.edit(profile,args)
 switched, _ = profile.load('tunnel')

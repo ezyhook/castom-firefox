@@ -33,7 +33,7 @@ def read_profile(name):
         raise ValueError(result.stderr.strip() or result.stdout.strip() or 'Profile operation failed')
     value=json.loads(result.stdout); c=value['config']; dns,mode=settings(c)
     return dict(name=name,home=value['home'],gateway=c['gateway_port'],timezone=c['timezone'],
-                locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode,audio=c.get('audio',False),network_mode=net.network_mode(c),udp_mode=net.udp_mode(c))
+                locale=c['locale'],language=c['browser_language'],upstream=str(c.get('proxy_id',c.get('upstream_port'))),dns=dns,ip_mode=mode,audio=c.get('audio',False),network_mode=net.network_mode(c),udp_mode=net.udp_mode(c),http3=net.http3_enabled(c))
 
 
 def session_state(name):
@@ -109,7 +109,7 @@ def snapshot(*, include_state=True):
     return profiles, errors
 
 
-def create_args(name, timezone, locale, language, gateway, upstream, dns=None, ip_mode=None, audio=None, network_mode=None, udp_mode=None):
+def create_args(name, timezone, locale, language, gateway, upstream, dns=None, ip_mode=None, audio=None, network_mode=None, udp_mode=None, http3=None):
     if not valid_name(name):
         raise ValueError('Имя: a-z, 0-9, дефис, до 20 символов; test зарезервировано')
     args=['/usr/bin/python3', HERE / 'manage.py', 'create', name, '--timezone', timezone, '--locale', locale,
@@ -123,6 +123,9 @@ def create_args(name, timezone, locale, language, gateway, upstream, dns=None, i
     if udp_mode is not None:
         if type(udp_mode) is not str or udp_mode not in net.UDP_MODES: raise ValueError('Invalid UDP mode')
         args+=['--udp-mode',udp_mode]
+    if http3 is not None:
+        if type(http3) is not bool: raise ValueError('Invalid HTTP/3 opt-in')
+        args.append('--http3' if http3 else '--no-http3')
     return args
 
 
