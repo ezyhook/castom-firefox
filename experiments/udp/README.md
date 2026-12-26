@@ -372,3 +372,70 @@ sample establishes no confirmed H3 DNS answer under the probe budget,
 not definitive absence of an HTTP/3 handshake, explicit rejection or
 leak freedom. A successful DoH3 run remains distinct from the original
 HTTP/3 trace and actual Firefox HTTP/3 acceptance.
+
+
+## Experimental Firefox HTTP/3 acceptance (Stage 5)
+
+The live paired DoH3 test passed with sing-box 1.14.9 at checkout
+`d2e7efb`: two direct UoT DNS lookups, no confirmed DNS answer
+in the intervening TCP-only sample, matching protected HTTPS,
+unchanged namespaces, BPF hooks and protected binary. This is
+evidence of QUIC transport to the pinned resolver, not actual
+Firefox HTTP/3 or a successful web trace.
+
+Close all managed browsers and Manager before upgrading the
+development installation. From the development checkout:
+
+```sh
+(
+    set -euo pipefail
+    umask 077
+    ROOT="$HOME/main/castom_firefox/rc4"
+    git pull --ff-only origin develop/tun-network
+    git ls-files -z | xargs -0 -r chmod go-w --
+    "$ROOT/castom-firefox" idle udp-test
+    "$ROOT/castom-firefox" idle release-test
+    sudo -v
+    bash install.sh --upgrade --project "$ROOT"
+    bash install.sh --check --project "$ROOT"
+)
+```
+
+Open Manager, edit the idle `udp-test` profile, leave its current
+TUN/UoT v2, proxy and DNS settings selected, and opt into
+**Allow HTTP/3 (experimental)**. Do not enable the option on
+`release-test`; keep it in TCP-only TUN. Start both browsers.
+WebRTC stays disabled. Do not edit about:config or user.js directly.
+
+1. In each browser open https://www.cloudflare.com/cdn-cgi/trace
+   and https://cloudflare-dns.com/cdn-cgi/trace. Reload after the
+   initial request and inspect the `http=` line. The opt-in
+   profile needs an actual `http=http/3` response; the TCP-only
+   control must not negotiate HTTP/3. If necessary use the
+   Firefox Network Monitor Protocol column for fresh successful
+   requests to an H3-capable HTTPS endpoint. An Alt-Svc header
+   alone is not confirmation.
+2. Compare the IPv4 from https://api.ipify.org/ in each browser
+   with that profile's fresh Manager network check. Verify the
+   intended DNS operator in the browsers. Do not report raw IP
+   addresses, trace bodies or credentials.
+3. Close Manager, leave both browsers running and run:
+
+```sh
+sudo -v
+python3 -I -B experiments/udp/check_managed.py \
+    "$HOME/main/castom_firefox/rc4" udp-test release-test \
+    --check-udp-off
+```
+
+The paired check verifies the existing protected transport and
+explicit UDP-off rejection, not the Firefox HTTP/3 protocol.
+A browser HTTP/2 response can be valid protected TCP browsing,
+but is not an H3 pass or proof of a forced fallback scenario.
+If the browser H3 test is unconfirmed, report the observed
+protocol and disable the experimental opt-in after closing
+that browser. IPv4-only mode can be tested separately if the
+dual-stack browser selects an IPv6 destination; UDP remains
+IPv4-only by design. Do not weaken the restrictions to pass a
+probe. Controlled fallback, fail-closed tests with HTTP/3 enabled,
+and full release acceptance remain separate gates.
