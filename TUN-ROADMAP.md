@@ -28,42 +28,31 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 and managed fail-closed/relaunch transport passed; WebRTC disabled | Confirm old generation cleanup and actual browser H3 recovery; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 and managed fail-closed/relaunch transport and old-generation retirement passed; WebRTC disabled | Confirm actual browser H3 recovery; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Confirm previous-generation cleanup and browser H3 recovery.
+**Immediate next action** — Confirm browser H3 recovery and prepare release review.
 
 At checkout `8609bcd` (installed development payload `5659bf5`),
-the maintainer passed the live selective QUIC-loss test and then
-the existing managed TUN fault harness with the opted-in UoT
-profile. The harness observed all four network units inactive
-before post-fault status, the browser service active with
-loopback only and six denied IPv4/IPv6 TCP/UDP probes, and
-the independent TCP-only control still using protected HTTPS.
-The subsequent idle RPC refused because the browser unit was
-not confirmed inactive. The maintainer manually relaunched the
-UoT profile; fresh paired protected DNS/HTTPS, STUN and separate
-namespace/BPF checks all passed. Do not treat the refusal as an
-accepted idle/cleanup test or a confirmed cleanup defect.
+the maintainer passed live selective QUIC loss, protected fail-closed
+after stopping TUN, and post-relaunch paired protected DNS/HTTPS, STUN
+and separate namespace/BPF checks. The idle RPC had refused because the
+browser unit was not confirmed inactive. The subsequent read-only
+generation check passed: the replacement generation differs, all five
+old systemd units are inactive with zero MainPID or collected, the new
+browser unit is active with a positive MainPID and the generation
+remained stable during the check. No repeat fault test is needed.
 
-The controller deliberately requires every component inactive
-with PID 0 and rejects old active/failed generations. Starting
-a new managed session requires idle, no old run marker or pins
-and orphan-unit rejection. Check the current generation differs
-from the old browser generation named in the idle refusal and
-all five old units are inactive/PID 0 (or collected/not found).
-This is a non-disruptive cleanup verification, not a second
-network fault trial. In the presently recovered UoT Firefox,
-confirm a fresh `http=http/3` trace. Ask the maintainer to report
-the fresh browser-request result during the already completed
-outage if observed; if not, keep this browser-specific observation
-open for exact-artifact acceptance rather than repeat network
-probes now. The previous network fault and live recovery tests
-do not need to be rerun. Do not enable WebRTC or modify protections.
+In the recovered UoT Firefox, confirm a fresh `http=http/3` trace
+and TCP-only control H2. Report fresh browser-request behavior during
+the already completed outage if observed; otherwise keep that specific
+browser observation open for exact-artifact acceptance. A separate
+browser-to-Manager IPv4 comparison, intended upstream outbound and
+actual new component download remain unconfirmed. Keep WebRTC off.
 
-Fresh exact Manager/browser IPv4 comparison, intended upstream
-outbound, actual new component download and release/platform
-gates remain separate.
+Proceed with Stage 6 source and packaging review in parallel with
+the remaining browser observation; do not treat development-checkout
+evidence as exact-artifact acceptance. Preserve the published RC4 tag.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -1108,11 +1097,21 @@ recording at a website.
   fresh browser request behavior during the outage, and old
   generation retirement are not established by the supplied
   network-probe log.
-- [ ] Verify old-generation retirement and fresh actual Firefox
-  H3 after recovery. Obtain the operator's fresh browser-request
-  observation during the completed outage if available; otherwise
-  retain it as an exact-artifact browser acceptance check.
-  Keep HTTP/3 off on ordinary profiles and WebRTC disabled.
+- [x] Ubuntu read-only previous-generation retirement check,
+  2026-12-26, following the managed fault and manual relaunch above.
+  The current marker identifies a different valid session generation.
+  All five exact old services (DNS, host relay, namespace relay,
+  TUN and browser) are inactive with MainPID 0 or collected;
+  the new browser service is loaded, active and has a positive
+  MainPID. The marker remained unchanged during inspection.
+  This resolves the old-unit retirement question without another
+  stop, does not independently reconstruct the earlier idle
+  RPC timing, and does not establish a fresh browser H3 trace.
+- [ ] Verify fresh actual Firefox H3 after recovery with TCP-only H2
+  control. Obtain the operator's fresh browser-request observation
+  during the completed outage if available; otherwise retain it as
+  an exact-artifact browser acceptance check. Keep HTTP/3 off on
+  ordinary profiles and WebRTC disabled.
 - [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
   privacy review and acceptance. Keep disabled until those gates pass.
 
