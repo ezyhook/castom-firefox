@@ -27,41 +27,39 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.1–4 — Contract and trusted worker | Implemented and prototype/source tested | Full managed lifecycle and release acceptance |
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
-| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT candidate checks implemented and live trial passed on retained 1.14.8 | Fresh browser IPv4 comparison, upstream route, live promotion and rollback. External IPv6 remains separate |
-| 5 — QUIC and WebRTC | Disabled | HTTP/3 verification; separate WebRTC and media-capture review |
+| 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
+| 5 — QUIC and WebRTC | Firefox features disabled; HTTP/3 transport diagnostic implemented | Live HTTP/3-only transport and browser acceptance; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
-**Immediate next action** — Verify actual component activation and rollback.
+**Immediate next action** — Confirm upstream selection and exercise HTTP/3 transport.
 
-Keep the same two proxies available. Close Manager and all managed Firefox
-sessions before each component switch. No controller upgrade is required for
-this documentation-only change.
+Keep both managed Firefox windows running with the same proxies. No
+application or controller upgrade is required for this diagnostic. Pull the
+development checkout only.
 
-The retained sing-box 1.14.8 passed the disposable UoT trial with 1.14.9
-still active. Confirm the protected candidate matches that retained hash.
-Reuse the protected trial proof while valid (at most 24 hours, bound to the
-current authorization). If it is missing or expired, refresh the trial
-for the same retained binary; preserve unrelated staged work.
+1. In each Firefox session open https://api.ipify.org/ and compare its
+   IPv4 with the fresh Manager network check (External IPv4 (test)) for
+   that profile. Report match or mismatch, not addresses.
+2. In the external proxy panel confirm the intended protected outbound
+   selected for the sing-box SOCKS5 listener on port 1099, including its
+   outbound type, without credentials or endpoint identifiers. Equal
+   observed exits do not establish this policy.
+3. Close Manager and leave both Firefox windows running. Run:
 
-1. Activate the tested 1.14.8 hash via the protected administrator's
-   `activate-uot` operation through Polkit. Verify the swapped API hashes,
-   on-disk binaries, active/enabled controller and consumption of the
-   candidate and proof.
-2. Open `udp-test` and `release-test` with Manager. Close only Manager
-   and run `experiments/udp/check_managed.py` with `--check-udp-off`.
-   Confirm HTTPS/DNS parity, STUN, both active sessions and explicit
-   rejection in the TCP-only profile.
-3. Close all managed browsers and Manager. Invoke the protected
-   `rollback` operation through Polkit after confirming the swapped
-   hashes and idle state. Verify that 1.14.9 is active again and 1.14.8
-   is retained.
-4. Relaunch the same two profiles and repeat the existing paired transport
-   check on the restored binary. Keep any failed candidate check visible
-   even if rollback and the restored check succeed.
+   ```sh
+   git pull --ff-only origin develop/tun-network
+   sudo -v
+   python3 -I -B experiments/udp/check_quic.py \
+       "$HOME/main/castom_firefox/rc4" udp-test release-test
+   ```
 
-Separately compare each Firefox IPv4 with a fresh Manager gateway result
-and confirm the intended upstream route. A retained-artifact rehearsal
-does not exercise downloading or staging a new upstream release.
+The check requires a system curl with HTTP3 support and the Cloudflare
+DoH preset on both profiles. Require two HTTP/3-only replies in the UoT
+session, a bounded negative HTTP/3-only sample in the TCP-only control,
+HTTP/2 replies and preserved managed identities. Report unsupported curl
+or missing positive controls as inconclusive. No Firefox preference,
+WebRTC policy or production service is changed. The Stage 4C retained
+artifact rehearsal does not exercise downloading a new upstream release.
 
 ## Stage 1 — Audio (independent of TUN)
 
@@ -837,8 +835,22 @@ The disposable lab does not enable installed-profile UDP; Stage 4C is separate.
   authorized hashes remained unchanged; both named profiles were idle
   afterward and the controller was active. No actual activation or
   rollback was attempted in this run.
-- [ ] Actual protected component activation, rollback and managed
-  transport readiness on both retained versions.
+- [x] Ubuntu/GNOME protected activation and rollback on 2026-12-26.
+  The installed controller and administrator matched the checkout
+  (implementation [dd40e2a](https://github.com/ezyhook/castom-firefox/commit/dd40e2acbb3beef3c5eed96ef7dc640fa467fe59)).
+  Both profiles were idle, the retained candidate digest matched and
+  the UoT proof was fresh. Polkit `activate-uot` activated 1.14.8
+  and retained 1.14.9, with exact API and on-disk binary digests,
+  active/enabled service and consumed candidate/proof. The relaunched
+  profiles passed protected DNS, matching SOCKS/TUN HTTPS, UoT STUN
+  before and after the TCP-only comparison, two ECONNREFUSED results
+  in UDP-off mode and independent namespaces/BPF hooks. After both
+  sessions became idle, Polkit rollback restored the exact 1.14.9
+  and retained 1.14.8 digests and active/enabled state. The restored
+  pair passed the managed DNS/HTTPS, STUN and separate namespace/BPF
+  checks after relaunch. This accepts the retained-artifact protected
+  activation and rollback, not a new release download or the entire
+  graphical updater workflow.
 - [ ] Confirm intended upstream outbound, actual external IPv6 (separate
   feature), Arch/Hyprland acceptance and real HTTP/3/WebRTC decisions.
 
@@ -896,6 +908,23 @@ from HTTP/2 fallback and STUN/TURN/WebRTC using controlled endpoints. Review
 ICE candidates, local address disclosure and real exit IP. Microphone and
 camera require separate review; audio permission does not imply consent to
 recording at a website.
+
+- [x] Source diagnostic [006da0f](https://github.com/ezyhook/castom-firefox/commit/006da0f1e158aa7081b96fc2b3650ef3ddcb7ff2), 2026-12-26. The checkout-only
+  [managed QUIC check](experiments/udp/README.md#managed-http3-transport-check-stage-5)
+  sends a pinned IPv4 TLS DoH query through each existing TUN namespace
+  with root privileges dropped and no curl proxy or configuration file.
+  HTTP/3-only requires actual HTTP/3 metadata, HTTP 200 and a matching
+  DNS response; HTTP/2 positive controls and preserved session
+  identities are required. The TCP-only sample must not negotiate
+  HTTP/3. A timeout is a bounded negative observation, not an explicit
+  rejection. All 39 current suites completed with 357 passes and seven
+  privileged skips, including eight new diagnostic tests.
+- [ ] Live paired HTTP/3-only DoH transport check on Ubuntu. Missing
+  HTTP3 curl support or unsuccessful positive controls are inconclusive.
+- [ ] Actual Firefox HTTP/3 enablement design and browser acceptance,
+  including HTTP/2 fallback and fail-closed regression checks.
+- [ ] Independent ICE/STUN/TURN/WebRTC and media permission design,
+  privacy review and acceptance. Keep disabled until those gates pass.
 
 ## Stage 6 — Release and platform acceptance
 
