@@ -28,7 +28,7 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 2D.5–9 — Managed TCP TUN | Ubuntu launch, readiness retry, TUN loss, cleanup, relaunch and concurrent native-tail lab accepted | Other fault paths, both IP policies, update/rollback, reboot |
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
-| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox HTTP/3 opt-in implemented; WebRTC disabled | Actual Firefox H3 negotiation, protected HTTP/2 fallback and fail-closed regression; separate WebRTC and media-capture review |
+| 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox HTTP/3 opt-in installed and managed per-profile preferences verified on Ubuntu; WebRTC disabled | Actual Firefox H3 negotiation, protected HTTP/2 fallback and fail-closed regression; separate WebRTC and media-capture review |
 | 6 — Release acceptance | Open | Exact candidate, Ubuntu acceptance, reproducible artifact; separate Arch acceptance |
 
 **Immediate next action** — Test the explicit Firefox HTTP/3 opt-in.
@@ -39,14 +39,15 @@ The earlier web trace remains unconfirmed. The operator reported no
 explicit UDP restriction in the external proxy panel; its selected
 outbound type and egress path remain unverified.
 
-Close both Firefox profiles and Manager, verify idle, update the
-checkout, and upgrade the installed development application (not the
-published release). The installed controller revision and authorized
-sing-box pair are unchanged. See the [browser procedure](experiments/udp/README.md#experimental-firefox-http3-acceptance-stage-5).
+The development application was upgraded successfully at `5659bf5`.
+Installation checks and six exact installed source comparisons passed.
+Both profiles' generated preferences now have the intended values:
+`udp-test` HTTP/3 enabled, `release-test` HTTP/3 disabled,
+WebRTC disabled in both. The installed controller revision and
+authorized binary pair were preserved. No additional application
+update is necessary for the browser test. See the [browser procedure](experiments/udp/README.md#experimental-firefox-http3-acceptance-stage-5).
 
-Enable HTTP/3 only in the idle `udp-test` profile, keeping TUN and
-UoT v2 selected and its existing proxy/DNS. Leave `release-test` in
-TCP-only TUN with HTTP/3 off. Launch both. In each browser check a
+Launch both profiles with their existing proxy/DNS settings. In each browser check a
 Cloudflare trace and the Firefox Network Monitor Protocol column
 after fresh reloads. A response must actually report HTTP/3 in the
 opt-in profile; an Alt-Svc advertisement, a successful page load or
@@ -1012,6 +1013,22 @@ recording at a website.
   reset, and encrypted restore/rollback. All payload hashes match.
   No real GTK/Firefox launch or protected runtime was exercised
   in this source test environment.
+- [x] Ubuntu application upgrade and managed browser preference
+  acceptance, 2026-12-26, [5659bf5](https://github.com/ezyhook/castom-firefox/commit/5659bf5cd59883992851b64f9659215609e5da0e).
+  An initial preference-only check stopped because the laptop still
+  had the earlier `d2e7efb` checkout and HTTP/3 was disabled; no
+  network probes ran. The maintainer subsequently pulled the new
+  revision, verified both profiles idle, completed the transactional
+  upgrade with user data retained, and passed the read-only installation
+  check. Controller revision `tun-managed-v1-udp-trial` remained
+  active/enabled, pending transaction cleared, and both authorized
+  sing-box digests and authorization digest were unchanged. All six
+  compared installed application files matched their checkout sources.
+  After invoking the profile editor, the generated `user.js` files
+  showed HTTP/3 true for `udp-test`, false for `release-test`, and
+  WebRTC false for both. The later terminal Ctrl+C interrupted the
+  manager; the log does not show a save failure. Actual browser
+  protocol negotiation and paired live network checks are still open.
 - [ ] Actual Firefox HTTP/3 web negotiation (original trace remains
   unconfirmed), protected HTTP/2 fallback and fail-closed regression
   with the opt-in enabled. Keep HTTP/3 off on ordinary profiles and
