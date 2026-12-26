@@ -284,18 +284,35 @@ flowchart TD
     Core --> RPC["UID-checked Unix socket"]
     RPC --> Broker["Root network controller"]
     Broker --> NS["Per-profile network namespace"]
-    Broker --> Gateway["Restricted sing-box gateway"]
-    Gateway --> BPF["Pinned upstream / BPF restrictions"]
+    Broker --> Gateway["Restricted host gateway"]
     NS --> Firefox["Private Flatpak Firefox"]
+    Firefox -->|"SOCKS mode"| Relay["Local SOCKS listener / Unix relay"]
+    Firefox -->|"TUN mode"| TUN["tun0 / confined sing-box worker"]
+    TUN --> Relay
+    Relay --> Gateway
+    Gateway --> BPF["Fixed TCP upstream / BPF restrictions"]
     Core --> Data["PROJECT/data"]
 ```
 
-The browser namespace has loopback only. Its local SOCKS listener reaches the
-host gateway through Unix-socket relays. The gateway runs as a dedicated dynamic
-UID; endpoint restrictions are enforced with cgroup BPF and systemd IP filters.
-The controller verifies the expected hooks and periodically rechecks policy.
-Gateway failure removes connectivity; it does not switch Firefox to the host
-network. See [SECURITY.md](SECURITY.md) for the threat model and limits.
+- **SOCKS (default):** the namespace has only loopback, with no external
+  default route. Firefox uses the local SOCKS listener and Unix-socket relays
+  to reach the restricted host gateway.
+- **TUN (opt-in):** the namespace has only loopback and `tun0`, with default
+  routes exclusively through the TUN worker according to the selected IP
+  policy. The worker runs with its own DynamicUser and narrowly scoped
+  namespace-local CAP_NET_ADMIN plus the TUN device. It reaches the same
+  loopback TCP relay; Firefox does not receive those privileges or credentials.
+  There is no host bridge, veth, NAT or direct upstream route in the namespace.
+- **Host gateway:** a separate dynamic UID, pinned executable/configuration,
+  fixed TCP endpoint and cgroup BPF/systemd IP restrictions are verified by
+  the controller. An explicit UoT v2 profile carries permitted IPv4 UDP
+  within the existing TCP relay path, not through a host UDP socket.
+
+The controller verifies the expected hooks, worker identities and topology
+before browser launch and periodically rechecks the policy. Loss of a network
+component or a failed verification stops that profile's network without
+switching Firefox to the host network. See [SECURITY.md](SECURITY.md) for
+the threat model and limits.
 
 | Data | RC4 path |
 | --- | --- |

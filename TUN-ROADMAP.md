@@ -29,7 +29,7 @@ open until all required gates pass or the maintainer explicitly revises scope.
 | 3 — Relay evaluation | UoT v2 selected for first disposable proof | Confirm interop; evaluate native UDP ASSOCIATE separately |
 | 4 — Optional UDP | Stages 4A–4B.2b live accepted; Stage 4C managed IPv4 transport, all four individual network unit stops, cleanup after host-relay loss, post-relaunch delivery with explicit UDP-off rejection and incompatible upstream refusal verified on Ubuntu. Installed defaults and isolated candidate guard verified (12/12 TUN, 15/15 gateway). Ubuntu controller upgrade, scoped guard and periodic audits passed. Firefox loaded BrowserLeaks with Cloudflare-only DNS on both profiles. UoT trial, Polkit activation of retained 1.14.8 and rollback to 1.14.9 passed with managed transport accepted on both versions | Fresh browser IPv4 comparison and intended upstream route. A new component download and external IPv6 remain separate |
 | 5 — QUIC and WebRTC | Paired live DoH3 succeeded in UoT and had no confirmed answer in TCP-only TUN; earlier HTTP/3 trace unconfirmed. Explicit experimental Firefox H3 installed and actual browser H3 confirmed; TCP-only H2, UoT H2, BrowserLeaks sample, paired live isolation and controlled HTTP/2 fallback with unchanged browser IPv4 and managed fail-closed/relaunch transport, old-generation retirement and fresh browser H3 after relaunch passed; WebRTC disabled | Exact-artifact acceptance, including browser outage and control H2; separate WebRTC and media-capture review |
-| 6 — Release acceptance | In progress: source/CI blocker corrected and feature-specific acceptance gates added | Full CI, security review, reproducible candidate, exact-artifact Ubuntu acceptance; separate Arch acceptance |
+| 6 — Release acceptance | In progress: source/CI blocker corrected; 17 feature-specific acceptance gates; first complete CI and verified archive passed | Final documentation CI, production security review, select exact artifact and complete Ubuntu acceptance; separate Arch acceptance |
 
 **Immediate next action** — Stage 6 source and artifact qualification.
 
@@ -48,9 +48,12 @@ and root simulation jobs because `test_runtime_update.py` exceeded
 CPython's static block limit in its multi-mock fixture. The artifact job
 was skipped. Refactor the fixture with ExitStack and preserve the original
 assertions. Require the expanded documented feature-specific acceptance
-keys in the stable builder. Verify CI, review security and packaging,
-build a reproducible candidate, then accept the exact artifact on the
-target desktop. A new component download, intended upstream route and
+keys in the stable builder. The corrected source at `332d8b0` passed current and legacy
+CI, all seven root simulations and artifact verification. Its CI
+archive digest matched the local repeat builds. Review the remaining
+production security boundary and packaging, verify CI on any subsequent
+documentation revision, select a reproducible candidate, then accept
+the exact selected artifact on the target desktop. A new component download, intended upstream route and
 fresh Manager/browser IP comparison are separate gates. Do not republish
 or move the RC4 tag, and do not claim readiness based on development tests.
 
@@ -1158,6 +1161,21 @@ recording at a website.
   test suites, fixtures or live profile data. This is a local
   reconstruction check, not a published candidate or the exact
   GitHub artifact. CI must qualify the final branch commit.
+- [x] Complete CI on [332d8b0](https://github.com/ezyhook/castom-firefox/commit/332d8b05999d31e8654c5a3b08dabe13bd80073a),
+  [run 52003554553](https://github.com/ezyhook/castom-firefox/actions/runs/52003554553):
+  current 41/41 suites, legacy 9/9 suites and all seven reviewed root
+  simulations passed. The artifact job also passed source review,
+  extraction and payload preparation. Its 109-file candidate archive
+  SHA-256 `d26a32789a8b86979f66e6a839d1a02f2211ce1b3dd65de150544ca25b47173b`
+  exactly matches both local repeat builds from the identical source
+  tree. The CI receipt reports desktop acceptance not-attested;
+  no release or tag was published. Subsequent documentation changes
+  change shipped archive bytes and require a new artifact receipt.
+- [x] Correct README architecture and the threat model to describe both
+  actual network modes, the separate namespace-local worker capability,
+  fixed TCP host gateway, optional IPv4 UDP encapsulation and bounded
+  verification claims. SOCKS/UDP/HTTP3 defaults and runtime controls
+  remain unchanged.
 - [ ] Verify updated CI, inspect the final package inventory and
   complete production security review; source checks do not substitute
   for real desktop acceptance.

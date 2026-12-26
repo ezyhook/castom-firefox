@@ -9,9 +9,27 @@ private IP addresses or unredacted logs to public issues.
 
 ## Threat model
 
-Managed Firefox instances inherit loopback-only network namespaces and a restricted
-Flatpak sandbox. The gateway uses a separate DynamicUser, systemd restrictions,
-credential files and cgroup BPF filters. If a gateway cannot be verified, its network
+Managed Firefox instances inherit per-profile network namespaces and a
+restricted Flatpak sandbox. The default SOCKS namespace exposes only loopback;
+explicit TUN mode exposes only loopback and a verified tun0 path. Neither
+mode adds a physical interface, host bridge, veth or direct upstream route
+to the namespace. The TUN worker has a separate DynamicUser and scoped
+CAP_NET_ADMIN inside that namespace, not in the host network. Firefox does
+not receive the TUN device, gateway credentials or worker privileges.
+
+The host gateway uses its own DynamicUser, restricted credential files,
+systemd restrictions and cgroup BPF filters limiting it to the selected
+TCP upstream. Optional IPv4 UoT v2 encapsulates allowed UDP within that
+TCP path. UDP is off by default; local, reviewed special-purpose and
+multicast destinations, IPv6 UDP and disallowed resolver ports are
+rejected by the configured policy, with port 53 DNS interception in
+TUN and an additional namespace-local link-local UDP guard in UoT mode.
+HTTP/3 is a separate explicit opt-in; WebRTC remains disabled.
+The startup proof checks protected DNS/HTTPS, and two matching STUN
+replies for UoT. It is not proof of continuous upstream liveness,
+a specific upstream outbound interface or absence of all leaks.
+
+If a gateway, relay or TUN worker cannot be verified, that profile's network
 services are stopped. Periodic verification is cooperative, not a hard real-time
 watchdog. These measures are intended to contain managed browser traffic and reduce
 access to host data. They are not protection against a compromised kernel, root,
