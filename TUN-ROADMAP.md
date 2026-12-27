@@ -1180,6 +1180,43 @@ recording at a website.
   complete production security review; source checks do not substitute
   for real desktop acceptance.
 
+### Production lifecycle and RPC audit — 2026-12-27
+
+Baseline [aaab2b4](https://github.com/ezyhook/castom-firefox/commit/aaab2b47c517016add53f6a7ea47e3429d55e43a)
+passed all four jobs in [run 52003764460](https://github.com/ezyhook/castom-firefox/actions/runs/52003764460).
+The following production defects were addressed in a separate verified source
+tree, without changing application payload, the sing-box binaries, BPF program,
+UDP destination policies or browser defaults.
+
+- [x] Start the protected session transaction before namespace creation and
+  topology checks. Record the identity of a newly created TUN namespace before
+  later fallible operations; retain an ambiguous marker instead of deleting a
+  namespace by name alone. Remove the disposable trial's redundant name-only
+  cleanup. Test early failure, unknown existing topology and ambiguous identity.
+- [x] Handle systemd-run errors/timeouts after the browser launch has been
+  issued, including when systemd has already created the unit. Scope cleanup to
+  the previously absent generation; preserve strict idle and orphan checks.
+  Report the original startup error alongside incomplete cleanup.
+- [x] Reserve managed gateway and loopback upstream ports in both directions
+  until session cleanup, even when a listener has stopped. Shared upstreams
+  and equal ports at unrelated remote addresses remain permitted.
+- [x] Bound a complete RPC receive and response write, reject duplicate JSON
+  fields and non-JSON constants, and escape invalid Unicode in error responses.
+  The input deadline does not bound valid controller operations.
+- [x] Pin the lifecycle-audit controller revision and retain exact historical
+  authorization for the preceding UDP-trial revision. Exercise a controller-only
+  upgrade with current application payload and verify preserved user data,
+  component digests and enabled/active state.
+- [x] Local current-suite regression: 41 suites, 400 tests, 393 passed,
+  seven root-only skips and zero failures. Source/package pin review passed.
+  Root simulations and full legacy CI are required on the exact new commit;
+  the local source host is unprivileged and lacks rsync.
+- [ ] Verify all exact-commit CI jobs and the resulting artifact. Perform a
+  focused on-host upgrade/relaunch/cleanup smoke on the corrected controller
+  before final archive acceptance. No claim is made that the earlier idle
+  refusal was a bug; the new tests address independently identified failure
+  paths.
+
 - [ ] Review the final change set and security boundary; run all source tests,
   review skips, source integrity, dependency and licence checks.
 - [ ] Build a candidate from a clean commit, verify the package allowlist and

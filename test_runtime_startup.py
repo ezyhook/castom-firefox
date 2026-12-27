@@ -74,20 +74,42 @@ class RuntimeStartup(unittest.TestCase):
             self.assertEqual(self.daemon.wait_browser('demo',1000,'net:[55]'),321)
             process.assert_called_once_with('demo',1000,'net:[55]')
 
-    def simulated_start(self,ready_error=None,network_error=None,mode='socks',tun_error=None):
+    def simulated_start(self,ready_error=None,network_error=None,mode='socks',tun_error=None,
+                        prepare_fault=None,existing_namespace=False):
         d=self.daemon;runs=self.root/'runs';runs.mkdir();binary=self.root/'sing-box';binary.write_bytes(b'not executed')
         broker=object.__new__(d.Broker)
         broker.uid=os.getuid();broker.gid=os.getgid();broker.home=str(self.root);broker.user='fixture'
         broker.project=self.root;broker.last_verified={};broker.audit_counts={};broker.launch_regions={};broker.tun_sessions={}
         events=[]
+        self.namespace_events=[]
+        namespace_live=existing_namespace
         states={part:dict(LoadState='not-found',ActiveState='inactive',MainPID='0') for part in d.PARTS}
         def command(tool,*args,**kwargs):
+            nonlocal namespace_live
+            if (tool,args[:2])==('ip',('netns','add')):
+                self.assertTrue((runs/'demo/unit-generation').is_file())
+                if mode=='tun':self.assertEqual((runs/'demo/tun-session').read_text(),'pending\n')
+                namespace_live=True
+                self.namespace_events.append('add')
+            if (tool,args[:2])==('ip',('netns','delete')):
+                self.assertTrue(namespace_live)
+                namespace_live=False
+                self.namespace_events.append('delete')
             if '/usr/bin/curl' in args:
                 if mode=='tun':return subprocess.CompletedProcess([],0,'8.8.8.8','')
                 raise RuntimeError('IP display endpoint is unavailable')
-            if '-j' in args and 'link' in args:return subprocess.CompletedProcess([],0,'[{"ifname":"lo"}]','')
+            if '-j' in args and 'link' in args:
+                if prepare_fault=='links':raise RuntimeError('link inspection failed')
+                if prepare_fault=='unowned':return subprocess.CompletedProcess([],0,'[{"ifname":"lo"},{"ifname":"unknown0"}]','')
+                return subprocess.CompletedProcess([],0,'[{"ifname":"lo"}]','')
+            if '/usr/bin/ss' in args and prepare_fault=='listener':
+                return subprocess.CompletedProcess([],0,'occupied','')
             if '/usr/bin/readlink' in args:return subprocess.CompletedProcess([],0,'net:[999999]','')
             return subprocess.CompletedProcess([],0,'','')
+        def identity(name):
+            self.assertTrue(namespace_live)
+            if prepare_fault=='identity':raise RuntimeError('identity inspection failed')
+            return 'net:[999999]'
         def launch(name,part,*args,**kwargs):
             events.append(part);broker.launch_regions[name]=set()
             states[part].update(ActiveState='active',MainPID='123')
@@ -117,7 +139,7 @@ class RuntimeStartup(unittest.TestCase):
              patch.object(d,'verify',side_effect=network_error,return_value='all filters'), \
              patch.object(d,'verify_process'),patch.object(d.os,'chown'), \
              patch.multiple(broker,run_unit=Mock(side_effect=launch),wait=Mock(),start_tun=Mock(side_effect=tunnel),verify_network=Mock(return_value=('six',62002))), \
-             patch.object(d,'namespace_identity',return_value='net:[999999]'),patch.object(d,'ns_exists',return_value=False), \
+             patch.object(d,'namespace_identity',side_effect=identity),patch.object(d,'ns_exists',side_effect=lambda name:namespace_live), \
              patch.object(d,'state',side_effect=lambda name,part:dict(states[part])), \
              patch.object(d,'wait_browser',side_effect=ready), \
              patch.object(d,'stop_started_browser',side_effect=stop_browser), \
@@ -149,6 +171,34 @@ class RuntimeStartup(unittest.TestCase):
         self.assertEqual(str(error),'TUN readiness failed')
         self.assertEqual(events,['dns','relay-host','relay-netns','tun','stop-network'])
         self.assertIsNone(result)
+        self.assertFalse((runs/'demo').exists())
+
+    def test_tun_early_namespace_failure_cleans_owned_namespace(self):
+        for fault in ('links','listener'):
+            with self.subTest(fault=fault):
+                if (self.root/'runs').exists():shutil.rmtree(self.root/'runs')
+                events,runs,result,error=self.simulated_start(mode='tun',prepare_fault=fault)
+                self.assertIsNotNone(error)
+                self.assertIsNone(result)
+                self.assertEqual(self.namespace_events,['add','delete'])
+                self.assertEqual(events,['stop-network'])
+                self.assertFalse((runs/'demo').exists())
+
+    def test_tun_unverified_namespace_is_not_deleted(self):
+        events,runs,result,error=self.simulated_start(mode='tun',prepare_fault='identity')
+        self.assertIn('identity inspection failed',str(error))
+        self.assertIn('cleanup incomplete',str(error))
+        self.assertIn('namespace identity unverified',str(error))
+        self.assertEqual(self.namespace_events,['add'])
+        self.assertEqual((runs/'demo/tun-session').read_text(),'pending\n')
+        self.assertEqual(events,['stop-network'])
+
+    def test_tun_does_not_adopt_unexpected_existing_namespace(self):
+        events,runs,result,error=self.simulated_start(mode='tun',prepare_fault='unowned',
+                                                       existing_namespace=True)
+        self.assertIn('Unexpected namespace interfaces',str(error))
+        self.assertEqual(self.namespace_events,[])
+        self.assertEqual(events,['stop-network'])
         self.assertFalse((runs/'demo').exists())
 
     def test_failed_or_timed_out_browser_stops_its_unit_and_network(self):
@@ -325,6 +375,82 @@ class RuntimeStartup(unittest.TestCase):
                 d.reject_orphan_units('demo')
         with patch.object(d,'cmd',return_value=result(different)):
             d.reject_orphan_units('demo')
+
+    def test_partial_browser_unit_creation_is_stopped_on_launch_failure(self):
+        d=self.daemon
+        broker=object.__new__(d.Broker)
+        broker.uid=os.getuid();broker.gid=os.getgid()
+        missing=dict(LoadState='not-found',ActiveState='inactive',MainPID='0')
+        running=dict(LoadState='loaded',ActiveState='active',MainPID='123')
+        stopped=dict(LoadState='loaded',ActiveState='inactive',MainPID='0')
+        timeout=subprocess.TimeoutExpired('systemd-run',30)
+        for states in ([missing,running,stopped],[missing,missing,missing]):
+            with self.subTest(states=states):
+                with patch.object(d,'state',side_effect=states), \
+                     patch.object(d,'cmd',side_effect=[timeout,subprocess.CompletedProcess([],0,'','')]) as command:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        broker.run_unit('demo','browser',[],['/usr/bin/true'],restricted=False)
+                    self.assertEqual(command.call_count,2 if states[1]==running else 1)
+                    if states[1]==running:
+                        self.assertEqual(command.call_args.args,
+                                         ('systemctl','stop',d.unit('demo','browser')))
+        with patch.object(d,'state',return_value=running),patch.object(d,'cmd') as command:
+            with self.assertRaisesRegex(ValueError,'already loaded'):
+                broker.run_unit('demo','browser',[],['/usr/bin/true'],restricted=False)
+            command.assert_not_called()
+
+    def test_gateway_ports_are_reserved_in_both_directions(self):
+        d=self.daemon
+        runs=self.root/'reservation';other=runs/'other';other.mkdir(parents=True)
+        session=dict(gateway=1103,upstream=1102,upstream_ip='127.0.0.1')
+        (other/'session.json').write_text(json.dumps(session))
+        with patch.object(d,'RUNS',runs),patch.object(d,'cmd') as command:
+            for address,port,gateway,message in (
+                ('127.0.0.1',1103,1104,'Upstream points at a managed gateway'),
+                ('127.0.0.1',1096,1103,'Gateway port reserved by another managed session'),
+                ('192.0.2.1',1080,1102,'Gateway port reserved as another managed upstream'),
+                ('127.0.0.1',1096,1102,'Gateway port reserved as another managed upstream'),
+            ):
+                with self.subTest(address=address,port=port,gateway=gateway):
+                    with self.assertRaisesRegex(ValueError,message):
+                        d.check_port_reservations(address,port,gateway)
+            d.check_port_reservations('127.0.0.1',1102,1104)
+            d.check_port_reservations('192.0.2.1',1103,1104)
+            session['upstream_ip']='192.0.2.1'
+            (other/'session.json').write_text(json.dumps(session))
+            d.check_port_reservations('127.0.0.1',1096,1102)
+            command.assert_not_called()
+
+    def test_rpc_deadline_bounds_fragmented_requests(self):
+        d=self.daemon;conn=Mock()
+        conn.recv.side_effect=[b'{',b'"',b'o']
+        with patch.object(d.time,'monotonic',side_effect=[0,0,1,2,3]):
+            with self.assertRaisesRegex(ValueError,'read deadline'):
+                d.receive(conn)
+        self.assertEqual([x.args[0] for x in conn.settimeout.call_args_list],[3,2,1])
+        self.assertEqual(conn.recv.call_count,3)
+        conn.reset_mock()
+        conn.recv.side_effect=[b'{"op":',b'"ping"}\n']
+        with patch.object(d.time,'monotonic',side_effect=[0,0,1,2]):
+            self.assertEqual(d.receive(conn),{'op':'ping'})
+
+    def test_rpc_rejects_ambiguous_or_malformed_json(self):
+        d=self.daemon
+        for data in (b'{"op":"ping","op":"start"}\n',
+                     b'{"a":{"b":1,"b":2}}\n',b'{"a":NaN}\n',b'{"a":Infinity}\n',
+                     b'{}\n{}\n',b'x'*16385,b'no newline'):
+            with self.subTest(data=data[:60]):
+                conn=Mock();conn.recv.side_effect=[data,b'']
+                with self.assertRaises((ValueError,UnicodeError)):
+                    d.receive(conn)
+        conn=Mock()
+        broker=Mock(uid=1000)
+        broker.dispatch.side_effect=ValueError(chr(0xd800))
+        with patch.object(d,'peer_uid',return_value=1000),patch.object(d,'receive',return_value={'op':'ping'}):
+            d.handle(conn,broker)
+        self.assertEqual(json.loads(conn.sendall.call_args.args[0]),
+                         {'ok':False,'error':chr(0xd800)})
+        self.assertEqual(conn.settimeout.call_count,2)
 
     def test_log_query_includes_fixed_and_all_generation_names(self):
         d=self.daemon

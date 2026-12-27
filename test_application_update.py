@@ -146,6 +146,35 @@ class ApplicationUpdate(unittest.TestCase):
         self.assertFalse(update.journal_path(self.project).exists())
         self.assert_data_retained()
 
+    def test_controller_only_upgrade_with_current_payload_preserves_data(self):
+        # A reviewed root revision can change without altering any application
+        # payload bytes. This must not trip the already-current fast path.
+        current_payload = installer.rc2.M['payload']
+        for rel in self.old_payload.keys() - current_payload.keys():
+            (self.project/rel).unlink()
+        for rel in current_payload:
+            source = installer.HERE/'payload'/rel
+            update.mkdirs(self.project, str(Path(rel).parent))
+            self.host.write(self.project/rel, source.read_bytes(),
+                            0o700 if source.stat().st_mode & 0o100 else 0o600)
+        self.old_payload = current_payload
+        self.assertTrue(lifecycle.inspect(self.project)['current'])
+        before = self.host.state()
+        update.upgrade(self.project)
+        after = self.host.state()
+        self.assertIn('runtime-prepare', self.events)
+        self.assertIn('runtime-upgrade', self.events)
+        self.assertNotEqual(before['authorization_sha256'], after['authorization_sha256'])
+        self.assertEqual(after['sources'], self.host.setup.RUNTIME_PINS)
+        self.assertEqual(after['active_sha256'], before['active_sha256'])
+        self.assertEqual(after['previous_sha256'], before['previous_sha256'])
+        self.assertTrue(after['active'])
+        self.assertTrue(after['enabled'])
+        self.assertIsNone(after['pending'])
+        self.assertFalse(update.journal_path(self.project).exists())
+        self.assertEqual(lifecycle.inspect(self.project)['payload'], current_payload)
+        self.assert_data_retained()
+
     def test_root_failure_restores_old_application_and_service(self):
         self.host.fail_materialize = True
         with self.assertRaisesRegex(ValueError, 'materialization failure'):

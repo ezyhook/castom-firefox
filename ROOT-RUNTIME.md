@@ -95,6 +95,29 @@ drop-ins, controller/project binding and idle state. It releases the runtime
 update lock before asking systemd to start the bootstrap that needs the same
 lock. Polkit invokes the root-owned administrator, never a user-owned script.
 
+## Session lifecycle and RPC
+
+The broker registers a protected session directory and unique unit generation
+before namespace preparation. A newly created TUN namespace is recorded by its
+verified network namespace identity; an ambiguous creation is left marked for
+review rather than removed by name alone. An existing retained namespace is
+adopted only after its topology and listener checks pass. Cleanup requires
+stopped services, no remaining namespace processes and the recorded identity.
+A disposable candidate trial uses the same ownership checks.
+
+Every managed session reserves its gateway port and any loopback upstream port
+until cleanup completes, including when its listeners have stopped. Sessions
+may share an upstream, but neither a gateway nor a loopback upstream can
+collide with another session's gateway. This is a broker-side reservation;
+external applications are still subject to the live listener checks.
+
+The UID-restricted Unix RPC has a three-second deadline for receiving the
+entire newline-framed request (at most 16 KiB), not a renewed timeout for
+each fragment. Duplicate JSON object fields and non-JSON numeric constants
+are rejected. A separate bounded response write protects the cooperative
+audit loop from a client that stops reading. These bounds cover socket I/O,
+not the duration of a valid controller operation.
+
 ## Browser launch
 
 The controller verifies namespace, relay and BPF policy before browser launch.
@@ -102,7 +125,10 @@ Normal IP-display lookup is optional and bounded; protected update trials retain
 their connectivity requirement. A launch succeeds only after an active browser
 unit contains an observed Firefox process with the expected UID and namespace.
 Early launcher failure and timeout stop the newly created browser unit and clean
-up that attempted session's network. Process detection does not attest that a
+up that attempted session's network. If systemd-run itself fails after the
+launch request is issued, the broker attempts to stop only that previously
+absent generation. Incomplete cleanup retains its session marker and reports
+both the startup and cleanup errors. Process detection does not attest that a
 window is visible or a page has loaded; desktop acceptance covers those facts.
 
 The broker checks mount aliases rather than assuming a particular home mount.

@@ -34,6 +34,7 @@ TRUST = CACHE/'trusted/trust.json'
 PROOF = RUNTIME / 'update-probe.json'
 REAP_INTERVAL = 2.0
 AUDIT_INTERVAL = 4.0
+REQUEST_TIMEOUT = 3.0
 
 
 @contextlib.contextmanager
@@ -383,6 +384,53 @@ def listener(port):
     return bool(cmd('ss', '-H', '-ltn', f'sport = :{port}').stdout.strip())
 
 
+def check_port_reservations(ip_addr, port, gateway):
+    """Reserve both ends for the lifetime of every managed session.
+
+    A stopped listener does not release the session's port reservation:
+    its browser or another network unit may still exist.
+    """
+    loopback = ipaddress.IPv4Address(ip_addr).is_loopback
+    for other in RUNS.glob('*/session.json'):
+        session = json.loads(other.read_text())
+        require(session['gateway'] != gateway,
+                'Gateway port reserved by another managed session')
+        if loopback:
+            require(session['gateway'] != port, 'Upstream points at a managed gateway')
+        if ipaddress.IPv4Address(session['upstream_ip']).is_loopback:
+            require(session['upstream'] != gateway,
+                    'Gateway port reserved as another managed upstream')
+
+
+def prepare_namespace(name, mode, path):
+    """Register ownership before the later fallible topology/relay steps.
+
+    A newly created TUN namespace gets a pending marker before ip netns
+    add. If creation or identity inspection is ambiguous, cleanup refuses
+    to delete the unverified namespace. An existing retained namespace is
+    adopted only after the normal topology and listener checks pass.
+    SOCKS retains its prior empty-namespace lifecycle.
+    """
+    marker = path/'tun-session'
+    created = not ns_exists(name)
+    if created:
+        if mode == 'tun':
+            marker.write_text('pending\n')
+        cmd('ip', 'netns', 'add', ns(name))
+    target = namespace_identity(name)
+    if mode == 'tun' and created:
+        marker.write_text(target+'\n')
+    links = json.loads(cmd('ip', '-n', ns(name), '-j', 'link', 'show').stdout)
+    require([link['ifname'] for link in links] == ['lo'], 'Unexpected namespace interfaces')
+    cmd('ip', '-n', ns(name), 'link', 'set', 'lo', 'up')
+    require(not cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/ss', '-H',
+                    '-ltn', 'sport = :1080').stdout.strip(), 'Namespace listener occupied')
+    require(namespace_identity(name) == target, 'Namespace changed during preparation')
+    if mode == 'tun' and not created:
+        marker.write_text(target+'\n')
+    return target
+
+
 def gateway_ready(name, port):
     info=state(name,'dns')
     pid=info['MainPID']
@@ -442,7 +490,7 @@ def wait_browser(name, owner, expected_namespace, seconds=20):
 
 
 def stop_started_browser(name):
-    """Only called after this start operation successfully created its unit."""
+    """Stop only a generation whose previously absent browser launch was issued."""
     current=state(name,'browser')
     if current.get('LoadState')!='not-found':cmd('systemctl','stop',unit(name,'browser'),timeout=40)
     current=state(name,'browser')
@@ -1335,7 +1383,18 @@ class Broker:
         args1 = ['--unit=' + unit(name, part), '--collect', '--expand-environment=no']
         args1 += ['--property=' + x for x in common + properties]
         args1 += ['--setenv=' + k + '=' + v for k, v in (env or {}).items()]
-        cmd('systemd-run', *args1, '--', *args)
+        try:
+            cmd('systemd-run', *args1, '--', *args)
+        except BaseException:
+            if part == 'browser':
+                # systemd-run may time out or report an error *after* the
+                # manager creates the transient unit. The absence check
+                # above and the unique generation scope this cleanup.
+                try:
+                    stop_started_browser(name)
+                except Exception as cleanup:
+                    print(f'Browser launch cleanup {name}: {cleanup}', flush=True)
+            raise
 
     def start_tun(self,name,session,target_ns,binary):
         tick=time.monotonic()
@@ -1464,7 +1523,10 @@ class Broker:
         reject_orphan_units(name)
         if (path/'tun-session').exists() and ns_exists(name):
             expected=(path/'tun-session').read_text().strip()
+            require(re.fullmatch(r'net:\[[0-9]+\]',expected),
+                    'TUN cleanup namespace identity unverified; inspect controller journal')
             require(namespace_identity(name)==expected,'TUN cleanup namespace changed')
+            require(not pids(name),'Namespace still has processes: '+ns(name))
             cmd('ip','netns','delete',ns(name))
             require(not ns_exists(name),'TUN namespace still exists')
         cleanup_pins(name)
@@ -1560,32 +1622,23 @@ class Broker:
             trial_hash=binary_hash(CANDIDATE)
             authorization=binary_hash(TRUST)
         path = RUNS / name
-        require(not path.exists(), 'Stale session state; inspect daemon journal')
+        require(not os.path.lexists(path), 'Stale session state; inspect daemon journal')
         require(not pin_for(name).exists(),'Stale BPF pins; inspect daemon')
         require(len(list(RUNS.iterdir())) < 16, 'Session limit reached')
         ep=endpoint(req['endpoint'])
         ip_addr,port,gateway=ep['ip'],ep['port'],req['gateway']
+        check_port_reservations(ip_addr,port,gateway)
         if ipaddress.IPv4Address(ip_addr).is_loopback:
             require(listener(port),'Upstream not listening')
-            for other in RUNS.glob('*/session.json'):
-                require(json.loads(other.read_text()).get('gateway')!=port,'Upstream points at a managed gateway')
         require(not listener(gateway), 'Gateway port occupied')
-        if not ns_exists(name):
-            cmd('ip', 'netns', 'add', ns(name))
-        links = json.loads(cmd('ip', '-n', ns(name), '-j', 'link', 'show').stdout)
-        require([link['ifname'] for link in links] == ['lo'], 'Unexpected namespace interfaces')
-        cmd('ip', '-n', ns(name), 'link', 'set', 'lo', 'up')
         host_ns = os.readlink('/proc/self/ns/net')
-        target_ns = cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/readlink', '/proc/self/ns/net').stdout.strip()
-        require(re.fullmatch(r'net:\[[0-9]+\]', target_ns) and target_ns != host_ns, 'Invalid namespace')
-        require(not cmd('ip', 'netns', 'exec', ns(name), '/usr/bin/ss', '-H', '-ltn', 'sport = :1080').stdout.strip(), 'Namespace listener occupied')
+        # Begin the session transaction before touching its namespace.
         path.mkdir(mode=0o755)
-        path.chmod(0o755)
         browser_started=False
         try:
+            path.chmod(0o755)
             begin_unit_token(name)
-            if mode=='tun':
-                (path/'tun-session').write_text(target_ns+'\n')
+            target_ns = prepare_namespace(name,mode,path)
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
             relay.mkdir(mode=0o700)
@@ -1641,7 +1694,6 @@ class Broker:
                 require(binary_hash(CANDIDATE)==trial_hash, 'Candidate changed during trial')
                 if disposable:
                     require(not pin_for(name).exists(), 'Probe BPF pins remain')
-                    if ns_exists(name):cmd('ip','netns','delete',ns(name))
                     require(not ns_exists(name), 'Probe namespace still exists')
                 proof=dict(sha256=trial_hash,authorization=authorization,profile=name,
                            external_ip=ip,network_modes=['socks','tun'],time=int(time.time()),
@@ -1664,15 +1716,18 @@ class Broker:
             startup_phase(name, 'post-launch-audit', tick)
             startup_phase(name, 'total', started)
             return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
-        except BaseException:
+        except BaseException as failure:
             # Keep marker if cleanup fails, so a later reap can retry.
-            if path.exists():
-                if browser_started:
-                    try:stop_started_browser(name)
-                    finally:self.stop_network(name)
-                else:self.stop_network(name)
-                if not browser_present(name) and not pids(name):
-                    self.remove_run(name)
+            try:
+                if path.exists():
+                    if browser_started:
+                        try:stop_started_browser(name)
+                        finally:self.stop_network(name)
+                    else:self.stop_network(name)
+                    if not browser_present(name) and not pids(name):
+                        self.remove_run(name)
+            except Exception as cleanup:
+                raise RuntimeError(f'Startup failed: {failure}; cleanup incomplete: {cleanup}') from failure
             raise
 
     def automatic_probe(self, req):
@@ -1698,9 +1753,10 @@ class Broker:
             require(not ns_exists(name), 'Probe namespace still exists')
             return result
         except BaseException:
+            # Namespace deletion belongs exclusively to remove_run, which
+            # checks the recorded identity. Never remove a new namespace
+            # just because it has the disposable probe's name.
             PROOF.unlink(missing_ok=True)
-            if not (RUNS/name).exists() and not pin_for(name).exists() and ns_exists(name) and not pids(name):
-                cmd('ip','netns','delete',ns(name))
             raise
 
     def dispatch(self, req):
@@ -1763,24 +1819,46 @@ def peer_uid(conn):
 
 
 def receive(conn):
+    # A per-recv timeout alone lets a slowly fragmented request indefinitely
+    # delay the cooperative network audits. Bound the entire request read.
+    deadline = time.monotonic() + REQUEST_TIMEOUT
     data = b''
     while b'\n' not in data and len(data) <= 16384:
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, 'Request read deadline exceeded')
+        conn.settimeout(remaining)
         part = conn.recv(16385-len(data))
         if not part:
             break
         data += part
+    require(time.monotonic() <= deadline, 'Request read deadline exceeded')
     require(len(data) <= 16384 and data.endswith(b'\n') and data.count(b'\n') == 1, 'Invalid request framing')
-    return json.loads(data)
+
+    def unique_fields(pairs):
+        result = {}
+        for key,value in pairs:
+            require(key not in result, 'Duplicate request field')
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError('Non-JSON numeric constant')
+
+    return json.loads(data,object_pairs_hook=unique_fields,parse_constant=invalid_constant)
 
 
 def handle(conn, broker):
-    conn.settimeout(3)
+    conn.settimeout(REQUEST_TIMEOUT)
     try:
         require(peer_uid(conn) == broker.uid, 'Unauthorized UID')
         answer = {'ok':True, 'result':broker.dispatch(receive(conn))}
     except Exception as exc:
         answer = {'ok':False,'error':str(exc)[:4000]}
-    conn.sendall((json.dumps(answer,ensure_ascii=False)+'\n').encode())
+    # The receive deadline can leave a small socket timeout. Give the
+    # response its own bounded write timeout and escape invalid Unicode
+    # rather than crashing the controller while reporting an error.
+    conn.settimeout(REQUEST_TIMEOUT)
+    conn.sendall((json.dumps(answer)+'\n').encode('ascii'))
 
 
 def main():

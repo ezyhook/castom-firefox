@@ -75,6 +75,16 @@ class ManagedUdp(unittest.TestCase):
                     broker.automatic_probe(req)
                 self.assertFalse(proof.exists())
                 self.assertEqual(launch.call_count,3)
+                # The start failure may have been followed by creation of
+                # an unrelated namespace with the same name. The probe
+                # wrapper must never delete it without the session marker.
+                with patch.object(D,'ns_exists',side_effect=[False,True]) as exists, \
+                     patch.object(D,'cmd') as command:
+                    with self.assertRaisesRegex(ValueError,'STUN mismatch'):
+                        broker.automatic_probe(req)
+                    self.assertFalse(proof.exists())
+                    exists.assert_called_once()
+                    command.assert_not_called()
 
     def test_capability_is_separate_and_exact(self):
         self.assertEqual(N.start_fields({},{}),{})
