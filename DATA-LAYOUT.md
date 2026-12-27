@@ -37,6 +37,14 @@ Encrypted backup member names such as `profiles-v4` and `archives-v4` remain
 wire-format compatibility values. They are mapped to current live paths through
 the layout contract and do not require old directories in a new deployment.
 Secret Service passwords are not copied into catalogue JSON or backups.
+Each authenticated proxy has its own secret reference. A catalogue change
+syncs the replacement file and its parent directory before retiring the old
+secret. If the replacement is visible but directory sync fails, both
+credentials are retained and the operation reports uncertain durability;
+inspect the catalogue before retrying. Backup verification and selective
+extraction reject file/ancestor conflicts, duplicate manifest fields and
+unsupported member types. Portable imports reject unresolved profile edits
+using both historical and current marker names.
 User-selected export/backup destinations remain explicit user actions.
 
 ## Host-managed exceptions

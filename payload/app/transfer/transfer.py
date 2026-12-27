@@ -46,12 +46,10 @@ def inspect(path,password):
 
 def source_config(model,source,original,manifest):
     b.owned(source,stat.S_ISDIR)
-    b.need(not (source/b.m.MARKER).exists(),'Interrupted edit in source profile')
-    c=model.validate(json.loads(b.m.regular(source/'config.json').read_text()),original)
-    b.need(json.loads(b.m.regular(source/'sing-box-dns.json').read_text())==model.gateway(c),'Invalid managed DNS template in source')
-    oldhome=b.snapshot_home(manifest,original)
-    b.need(b.m.regular(source/'home/firefox/user.js').read_text()==model.preferences(c,oldhome),'Source managed user.js differs; repair on original installation first')
-    return c
+    # Use the same managed-file and interrupted-edit checks as an ordinary
+    # restore, including both current and historical marker names.
+    return b.m.verified_files(model,source,original,
+                              expected_home=b.snapshot_home(manifest,original))
 
 
 def choose_port(model,c,requested=None):

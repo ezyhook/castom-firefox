@@ -105,6 +105,18 @@ def live_mutation(method):
     return wrapped
 
 
+class CatalogueDurabilityError(ValueError):
+    """Replacement may be visible, but its directory sync failed."""
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class Catalogue:
     def __init__(self, root=ROOT, keyring=None):
         self.root = Path(root)
@@ -123,7 +135,7 @@ class Catalogue:
         fd = os.open(self.root / 'catalog.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, 'rb+') as lock:
             info = os.fstat(lock.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077, 'Небезопасный файл блокировки')
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o077, 'Небезопасный файл блокировки')
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
 
@@ -134,13 +146,18 @@ class Catalogue:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'r', encoding='utf-8') as f:
             info = os.fstat(f.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077 and info.st_size <= 1024*1024, 'Небезопасный файл каталога')
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and not info.st_mode & 0o077 and info.st_size <= 1024*1024, 'Небезопасный файл каталога')
             data = json.load(f)
         require(type(data) is dict and len(data) <= 200, 'Некорректный каталог')
+        secret_ids = set()
         for ident, item in data.items():
             require(ID.fullmatch(ident) and type(item) is dict and set(item) == {'name','kind','host','port','auth','secret_id'}, 'Некорректная запись каталога')
             validate(*(item[k] for k in ('name','kind','host','port','auth')))
             require((item['auth'] and isinstance(item['secret_id'],str) and ID.fullmatch(item['secret_id'])) or (not item['auth'] and item['secret_id'] is None), 'Некорректная ссылка на секрет')
+            if item['auth']:
+                require(item['secret_id'] not in secret_ids,
+                        'Одна ссылка Keyring используется несколькими прокси; исправьте каталог без удаления секретов')
+                secret_ids.add(item['secret_id'])
         return data
 
     def write(self, data):
@@ -150,6 +167,14 @@ class Catalogue:
                 json.dump(data, f, ensure_ascii=False, indent=2)
                 f.write('\n'); f.flush(); os.fsync(f.fileno())
             os.replace(tmp, self.root / 'catalog.json')
+            try:
+                # The catalogue must survive a crash before retiring the old
+                # Keyring reference. File fsync alone does not persist rename.
+                sync_directory(self.root)
+            except OSError as exc:
+                raise CatalogueDurabilityError(
+                    'Каталог мог измениться, но запись на диск не подтверждена; '
+                    'секреты сохранены, проверьте каталог перед повтором') from exc
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -206,6 +231,10 @@ class Catalogue:
             data[ident] = entry
             try:
                 self.write(data)
+            except CatalogueDurabilityError:
+                # The new catalogue may already reference the new secret.
+                # Preserve both references until publication is resolved.
+                raise
             except Exception:
                 if fresh:
                     self.keys().clear(key)

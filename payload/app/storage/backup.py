@@ -221,6 +221,14 @@ def create(path,password,guard_held=False,locked_entries=None,**options):
         tmp.unlink(missing_ok=True)
         if fd!=-1: os.close(fd)
 
+def unique_manifest_fields(pairs):
+    result={}
+    for key,value in pairs:
+        need(key not in result,'Duplicate manifest field')
+        result[key]=value
+    return result
+
+
 def scan_tar(stream,dest=None,select=None):
     records={}; manifest=None;total=0
     prefixes=(select,) if isinstance(select,str) else select
@@ -228,14 +236,16 @@ def scan_tar(stream,dest=None,select=None):
         for ti in t:
             need(manifest is None,'Entries after manifest')
             if ti.name==MANIFEST:
-                need(ti.isfile() and ti.size<=MAX_MANIFEST,'Invalid manifest')
-                with t.extractfile(ti) as f: manifest=json.load(f)
+                need(ti.type in (tarfile.REGTYPE,tarfile.AREGTYPE) and 0<=ti.size<=MAX_MANIFEST,'Invalid manifest')
+                with t.extractfile(ti) as f: manifest=json.load(f,object_pairs_hook=unique_manifest_fields)
+                need(type(manifest) is dict,'Invalid manifest')
                 continue
             path=path_ok(ti.name);need(ti.name not in records and len(records)<MAX_FILES,'Duplicate or too many entries')
-            need(ti.isdir() or ti.isfile(),'Links and special entries prohibited')
+            need(ti.type in (tarfile.DIRTYPE,tarfile.REGTYPE,tarfile.AREGTYPE),'Links and special entries prohibited')
             need(not any(records.get(str(parent),{}).get('type')=='file' for parent in path.parents),'File used as directory')
             target=dest.joinpath(*path.parts) if dest and (prefixes is None or any(ti.name==x or ti.name.startswith(x+'/') for x in prefixes)) else None
             if ti.isdir():
+                need(ti.size==0,'Directory member must not contain data')
                 records[ti.name]={'type':'dir'}
                 if target:target.mkdir(mode=0o700,parents=True,exist_ok=True)
                 continue
@@ -252,6 +262,12 @@ def scan_tar(stream,dest=None,select=None):
                 target.chmod(0o600) # never automatically restore executable bits
                 os.utime(target,(ti.mtime,ti.mtime))
             records[ti.name]={'type':'file','size':count,'sha256':h.hexdigest()}
+    # Verify the complete hierarchy, including ancestors that appeared after
+    # their children. Verify-only and selective extraction must agree.
+    for name in records:
+        need(not any(records.get(str(parent),{}).get('type')=='file'
+                     for parent in PurePosixPath(name).parents),
+             'File used as directory')
     # Drain decompressor so upstream authentication is checked even after tar EOF.
     while stream.read(1024*1024): pass
     need(type(manifest) is dict and manifest.get('format') in (FORMAT,FORMAT_V2) and manifest.get('keyring_included') is False and manifest.get('entries')==records,'Manifest or SHA256 mismatch')

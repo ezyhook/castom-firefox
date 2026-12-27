@@ -1211,11 +1211,55 @@ UDP destination policies or browser defaults.
   seven root-only skips and zero failures. Source/package pin review passed.
   Root simulations and full legacy CI are required on the exact new commit;
   the local source host is unprivileged and lacks rsync.
-- [ ] Verify all exact-commit CI jobs and the resulting artifact. Perform a
-  focused on-host upgrade/relaunch/cleanup smoke on the corrected controller
-  before final archive acceptance. No claim is made that the earlier idle
-  refusal was a bug; the new tests address independently identified failure
-  paths.
+- [x] Exact-commit CI for [18a1994](https://github.com/ezyhook/castom-firefox/commit/18a1994b9326a5217cd43e2bfe21de2b0695a694)
+  passed all four jobs in [run 52093204688](https://github.com/ezyhook/castom-firefox/actions/runs/52093204688).
+  The 109-file candidate archive SHA-256
+  `1da99ab527c1a83d4376c9ccd7ccb089338c8e5641ddc82353ad7239baed39d9`
+  matched both local repeat builds; the extracted fresh-install plan passed.
+- [x] Ubuntu/GNOME focused on-host lifecycle acceptance, 2026-12-27,
+  checkout 18a1994. Initial idle refusal occurred before upgrade and was
+  resolved by a subsequent ordinary idle check, without evidence of a manual
+  resource deletion. The following upgrade committed the lifecycle-audit
+  authorization with active/enabled true and pending null. Installation
+  checks and exact protected daemon comparison passed; sing-box 1.14.9 and
+  its authorized active/previous digest pair were retained. Closing only the
+  UoT browser removed its namespace/session/BPF resources while the separate
+  control remained active. Relaunch used a new generation. The final paired
+  DNS/HTTPS, STUN before/after, two explicit TCP-only UDP rejections and
+  distinct namespace/BPF checks all passed. This is checkout regression
+  evidence, not acceptance of an extracted release archive.
+
+### Production storage and credential audit — 2026-12-27
+
+- [x] Sync the proxy catalogue directory after atomic replacement and before
+  retiring the old Keyring secret. A pre-publication failure removes only the
+  fresh secret; a post-replacement sync failure preserves both references and
+  reports uncertain durability. Reject a shared secret ID across entries,
+  including when validating a combined restored catalogue. No real credentials
+  were accessed in source tests.
+- [x] Reject archive hierarchies where a file is also an ancestor, regardless
+  of member order or selected extraction scope. Reject duplicate manifest
+  fields, a non-object manifest, non-regular file members and nonempty
+  directory members. Valid implicit directories and existing wire layouts
+  remain supported.
+- [x] Use the common verified managed-file checks in portable import, including
+  both old and current interrupted-edit markers, even dangling symlinks.
+- [x] Validate actual opened profile lock file type, UID, link count and
+  writable permission bits. Read-only session inspection opens without
+  following symlinks or blocking on a FIFO and reports unknown on unsafe
+  state. Reject hard-linked catalogue files and lock files.
+- [x] Preserve the complete preceding payload fingerprint in the manifest;
+  only the five changed application files have new digests. The protected
+  controller, BPF program, sing-box authorization, network policies and
+  defaults are unchanged.
+- [x] Local current-suite regression: 42 suites, 412 tests, 405 passed,
+  seven root-only skips and zero failures, including twelve new storage
+  integrity cases. The actual layout-2 encrypted snapshot regression and
+  source/payload pin review passed. Source tests use only disposable files
+  and a memory Keyring adapter; real Secret Service remains a host gate.
+- [ ] Verify exact-source CI and a new package. Fold the focused real Keyring
+  and backup/transfer acceptance of this payload into the final candidate
+  cycle instead of repeating already accepted network fault experiments.
 
 - [ ] Review the final change set and security boundary; run all source tests,
   review skips, source integrity, dependency and licence checks.

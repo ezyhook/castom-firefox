@@ -5,6 +5,7 @@ from dns_settings import settings
 import network_mode as net
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 from project_paths import ActivePaths
@@ -42,7 +43,12 @@ def session_state(name):
         return 'unknown'
     lock = Path(runtime) / ('castom-firefox4-' + name) / 'session.lock'
     try:
-        with lock.open('rb') as f:
+        fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as f:
+            info = os.fstat(f.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o022):
+                return 'unknown'
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
