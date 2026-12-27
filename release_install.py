@@ -40,7 +40,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
             controller = 'unverified'
             print('UNVERIFIED:', exc)
         print('APPLICATION:', 'absent' if info is None else
-              'current 6.0' if info['current'] else 'recognized older layout-2 release')
+              'current '+info['version'] if info['current'] else 'recognized older layout-2 release')
         print('CONTROLLER:', controller)
         if env['distro'] in installer.PKGS:
             missing = universal.missing_packages(env['distro'])

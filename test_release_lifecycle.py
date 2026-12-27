@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,30 @@ import fresh_layout
 import installer
 import release_install
 import release_lifecycle as lifecycle
+
+
+def published_payload(version='6.0'):
+    """Read the exact frozen 6.0 payload (and its documented RC4 predecessor)."""
+    if version not in ('6.0', '6.0-rc4'):
+        raise ValueError('Unsupported fixture version')
+    fixture = Path(__file__).resolve().parent/'fixtures/release-6.0-payload.tar.xz'
+    values = {}
+    with tarfile.open(fixture, 'r:xz') as archive:
+        for entry in archive:
+            path = Path(entry.name)
+            if (not entry.isfile() or path.is_absolute() or '..' in path.parts
+                    or entry.name in values):
+                raise ValueError('Invalid historical fixture entry')
+            values[entry.name] = (archive.extractfile(entry).read(), entry.mode)
+    if version=='6.0-rc4':
+        values['VERSION'] = (b'6.0-rc4\n',values['VERSION'][1])
+    inventory = {name:hashlib.sha256(data).hexdigest() for name,(data,_) in values.items()}
+    digest = hashlib.sha256(json.dumps(inventory,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    expected = {'6.0':'a94c3239b1aac7e8ddeda806493e5a177f65fc66d23d080f6856bf21edbad4da',
+                '6.0-rc4':'ae9713860b046f06a00ae451357dc8e807dacc6eff1eb6d41b438410f02e7126'}
+    if digest!=expected[version] or inventory not in lifecycle.revisions():
+        raise ValueError('Historical fixture does not match the published payload')
+    return values
 
 
 class ReleaseLifecycle(unittest.TestCase):
@@ -27,7 +52,7 @@ class ReleaseLifecycle(unittest.TestCase):
 
     def test_prepared_rc4_is_accepted_by_public_inspector_and_desktop_commands(self):
         version, fresh = installer.inspect(self.project)
-        self.assertEqual(version[0], b'6.0\n')
+        self.assertEqual(version[0], lifecycle.VERSION)
         self.assertTrue(fresh)
         installer.desktop(self.project, 'sync')
         entry = self.root/'desktop/applications/io.github.castomfirefox.Manager.desktop'
@@ -36,19 +61,37 @@ class ReleaseLifecycle(unittest.TestCase):
         self.assertFalse(entry.exists())
         self.assertTrue(lifecycle.inspect(self.project)['current'])
 
-    def test_final_version_inspects_exact_preceding_rc4_without_misreporting_version(self):
-        # The preceding audited payload differs only in VERSION. Keep its exact
-        # complete fingerprint so 6.0 can upgrade it; never accept an arbitrary
-        # edit of VERSION or a mixed payload.
-        (self.project/'VERSION').write_bytes(b'6.0-rc4\n')
-        info = lifecycle.inspect(self.project)
-        self.assertEqual(info['version'], '6.0-rc4')
-        self.assertFalse(info['current'])
-        with self.assertRaisesRegex(ValueError, 'update is available'):
-            lifecycle.inspect(self.project, current=True)
-        (self.project/'VERSION').write_bytes(b'6.0-rc3\n')
-        with self.assertRaisesRegex(ValueError, 'Unknown or mixed'):
+    def test_exact_published_6_0_and_rc4_are_accepted_but_mixed_source_is_not(self):
+        for version in ('6.0','6.0-rc4'):
+            historical=published_payload(version)
+            for rel in set(installer.rc2.M['payload'])-set(historical):
+                (self.project/rel).unlink(missing_ok=True)
+            for rel,(contents,mode) in historical.items():
+                target=self.project/rel
+                target.write_bytes(contents)
+                target.chmod(mode)
+            info=lifecycle.inspect(self.project)
+            self.assertEqual(info['version'],version)
+            self.assertFalse(info['current'])
+            with self.assertRaisesRegex(ValueError,'update is available'):
+                lifecycle.inspect(self.project,current=True)
+        (self.project/'VERSION').write_bytes(lifecycle.VERSION)
+        with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
             lifecycle.inspect(self.project)
+
+    def test_prepare_optional_browser_from_current_deployment_only(self):
+        import fresh_flatpak
+        with patch.object(installer.h,'lock',return_value=contextlib.nullcontext()), \
+             patch.object(installer.rc2,'idle') as idle, \
+             patch.object(fresh_flatpak,'install') as prepare, \
+             patch.object(sys,'argv',['installer.py','--install-librewolf','--project',str(self.project)]):
+            installer.main()
+            idle.assert_called_once_with(self.project)
+            prepare.assert_called_once_with(self.project,browser='librewolf')
+            (self.project/'VERSION').write_bytes(b'6.0\n')
+            with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
+                installer.main()
+            prepare.assert_called_once()
 
     def test_published_pre_firefox_update_fix_remains_recognized(self):
         # Pin the complete published inventories, not a reconstruction from the

@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from project_paths import ActivePaths
+from browser_model import DEFAULT_BROWSER, browser_spec
 
 FLATPAK='/usr/bin/flatpak'
-REF='app/org.mozilla.firefox/x86_64/stable'
+REF=browser_spec().ref
 
 def need(ok, message):
     if not ok: raise ValueError(message)
@@ -35,7 +36,12 @@ def store_env():
     env={**os.environ,'HOME':str(home),'FLATPAK_USER_DIR':str(store)}
     return store,env
 
-def verify(store,env):
+def verify(store,env, *, browser=DEFAULT_BROWSER):
+    # The chosen ref comes only from the fixed model. A missing LibreWolf
+    # deployment must never be treated as a verified Firefox deployment.
+    ref=browser_spec(browser).ref
+    need(env.get('FLATPAK_USER_DIR')==str(store),
+         'Private Flatpak verification store mismatch')
     def info(ref,option):
         r=subprocess.run([FLATPAK,'info','--user',option,ref],env={**env,'LC_ALL':'C.UTF-8'},stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=8)
         need(r.returncode==0,'Private Flatpak deployment missing: '+ref+'; '+r.stderr[-400:])
@@ -45,14 +51,21 @@ def verify(store,env):
         prefix=store/ref
         need(path.is_absolute() and path.parent==prefix and re.fullmatch(r'[0-9a-f]{64}',path.name) and path.is_dir() and path.resolve()==path,
              'Deployment outside private Flatpak: '+str(path))
-    location(REF)
-    runtime=info(REF,'--show-runtime').removeprefix('runtime/')
+    location(ref)
+    runtime=info(ref,'--show-runtime').removeprefix('runtime/')
     need(re.fullmatch(r'[A-Za-z0-9._-]+/x86_64/[A-Za-z0-9._-]+',runtime),'Unexpected runtime')
     location('runtime/'+runtime)
 
 def main(args):
     if args == ['store-path']:
         print(store_env()[0]); return
+    if args and args[0]=='verify-browser':
+        need(len(args)==2,'Expected one browser type')
+        spec=browser_spec(args[1])
+        store,env=store_env()
+        verify(store,env,browser=spec.key)
+        print('PASS: independent '+spec.title+' and runtime')
+        return
     need(args and args[0] in ('info','list','remote-info','run','update','uninstall'),'Unexpected private Flatpak command')
     need('--user' in args and not any(a=='--system' or a.startswith('--installation') for a in args),'Only private user installation is supported')
     store,env=store_env()

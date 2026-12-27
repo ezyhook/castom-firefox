@@ -1,4 +1,4 @@
-"""Install Firefox into an explicitly staged, independent layout-2 store."""
+"""Prepare allowlisted browser packages in the independent layout-2 store."""
 import os
 from pathlib import Path
 import subprocess
@@ -6,12 +6,10 @@ import subprocess
 import installer
 from project_paths import ActivePaths, private_directory
 from trusted_runtime import canonical
-from runtime_stage import publish_file
 
 REMOTE = 'flathub'
 URL = 'https://dl.flathub.org/repo/'
 REPO = URL + 'flathub.flatpakrepo'
-REF = 'app/org.mozilla.firefox/x86_64/stable'
 
 
 def need(ok, message):
@@ -19,8 +17,14 @@ def need(ok, message):
         raise ValueError(message)
 
 
-def install(project):
-    """Populate only data/flatpak; never fall back to another installation."""
+def install(project, *, browser='firefox'):
+    """Prepare a fixed browser package; never fall back to another installation.
+
+    Firefox is mandatory. Optional preparation is deliberately separate from
+    profile selection and launch until the complete browser contract is ready.
+    """
+    need(type(browser) is str and browser in ('firefox', 'librewolf'),
+         'Unsupported browser type')
     need(os.getuid() != 0, 'Run as desktop user')
     project = private_directory(Path(project))
     paths = ActivePaths(project)
@@ -35,6 +39,7 @@ def install(project):
              for rel, digest in expected.items()), 'Staged source integrity failed')
     store = private_directory(paths.directory('flatpak'))
     mod = installer.load_private(project)
+    spec = mod.browser_spec(browser)
     actual, env = mod.store_env()
     need(actual == store and env.get('FLATPAK_USER_DIR') == str(store),
          'Private store mismatch')
@@ -56,14 +61,33 @@ def install(project):
         return bool(rows)
 
     if not remotes():
+        need(browser == 'firefox', 'Optional browser requires the existing signed Flathub remote')
         subprocess.run([fp, 'remote-add', '--user', REMOTE, REPO],
                        env=env, check=True, timeout=120)
     need(remotes(), 'Flathub remote not configured')
-    try:
-        mod.verify(store, env)
-    except (OSError, ValueError, subprocess.SubprocessError):
+
+    def install_ref():
         subprocess.run([fp, 'install', '--user', '--noninteractive',
-                        '--assumeyes', REMOTE, REF],
+                        '--assumeyes', REMOTE, spec.ref],
                        env=env, check=True, timeout=3600)
-    mod.verify(store, env)
+
+    if browser == 'firefox':
+        try:
+            mod.verify(store, env)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            install_ref()
+        mod.verify(store, env)
+    else:
+        # A healthy Firefox baseline is mandatory even when preparing the
+        # optional application. Never treat a bad existing deployment as absent.
+        mod.verify(store, env)
+        refs = {row.strip().removeprefix('app/') for row in
+                query('list', '--user', '--app', '--columns=ref').splitlines()
+                if row.strip()}
+        if spec.ref.removeprefix('app/') not in refs:
+            install_ref()
+        mod.verify(store, env, browser=spec.key)
+        need(query('info', '--user', '--show-origin', spec.ref).strip() == REMOTE,
+             'Optional browser deployment is not from the expected Flathub remote')
+        mod.verify(store, env)
     return store

@@ -21,3 +21,13 @@ Its SHA-256 is `61c7da5a07d61477f3102d76fd81b0377bcb5db62b6e2bd064ebfdc331d67165
 manifest revision and every controller artifact against the historical root pins.
 It exercises source updates, interrupted writes and recovery on real files;
 privileged ownership, systemd/BPF and desktop publication use a test adapter.
+
+### release-6.0-payload.tar.xz
+
+Frozen regular source files from the verified installation archive for the
+published `v6.0-candidate` commit `39c3d98fa4007c83a38bc53ac7e1b50e06ebe45e`.
+Contains only the 61 application payload files; no user data, binaries or
+upstream Flatpak components. Tests verify the complete published payload
+digest before simulating a source upgrade. This fixture is excluded from
+installation archives and prevents future source changes from implicitly
+reconstructing a non-existent historical revision.

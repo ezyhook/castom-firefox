@@ -3,9 +3,11 @@
 A GTK4 manager for isolated Firefox profiles, independent proxies and DNS,
 with a private Firefox Flatpak installation and a protected network controller.
 
-**Application version: 6.0.** Builds from the source workflow are release
-candidates. The installer, application maintenance and
-protected controller use the same `data/` layout. Source/CI results and artifact
+**Development version: 6.1-dev.** This branch works toward optional LibreWolf
+profiles; profile creation and launch still support Firefox only until the
+complete managed-browser contract is ready. The published 6.0 candidate is
+unchanged. Builds from this source workflow are development candidates. The
+installer, application maintenance and protected controller use the same `data/` layout. Source/CI results and artifact
 verification are separate from real desktop acceptance. A candidate is not a
 stable release until [desktop acceptance](RELEASE-ACCEPTANCE.md) identifies the
 exact archive that was tested.
@@ -87,6 +89,24 @@ An independently verified local sing-box binary can be supplied with
 `--binary /absolute/path/sing-box --sha256 SHA256`; both options are required.
 The default archive URL and reviewed checksum are defined in `universal.py`.
 The archive is not trusted merely because it was downloaded over HTTPS.
+
+## Development: optional LibreWolf preparation
+
+The 6.1 development branch introduces a fixed browser identity model and
+optional LibreWolf preparation from the existing signed Flathub remote. It
+does not yet allow LibreWolf profile creation or managed launch. After upgrading
+a separate test deployment to the current development payload, reviewers can
+explicitly prepare the optional package:
+
+```bash
+bash install.sh --install-librewolf --project /absolute/path/to/test/project
+```
+
+This command requires a current idle layout-2 deployment and a verified private
+Firefox baseline. It installs or verifies the fixed LibreWolf ref only in
+`data/flatpak/` and never modifies a normal system/user Flatpak installation.
+No existing profile or its configuration is migrated. The released 6.0
+candidate remains unchanged; do not install development builds in production.
 
 ## Application maintenance
 

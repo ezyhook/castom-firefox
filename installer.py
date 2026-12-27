@@ -324,9 +324,9 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0 (application 6.0)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1-dev (application 6.1-dev)')
     g=p.add_mutually_exclusive_group(required=False)
-    for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
+    for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','install-librewolf','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)
     p.add_argument('--replace-legacy', metavar='OLD_PROJECT');p.add_argument('--project');p.add_argument('--binary');p.add_argument('--sha256');a=p.parse_args()
     a.action=a.action or 'install'
@@ -412,11 +412,23 @@ def main():
                          'Controller deactivated; use --reactivate to restore launchers')
                 desktop(project,'sync' if a.action=='desktop' else 'uninstall')
             return
+        if a.action=='install-librewolf':
+            need(a.binary is None and a.sha256 is None,
+                 'Optional browser does not accept a custom binary')
+            import fresh_flatpak
+            with h.lock():
+                rc2.idle(project)
+                release_lifecycle.inspect(project,current=True)
+                fresh_flatpak.install(project,browser='librewolf')
+                print('PASS: independent LibreWolf prepared; managed profiles are not enabled yet')
+            return
         if a.action=='flatpak':
             import fresh_flatpak
             with h.lock():
                 rc2.idle(project);inspect(project);fresh_flatpak.install(project)
             return
+    if a.action=='install-librewolf':
+        raise ValueError('Optional browser requires the current layout-2 deployment')
     if a.action=='prepare-sing-box':
         need(a.binary,'Specify --binary /absolute/path/to/trusted/sing-box')
         binary=Path(a.binary).resolve(strict=True)

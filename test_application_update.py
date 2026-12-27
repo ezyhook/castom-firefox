@@ -15,6 +15,7 @@ import application_update as update
 import installer
 import release_lifecycle as lifecycle
 import test_runtime_lifecycle as root_fixture
+from test_release_lifecycle import published_payload
 from project_paths import DIRECTORIES, LAYOUT_BYTES, LAYOUT_MARKER
 
 
@@ -146,16 +147,15 @@ class ApplicationUpdate(unittest.TestCase):
         self.assertFalse(update.journal_path(self.project).exists())
         self.assert_data_retained()
 
-    def test_exact_rc4_to_final_version_preserves_current_controller_and_data(self):
-        for rel in self.old_payload.keys() - installer.rc2.M['payload'].keys():
+    def test_exact_6_0_to_development_version_preserves_current_controller_and_data(self):
+        historical = published_payload()
+        for rel in self.old_payload.keys() - historical.keys():
             (self.project/rel).unlink()
-        for rel in installer.rc2.M['payload']:
-            source = installer.HERE/'payload'/rel
-            update.mkdirs(self.project, str(Path(rel).parent))
-            self.host.write(self.project/rel, b'6.0-rc4\n' if rel=='VERSION' else source.read_bytes(),
-                            0o700 if source.stat().st_mode & 0o100 else 0o600)
+        for rel,(contents,mode) in historical.items():
+            update.mkdirs(self.project,str(Path(rel).parent))
+            self.host.write(self.project/rel,contents,0o700 if mode & 0o100 else 0o600)
         self.old_payload = lifecycle.inspect(self.project)['payload']
-        self.assertEqual(lifecycle.inspect(self.project)['version'], '6.0-rc4')
+        self.assertEqual(lifecycle.inspect(self.project)['version'], '6.0')
         for name in update.runtime.SOURCE_FILES:
             self.host.write(self.project/'data/system/controller'/name,
                             update.runtime_stage.source(name).read_bytes())
@@ -166,7 +166,7 @@ class ApplicationUpdate(unittest.TestCase):
         before=self.host.state()
         update.upgrade(self.project)
         after=self.host.state()
-        self.assertEqual(lifecycle.inspect(self.project,current=True)['version'],'6.0')
+        self.assertEqual(lifecycle.inspect(self.project,current=True)['version'],lifecycle.VERSION.decode().strip())
         for field in ('authorization_sha256','active_sha256','previous_sha256','active','enabled'):
             self.assertEqual(before[field],after[field])
         self.assertFalse(update.journal_path(self.project).exists())
