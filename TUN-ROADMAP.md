@@ -1302,6 +1302,20 @@ UDP destination policies or browser defaults.
   desktop locking and failure reporting, atomic directory publication,
   installer locking, public deactivation/desktop checks, recovery and GTK
   transition ownership. Source/payload review passed.
+- [x] Initial exact-commit CI for
+  [05c0fcf](https://github.com/ezyhook/castom-firefox/commit/05c0fcfa8a75eb81de1d6d315f08d2b63ef7e4ef),
+  [run 52095981902](https://github.com/ezyhook/castom-firefox/actions/runs/52095981902):
+  current and root simulation jobs passed; one legacy suite failed because
+  O_NOFOLLOW returned ELOOP rather than the established ValueError for an
+  unsafe symlink. Artifact job was skipped. Translate only ELOOP into that
+  diagnostic while retaining O_NOFOLLOW and the underlying no-access behavior.
+  Both sync and uninstall now have an explicit regression for this contract.
+  All 14 historical DesktopTests and 14 lifecycle integrity tests passed
+  locally. The subsequent complete current run passed 43 suites, 429 tests,
+  422 passed, seven root-only skips; local legacy 8/9 suites passed, with
+  the remaining Flatpak migration suite requiring unavailable rsync
+  (the historical desktop suite passed). The intermediate full payload
+  fingerprint is retained too.
 - [ ] Verify exact-commit CI and the reproducible candidate package. Fold
   actual Secret Service, encrypted backup/transfer, launcher, installer and
   Manager acceptance into one exact-artifact host cycle instead of repeated

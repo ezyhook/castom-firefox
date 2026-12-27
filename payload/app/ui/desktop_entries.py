@@ -2,6 +2,7 @@
 """User-only XDG launchers. Never overwrite or remove unrelated files."""
 import argparse
 import contextlib
+import errno
 import fcntl
 import os
 import re
@@ -106,6 +107,10 @@ def read_owned(path,marker):
         fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     except FileNotFoundError:
         return False
+    except OSError as exc:
+        if exc.errno==errno.ELOOP:
+            raise ValueError('Refusing unsafe path: '+str(path)) from exc
+        raise
     with os.fdopen(fd,'rb') as stream:
         st=os.fstat(stream.fileno())
         if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid()

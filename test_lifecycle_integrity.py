@@ -90,6 +90,17 @@ class DesktopIntegrity(unittest.TestCase):
             desktop.uninstall(self.project,alias)
             installer.verify_no_desktop(self.project)
 
+    def test_symlink_refusal_retains_public_error_contract(self):
+        self.apps.mkdir(parents=True)
+        other=self.root/'outside'
+        other.write_text('leave unchanged')
+        self.manager.symlink_to(other)
+        for operation in (desktop.sync,desktop.uninstall):
+            with self.assertRaisesRegex(ValueError,'unsafe'):
+                operation(self.project,self.base)
+        self.assertTrue(self.manager.is_symlink())
+        self.assertEqual(other.read_text(),'leave unchanged')
+
     def test_unsafe_launcher_and_lock_are_not_followed(self):
         self.apps.mkdir(parents=True)
         other=self.root/'outside'
