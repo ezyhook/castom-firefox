@@ -3,13 +3,13 @@
 A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
 proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Release candidate: 6.1-rc2.** This branch implements optional LibreWolf
-profiles; desktop qualification is pending. The published 6.0 candidate is
-unchanged. This version is a candidate, not a stable release. The
-installer, application maintenance and protected controller use the same `data/` layout. Source/CI results and artifact
-verification are separate from real desktop acceptance. A candidate is not a
-stable release until [desktop acceptance](RELEASE-ACCEPTANCE.md) identifies the
-exact archive that was tested.
+**Version 6.1.** Optional LibreWolf profiles join the existing Firefox
+profiles without migration. The published 6.0 references are unchanged.
+The installer, application maintenance and protected controller use the same
+`data/` layout. RC2 completed the Ubuntu/GNOME desktop smoke qualification.
+The release channel is determined by the published release and its
+[desktop acceptance](RELEASE-ACCEPTANCE.md) for the exact archive, not by
+the version string or successful source/CI results alone.
 
 **Primary target:** Ubuntu, GNOME, Wayland, x86_64, systemd 257 or newer.
 Arch/Hyprland support is experimental. The supported installation routes are a
@@ -93,7 +93,7 @@ The archive is not trusted merely because it was downloaded over HTTPS.
 
 Version 6.1 adds an optional second browser inside the same independent private
 Flatpak store. Firefox remains mandatory and the default. After preparing a
-**current 6.1 candidate deployment**, close its Manager and browser sessions
+**current 6.1 deployment**, close its Manager and browser sessions
 and install the optional package from the reviewed installer checkout:
 
 ```bash
@@ -106,7 +106,7 @@ remote and a verified Firefox baseline. It installs or verifies the fixed
 It never modifies an ordinary Flatpak installation.
 
 LibreWolf on modern Freedesktop runtimes needs Glycin's nested image-decoder
-sandbox for GTK icons. The 6.1-rc2 launcher starts an isolated D-Bus daemon
+sandbox for GTK icons. The 6.1 launcher starts an isolated D-Bus daemon
 and guarded Flatpak Portal in the profile's network namespace. The distribution
 must provide `dbus-daemon` and `flatpak-portal` (normally part of Flatpak).
 The launcher verifies the portal refuses arbitrary commands before starting
@@ -142,10 +142,16 @@ runtime dependencies. Update either browser after a verified encrypted backup;
 close all managed browsers before changing shared runtimes or cleaning unused
 dependencies.
 
-**Candidate qualification:** source implementation is not desktop acceptance.
-The actual LibreWolf Flatpak execution, effective browser preferences, concurrent
-browser isolation and update/rollback must be verified before 6.1 is released.
-The published 6.0 candidate remains unchanged. See [the 6.1 acceptance guide](LIBREWOLF-ACCEPTANCE.md) and [issue #4](https://github.com/ezyhook/castom-firefox/issues/4). One protected controller supports one installation; use a separate VM or explicit in-place candidate upgrade, not parallel activation on the same host.
+**Desktop qualification:** RC2 was exercised on Ubuntu/GNOME/Wayland:
+independent Firefox and LibreWolf, protected SOCKS and TUN, HTTP/3 in
+LibreWolf (operator-confirmed), failure isolation, recovery and disposable
+storage round trips. A real LibreWolf component update/rollback could not
+be exercised because no different signed remote commit was available at the
+time. Track the exact final archive and remaining evidence in
+[the 6.1 acceptance guide](LIBREWOLF-ACCEPTANCE.md) and
+[issue #4](https://github.com/ezyhook/castom-firefox/issues/4).
+One protected controller supports one installation; use a separate VM or
+explicit in-place upgrade, not parallel activation on the same host.
 
 ## Application maintenance
 
@@ -340,8 +346,9 @@ profiles; restore, disable and rearchive). Backups containing the field
 require an application that understands it. This does not change the
 protected sing-box binary activation/rollback procedure.
 
-This is a development candidate, not an accepted stable release. See
-[TUN-ROADMAP.md](TUN-ROADMAP.md) for precise acceptance status.
+See [TUN-ROADMAP.md](TUN-ROADMAP.md) for the network feature acceptance
+history and [the desktop acceptance record](RELEASE-ACCEPTANCE.md) for
+the archive-specific release gate.
 
 ## Architecture and storage
 

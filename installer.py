@@ -29,6 +29,25 @@ def os_id(path=Path('/etc/os-release')):
 def run(*args,env=None,timeout=15):
     return subprocess.run([str(x) for x in args],env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=True).stdout.strip()
 
+def secret_service_check():
+    # Ask the bus daemon only whether the service name has an owner.
+    # Do not contact the credential service or log arbitrary command output.
+    try:
+        owner=run('/usr/bin/gdbus','call','--session',
+                  '--dest','org.freedesktop.DBus',
+                  '--object-path','/org/freedesktop/DBus',
+                  '--method','org.freedesktop.DBus.NameHasOwner',
+                  'org.freedesktop.secrets')
+        if owner == '(true,)':
+            print('Secret Service: (true,) (required for authenticated proxies; can be activated later)')
+        elif owner == '(false,)':
+            print('Secret Service: (false,) (required for authenticated proxies; can be activated later)')
+        else:
+            print('WARN: Secret Service not verified')
+    except (OSError, subprocess.SubprocessError):
+        print('WARN: Secret Service not verified')
+
+
 def dependencies():
     issues=[]
     def test(label,fn):
@@ -50,10 +69,7 @@ def dependencies():
     runtime=Path('/run/user')/str(os.getuid()); display=os.environ.get('WAYLAND_DISPLAY','')
     test('Wayland socket',lambda:os.environ.get('XDG_RUNTIME_DIR')==str(runtime) and re.fullmatch(r'wayland-[0-9]{1,4}',display) and (runtime/display).is_socket())
     test('user session bus',lambda:(runtime/'bus').is_socket())
-    try:
-        secret=run('/usr/bin/gdbus','call','--session','--dest','org.freedesktop.DBus','--object-path','/org/freedesktop/DBus','--method','org.freedesktop.DBus.NameHasOwner','org.freedesktop.secrets')
-        print('Secret Service:',secret,'(required for authenticated proxies; can be activated later)')
-    except (OSError,subprocess.SubprocessError):print('WARN: Secret Service not verified')
+    secret_service_check()
     try: print('Directory handler:',run('/usr/bin/xdg-mime','query','default','inode/directory') or 'not configured')
     except (OSError,subprocess.SubprocessError):print('WARN: directory handler not verified')
     return issues
@@ -324,7 +340,7 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1-rc2 (application 6.1-rc2)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1 (application 6.1)')
     g=p.add_mutually_exclusive_group(required=False)
     for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','install-librewolf','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)

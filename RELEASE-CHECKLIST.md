@@ -2,7 +2,7 @@
 
 ## Release scope
 
-The RC4 release path creates a separate layout-2 installation. Automatic
+The current release path creates or updates a layout-2 installation. Automatic
 migration of existing profile/Flatpak data is not part of this release.
 Existing data must be retained. Compatibility readers and explicit legacy
 maintenance remain separate from the current installation path.
@@ -28,7 +28,7 @@ the Ubuntu release and must not be described as verified support.
 
 - [ ] Select the final version before exact-artifact desktop qualification.
   Build it as a candidate first (without `--stable`); a final version string
-  alone does not signify stable acceptance. Keep the published RC4 unchanged.
+  alone does not signify stable acceptance. Keep the published 6.0 and prerelease tags unchanged.
 
 - [ ] Build from a clean committed checkout with
   `python3 -B build_release.py --output-dir ../release-artifacts`.
@@ -49,7 +49,8 @@ the Ubuntu release and must not be described as verified support.
 - [ ] Complete the scenarios in [RELEASE-ACCEPTANCE.md](RELEASE-ACCEPTANCE.md)
   using this archive on Ubuntu/GNOME/Wayland, including the explicit audio,
   network-default, managed TUN, UoT v2, UDP policy, HTTP/3 recovery and
-  protected UoT component-update gates. Add Arch/Hyprland only when
+  protected UoT component-update gates, plus the 6.1 engine-specific checks.
+  Add Arch/Hyprland only when
   promoting it from experimental to declared supported status.
 - [ ] Retain the environment, operator, date and logs for each declared supported system. Record
   failures and untested steps explicitly. Mocked tests do not satisfy this step.

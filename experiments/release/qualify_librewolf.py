@@ -20,7 +20,7 @@ from experiments.udp import check_fault as fault
 from browser_model import browser_from_config
 from network_mode import check_active_status, network_mode
 
-VERSION = '6.1-rc2'
+VERSION = '6.1'
 CACHE = Path('/var/cache/castom-firefoxd/trusted')
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 REFS = ('firefox', 'librewolf')
@@ -375,7 +375,7 @@ def main():
     parser.add_argument('--clone',default='lw-rc-copy')
     parser.add_argument('--artifact-dir',required=True,type=Path)
     parser.add_argument('--resume-installed',action='store_true',
-                        help='Use the already installed exact RC2 payload and existing SOCKS LibreWolf test profile')
+                        help='Use the already installed exact 6.1 payload and existing SOCKS LibreWolf test profile')
     parser.add_argument('--resume-after-socks',action='store_true',
                         help='With --resume-installed, attest the earlier successful SOCKS browser check,\n'
                              'verify its retired generation, then continue with TUN')

@@ -58,7 +58,7 @@ read privileged installer code before executing it, and do not disable AppArmor 
 weaken kernel restrictions. A checksum alone does not establish publisher identity.
 
 
-## LibreWolf graphical runtime (6.1 candidate)
+## LibreWolf graphical runtime (6.1)
 
 The optional LibreWolf launcher uses a generation-scoped private D-Bus daemon
 and the distribution Flatpak Portal inside the managed NetNS. There are no

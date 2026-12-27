@@ -136,7 +136,7 @@ Opaque namespace mount roots are handled without accepting aliases of private
 data. These checks and fail-closed policy are not relaxed to make tests pass.
 
 
-## 6.1 development: managed browser identity
+## 6.1: managed browser identity
 
 Browser contract 1 adds a fixed selector (`firefox` or `librewolf`) to normal
 start requests; update probes cannot select a browser. The controller maintains

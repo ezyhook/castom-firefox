@@ -1,5 +1,24 @@
 # Changelog
 
+## 6.1
+
+- Add optional LibreWolf and an immutable browser choice when creating a
+  profile. Existing Firefox profiles retain their identity and data; no
+  cross-browser migration is performed.
+- Keep one protected network controller and sing-box authorization pair,
+  with independent browser sessions, private Flatpak components and
+  engine-aware storage and desktop integration.
+- Preserve LibreWolf native privacy defaults and use a guarded, offline
+  private Flatpak Portal for its Glycin decoder sandboxes.
+- Recognize the exact published RC2 application as an upgrade predecessor.
+  The installed application payload changes only its version marker from
+  RC2; the protected controller sources are unchanged.
+- Restrict the installer Secret Service availability diagnostic to fixed
+  ownership status messages; never print arbitrary bus command output.
+- Record RC2's Ubuntu desktop smoke and subsequent operator-observed
+  HTTP/3. Real LibreWolf component update/rollback and final-archive stable
+  attestation remain separate release acceptance requirements.
+
 ## 6.1-rc2 (candidate)
 
 - Record the successful disposable Ubuntu Wayland/Glycin reproduction and local portal proof.

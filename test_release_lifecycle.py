@@ -79,6 +79,45 @@ class ReleaseLifecycle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
             lifecycle.inspect(self.project)
 
+    def test_secret_service_dependency_check_reports_only_bus_ownership(self):
+        import io
+        for response, expected in (
+                ('(true,)', 'Secret Service: (true,)'),
+                ('(false,)', 'Secret Service: (false,)'),
+                ('unexpected-response', 'WARN: Secret Service not verified')):
+            output = io.StringIO()
+            with patch.object(installer, 'run', return_value=response) as call, \
+                 contextlib.redirect_stdout(output):
+                installer.secret_service_check()
+            call.assert_called_once_with(
+                '/usr/bin/gdbus', 'call', '--session',
+                '--dest', 'org.freedesktop.DBus',
+                '--object-path', '/org/freedesktop/DBus',
+                '--method', 'org.freedesktop.DBus.NameHasOwner',
+                'org.freedesktop.secrets')
+            self.assertTrue(output.getvalue().startswith(expected))
+            self.assertNotIn('unexpected-response', output.getvalue())
+
+    def test_exact_published_6_1_rc2_is_recognized_for_version_only_upgrade(self):
+        def digest(inventory):
+            return hashlib.sha256(json.dumps(inventory, sort_keys=True,
+                                             separators=(',', ':')).encode()).hexdigest()
+
+        revisions = {digest(r): r for r in lifecycle.revisions()}
+        prior = revisions['a528735c221be179f408bca4a36871ab40f083c1bd389659274fd8b099e2c4e1']
+        current = installer.rc2.M['payload']
+        self.assertEqual(set(prior), set(current))
+        self.assertEqual({name for name in prior if prior[name] != current[name]}, {'VERSION'})
+        (self.project/'VERSION').write_bytes(b'6.1-rc2\n')
+        info = lifecycle.inspect(self.project)
+        self.assertEqual(info['version'], '6.1-rc2')
+        self.assertEqual(info['payload'], prior)
+        self.assertFalse(info['current'])
+        with self.assertRaisesRegex(ValueError, 'update is available'):
+            lifecycle.inspect(self.project, current=True)
+        (self.project/'VERSION').write_bytes(lifecycle.VERSION)
+        self.assertTrue(lifecycle.inspect(self.project, current=True)['current'])
+
     def test_prepare_optional_browser_from_current_deployment_only(self):
         import fresh_flatpak
         with patch.object(installer.h,'lock',return_value=contextlib.nullcontext()), \

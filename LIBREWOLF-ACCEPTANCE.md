@@ -1,29 +1,50 @@
-# 6.1 release-candidate acceptance
+# 6.1 desktop acceptance
 
-Status: **6.1-rc2 — source candidate, desktop acceptance pending**.
-The frozen 6.0 release/tag and its controller authorization are not modified.
-The existing 6.0 network implementation and accepted test evidence provide the
-baseline; this procedure focuses on the changed engine, storage and maintenance
-boundaries. It is not a retrospective rerun of the 6.0 fault matrix.
+RC2 passed the Ubuntu/GNOME/Wayland desktop smoke qualification. The original
+operator receipt identifies commit `ca733eb0441dccc3d1a90f64796407d50be1d552`
+and archive SHA-256
+`6544f7ac18229ad7db93ad0ed723eff0090a8d8c2a9167031e5cc7f383798f93`.
+The original receipt did not confirm HTTP/3; the operator subsequently
+confirmed an actual LibreWolf HTTP/3 connection. The post-merge CI archive
+was byte-identical to that RC2 archive.
 
-The offline experiment on Ubuntu proved the local portal path with a visible
-LibreWolf window and nested private-store Glycin decoders. This is not yet a
-managed RC2 desktop acceptance. The production guard, simultaneous Firefox
-control, generation cleanup and actual HTTPS/DNS behavior must be confirmed.
+The managed private portal and guarded Glycin decoders, shared controller
+with separate browser sessions, SOCKS and TUN privacy, UDP isolation,
+fail-closed recovery, generation cleanup, clone, archive/restore and
+encrypted backup/restore were confirmed. A real LibreWolf component
+update/rollback was not exercised because no different signed remote
+commit was available. This is not a complete stable attestation for the
+final 6.1 archive. See the [RC2 evidence record at its preserved source
+revision](https://github.com/ezyhook/castom-firefox/blob/7f2729d8de43e92247f21c980dcee3b612f22cf7/experiments/release/records/6.1-rc2-ubuntu-gnome.md).
 
-The Ubuntu operator subsequently installed the reviewed RC2 payload and
-controller, retained the authorized sing-box pair, and reported that both
-LibreWolf and Firefox opened and worked. The first inline status probe
-stopped at the intentionally omitted default SOCKS `network_mode` field;
-it did not establish the concurrent control or guarded decoder evidence.
-The qualification helper now uses the canonical default and verifies the
-actual generation-scoped portal context and decoder proof files.
+Retain the existing network and desktop evidence; do not repeat the old
+fault matrix merely because the final version number changed. Qualify affected
+paths and the final archive smoke path under the
+[release acceptance policy](RELEASE-ACCEPTANCE.md). Keep unavailable
+scenarios unverified. The published 6.0 tags are not modified.
+
+## Additional engine-specific scenarios for 6.1
+
+| Record key | Acceptance scenario and observable result |
+| --- | --- |
+| `optional-private-librewolf` | Install the signed optional LibreWolf app only in the private store; verify the exact deployment and guarded offline Glycin decoder portal. |
+| `legacy-firefox-preserved` | Update a recognized installation while retaining existing Firefox profiles, configuration, private browser component and sing-box authorization pair. |
+| `concurrent-browser-engines` | Launch both engines and verify independent generations, selected executable identities, namespaces and managed network services. |
+| `librewolf-socks-tun-privacy` | Confirm protected HTTPS and DNS in each LibreWolf network mode, expected proxy IP, no observed direct IPv6/WebRTC leak and UoT isolation versus a TCP-only control. |
+| `librewolf-fail-closed-recovery` | Stop only the disposable LibreWolf TUN unit; verify denial of external paths, independent Firefox connectivity, cleanup and successful recovery. |
+| `librewolf-storage` | Preserve immutable engine identity through clone, archive/restore and encrypted backup/restore without changing the original profiles. |
+| `librewolf-component-update` | Exercise an actual signed LibreWolf remote commit change and rollback, verify both browser identities and shared runtime integrity. If no different remote commit is available, retain the scenario as unverified. |
+
+Preserve prior
+evidence for unchanged paths, and identify the final archive in the
+attestation. Source-level simulations and the absence of an upstream update
+are not evidence of an actual component transition.
 
 ## Preconditions
 
 - Ubuntu/GNOME/Wayland, x86_64; normal desktop user; active sudo and Polkit.
 - A clean checkout of the exact reviewed candidate commit on
-  `develop/librewolf`, separate from the deployed installation.
+  release branch, separate from the deployed installation.
 - One existing layout-2 Firefox TUN profile with UDP off (the default name in
   the test is `release-test`), a working UoT-capable SOCKS5 proxy, network
   connectivity to signed Flathub and enough disk space for LibreWolf.
@@ -50,7 +71,7 @@ python3 -I -B experiments/release/qualify_librewolf.py \
     --artifact-dir "$HOME/main/castom_firefox/6.1-artifacts"
 ```
 
-If RC2 is already installed and the existing disposable LibreWolf SOCKS
+If the exact reviewed 6.1 payload is already installed and the existing disposable LibreWolf SOCKS
 and Firefox TCP-only TUN windows are running, resume without reinstalling:
 
 ```bash
