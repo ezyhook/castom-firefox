@@ -58,6 +58,8 @@ class PrivateBrowser(unittest.TestCase):
         self.env = {'FLATPAK_USER_DIR': str(self.store)}
         self.runtime = 'org.freedesktop.Platform/x86_64/26.08'
         self.locations = {}
+        self.origin = 'flathub'
+        self.remotes = 'flathub https://dl.flathub.org/repo/ system\n'
         self.calls = []
         self.put('runtime/'+self.runtime)
         self.mock = self.enterContext(patch.object(private.subprocess, 'run',
@@ -70,12 +72,15 @@ class PrivateBrowser(unittest.TestCase):
 
     def query(self, args, **kwargs):
         self.calls.append(args)
+        if args[:3] == ['/usr/bin/flatpak','remotes','--user']:
+            return subprocess.CompletedProcess(args, 0, self.remotes, '')
         self.assertEqual(args[:3], ['/usr/bin/flatpak','info','--user'])
         self.assertEqual(kwargs['env']['FLATPAK_USER_DIR'], str(self.store))
         option, ref = args[3:]
         if ref not in self.locations:
             return subprocess.CompletedProcess(args, 1, '', 'not installed')
-        value = self.runtime if option == '--show-runtime' else str(self.locations[ref])
+        value = (self.runtime if option == '--show-runtime' else self.origin
+                 if option == '--show-origin' else str(self.locations[ref]))
         return subprocess.CompletedProcess(args, 0, value+'\n', '')
 
     def test_default_verifies_firefox_only(self):
@@ -88,7 +93,20 @@ class PrivateBrowser(unittest.TestCase):
         wolf = browser_spec('librewolf').ref
         self.put(wolf)
         private.verify(self.store,self.env,browser='librewolf')
-        self.assertEqual([x[-1] for x in self.calls], [wolf,wolf,'runtime/'+self.runtime])
+        self.assertEqual([x[-1] for x in self.calls], [wolf,wolf,'runtime/'+self.runtime,wolf,'--columns=name,url,options'])
+
+    def test_librewolf_rejects_wrong_origin_or_unsigned_remote(self):
+        self.put(browser_spec('librewolf').ref)
+        self.origin='other'
+        with self.assertRaisesRegex(ValueError,'origin'):
+            private.verify(self.store,self.env,browser='librewolf')
+        self.origin='flathub'
+        for remote in ('flathub https://example.org/repo/ signed',
+                       'flathub https://dl.flathub.org/repo/ no-gpg-verify',
+                       'flathub https://dl.flathub.org/repo/\nother https://example.org/'):
+            self.remotes=remote
+            with self.assertRaisesRegex(ValueError,'remote'):
+                private.verify(self.store,self.env,browser='librewolf')
 
     def test_missing_librewolf_never_accepts_firefox(self):
         self.put(browser_spec().ref)

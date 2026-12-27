@@ -1,0 +1,86 @@
+# 6.1 release-candidate acceptance
+
+Status: **6.1-rc1 — source candidate, desktop acceptance pending**.
+The frozen 6.0 release/tag and its controller authorization are not modified.
+The existing 6.0 network implementation and accepted test evidence provide the
+baseline; this procedure focuses on the changed engine, storage and maintenance
+boundaries. It is not a retrospective rerun of the 6.0 fault matrix.
+
+## Preconditions
+
+- Ubuntu/GNOME/Wayland, x86_64; normal desktop user; active sudo and Polkit.
+- A clean checkout of the exact reviewed candidate commit on
+  `develop/librewolf`, separate from the deployed installation.
+- One existing layout-2 Firefox TUN profile with UDP off (the default name in
+  the test is `release-test`), a working UoT-capable SOCKS5 proxy, network
+  connectivity to signed Flathub and enough disk space for LibreWolf.
+- Close the Manager and all managed browsers before upgrading or maintaining
+  Flatpak. Make a verified encrypted backup before changing the deployment.
+- A single trusted controller authorizes a single project. To leave an
+  installed 6.0 deployment completely intact, use a separate Ubuntu VM or host.
+  The interactive command below upgrades the chosen deployment **only after
+  the operator types UPGRADE**; it does not touch any GitHub release or tag.
+  No automatic profile conversion or migration is performed. Existing
+  configurations without a browser field still mean Firefox.
+
+## One interactive qualification
+
+From the reviewed checkout:
+
+```bash
+umask 077
+python3 -I -B experiments/release/qualify_librewolf.py \
+    "$HOME/main/castom_firefox/rc4" \
+    --firefox release-test \
+    --librewolf lw-rc-test \
+    --clone lw-rc-copy \
+    --artifact-dir "$HOME/main/castom_firefox/6.1-artifacts"
+```
+
+The two named LibreWolf profiles must not already exist. Choose alternative
+unused names if retrying. The script builds a deterministic candidate archive
+from the clean Git HEAD, reports its commit and SHA-256, verifies the installer
+upgrade and optional LibreWolf installation, checks preserved profile/catalogue
+configuration bytes and the authorized sing-box pair, and guides the operator
+through:
+
+1. Create a disposable LibreWolf in SOCKS mode with UDP off; verify genuine
+   LibreWolf startup, protected HTTPS, expected proxy/DNS and no WebRTC/direct
+   IPv6 leak. Firefox remains the default and LibreWolf never falls back.
+2. Switch only the new profile to IPv4 TUN + UoT v2 with HTTP/3 opt-in. Start it
+   alongside the existing TCP-only Firefox; verify exact browser identities,
+   profile-specific HOME, namespaces, BPF hooks, protected DNS, matching
+   SOCKS/TUN HTTPS, STUN and explicit UDP rejection in the control. Record
+   the actual browser HTTP/3 outcome separately (STUN is not HTTP/3 proof).
+3. Stop only the disposable LibreWolf TUN unit; confirm fail-closed in its
+   browser and independent Firefox connectivity. Close LibreWolf, verify
+   namespace/resource retirement and new generation on restart.
+4. Close all sessions and the Manager; clone the disposable LibreWolf, archive
+   and restore the clone, verify an encrypted temporary backup and restore the
+   clone's marker and engine. This intentionally leaves the two new test
+   profiles (and the recoverable previous clone copy) for inspection; it does
+   not replace or delete any pre-existing profile.
+5. Check browser component identities and the signed LibreWolf remote.
+   If a different remote commit is available, use Manager to back up, update
+   and roll back only LibreWolf, checking that the Firefox commit is unchanged.
+   If no different commit is available, report `not-exercised`: do not force
+   a downgrade or invent rollback evidence.
+
+Record the final `EVIDENCE` line and any FAIL/INCONCLUSIVE results. The
+operator's browser observations are manual evidence; an automated assertion
+does not establish the absence of all possible leakage or validate RFP
+against every site. A lack of HTTP/3 or a missing real update/rollback trial
+must remain separately visible.
+
+## Release boundaries
+
+- Source/package integrity and regression tests are required before desktop
+  qualification. CI, source simulation and packaging are not desktop evidence.
+- Keep existing 6.0 acceptance records intact. Stable 6.1 additionally requires
+  explicit evidence for optional installation, legacy profiles, concurrent
+  browsers, SOCKS/TUN privacy, fail-closed recovery, storage and component
+  maintenance. The stable builder checks these additional scenarios.
+- A prerelease archive and its evidence do not authorize a stable tag. Stable
+  publication needs acceptance identifying the exact stable artifact and
+  explicit review of outstanding limitations; this script never creates a
+  stable acceptance record, tag, or release.

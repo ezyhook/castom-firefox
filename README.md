@@ -3,9 +3,9 @@
 A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
 proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Development version: 6.1-dev.** This branch implements optional LibreWolf
+**Release candidate: 6.1-rc1.** This branch implements optional LibreWolf
 profiles; desktop qualification is pending. The published 6.0 candidate is
-unchanged. Builds from this source workflow are development candidates. The
+unchanged. This version is a candidate, not a stable release. The
 installer, application maintenance and protected controller use the same `data/` layout. Source/CI results and artifact
 verification are separate from real desktop acceptance. A candidate is not a
 stable release until [desktop acceptance](RELEASE-ACCEPTANCE.md) identifies the
@@ -89,11 +89,11 @@ An independently verified local sing-box binary can be supplied with
 The default archive URL and reviewed checksum are defined in `universal.py`.
 The archive is not trusted merely because it was downloaded over HTTPS.
 
-## Development: optional LibreWolf profiles
+## Optional LibreWolf profiles
 
 Version 6.1 adds an optional second browser inside the same independent private
 Flatpak store. Firefox remains mandatory and the default. After preparing a
-**separate development test deployment**, close its Manager and browser sessions
+**current 6.1 candidate deployment**, close its Manager and browser sessions
 and install the optional package from the reviewed installer checkout:
 
 ```bash
@@ -132,10 +132,10 @@ runtime dependencies. Update either browser after a verified encrypted backup;
 close all managed browsers before changing shared runtimes or cleaning unused
 dependencies.
 
-**Development qualification:** source implementation is not desktop acceptance.
+**Candidate qualification:** source implementation is not desktop acceptance.
 The actual LibreWolf Flatpak execution, effective browser preferences, concurrent
 browser isolation and update/rollback must be verified before 6.1 is released.
-The published 6.0 candidate remains unchanged.
+The published 6.0 candidate remains unchanged. See [the 6.1 acceptance guide](LIBREWOLF-ACCEPTANCE.md) and [issue #4](https://github.com/ezyhook/castom-firefox/issues/4). One protected controller supports one installation; use a separate VM or explicit in-place candidate upgrade, not parallel activation on the same host.
 
 ## Application maintenance
 

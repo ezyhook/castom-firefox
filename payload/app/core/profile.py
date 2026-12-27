@@ -111,6 +111,21 @@ def load(name):
     directory = home / browser_from_config(c).profile_directory
     require(directory.is_dir() and directory.resolve() == directory,
             'Browser profile missing or symlink')
+    # Every explicitly bound HOME/XDG directory must stay in this profile.
+    # Check ancestors as well: a missing leaf below a symlink is unsafe too.
+    # Older profiles may not have all optional directories until first launch.
+    for rel in ('.config', '.cache', '.local', '.local/share', '.local/state',
+                'Downloads', '.mozilla', '.librewolf'):
+        path = home / rel
+        if os.path.lexists(path):
+            info = path.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                    and not info.st_mode & 0o022 and path.resolve() == path,
+                    'Unsafe profile directory: ' + rel)
+    for path in (home, directory):
+        info = path.lstat()
+        require(info.st_uid == os.getuid() and not info.st_mode & 0o022,
+                'Unsafe profile HOME or browser directory')
     return c, home
 
 

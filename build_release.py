@@ -19,7 +19,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 DOCS = {'README.md', 'LICENSE', 'LICENSE-STATUS.md', 'SECURITY.md',
         'THIRD-PARTY-NOTICES.md', 'RELEASE-ACCEPTANCE.md', 'RELEASE-CHECKLIST.md',
-        'ROOT-RUNTIME.md', 'DATA-LAYOUT.md', 'CONTRIBUTING.md', 'TUN-ROADMAP.md'}
+        'ROOT-RUNTIME.md', 'DATA-LAYOUT.md', 'CONTRIBUTING.md', 'TUN-ROADMAP.md',
+        'LIBREWOLF-ACCEPTANCE.md', 'CHANGELOG.md'}
 ROOT_FILES = DOCS | {'manifest.json', 'install.sh', 'uninstall.sh'}
 TREES = {'payload', 'original', 'runtime-controller', 'LICENSES'}
 DEVELOPMENT = {'build_release.py', 'run_tests.py'}
@@ -31,6 +32,16 @@ SCENARIOS = ('fresh-install', 'authenticated-proxy', 'independent-profiles',
              'deactivate-reactivate', 'audio-permissions', 'network-defaults',
              'managed-tun', 'uot-v2-isolation', 'udp-destination-policy',
              'http3-fallback-recovery', 'uot-component-update')
+LIBREWOLF_SCENARIOS = ('optional-private-librewolf', 'legacy-firefox-preserved',
+                      'concurrent-browser-engines', 'librewolf-socks-tun-privacy',
+                      'librewolf-fail-closed-recovery', 'librewolf-storage',
+                      'librewolf-component-update')
+
+
+def acceptance_scenarios(version):
+    if version.split('-')[0] == '6.1':
+        return SCENARIOS + LIBREWOLF_SCENARIOS
+    return SCENARIOS
 
 
 def included(name):
@@ -154,7 +165,7 @@ def validate_acceptance(record, digest, version):
                                                  for k in ('tester', 'tested_at', 'environment', 'evidence')):
             raise ValueError('Incomplete acceptance evidence: ' + name)
         checks = result.get('scenarios', {})
-        if not isinstance(checks, dict) or set(checks) != set(SCENARIOS) or any(v != 'passed' for v in checks.values()):
+        if not isinstance(checks, dict) or set(checks) != set(acceptance_scenarios(version)) or any(v != 'passed' for v in checks.values()):
             raise ValueError('Unverified desktop acceptance scenario: ' + name)
 
 

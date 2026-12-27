@@ -45,6 +45,18 @@ class ReleaseArtifact(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unverified desktop acceptance'):
             release.validate_acceptance(record, 'a'*64, '6.0')
 
+    def test_61_stable_gate_also_requires_librewolf_evidence(self):
+        record = self.acceptance()
+        record['version'] = '6.1'
+        scenarios = record['systems']['ubuntu-gnome']['scenarios']
+        with self.assertRaisesRegex(ValueError,'Unverified desktop acceptance'):
+            release.validate_acceptance(record,'a'*64,'6.1')
+        scenarios.update({name:'passed' for name in release.LIBREWOLF_SCENARIOS})
+        release.validate_acceptance(record,'a'*64,'6.1')
+        scenarios['librewolf-component-update']='not-run'
+        with self.assertRaisesRegex(ValueError,'Unverified desktop acceptance'):
+            release.validate_acceptance(record,'a'*64,'6.1')
+
     def test_new_network_and_audio_gates_cannot_be_omitted_or_unverified(self):
         new_gates = ('audio-permissions', 'network-defaults', 'managed-tun',
                      'uot-v2-isolation', 'udp-destination-policy',

@@ -26,7 +26,9 @@ def installed_browsers():
     # The private wrapper verifies the mandatory Firefox deployment first.
     refs={row.strip().removeprefix('app/') for row in
           command('/usr/bin/flatpak','list','--user','--app','--columns=ref').splitlines()}
-    return [key for key, spec in BROWSERS.items() if spec.ref.removeprefix('app/') in refs]
+    installed = [key for key, spec in BROWSERS.items() if spec.ref.removeprefix('app/') in refs]
+    need('firefox' in installed, 'Mandatory private Firefox ref missing from application list')
+    return installed
 
 
 def browser_info(browser):
@@ -557,16 +559,22 @@ def flatpak_update(kind, *, browser='firefox'):
             raise
         return output
     if kind=='runtime':
-        refs=runtime_refs()
+        before=installed_browsers()
+        refs=sorted({'runtime/'+browser_info(key)['runtime'] for key in before})
         need(refs,'No private browser runtimes')
         output=command('/usr/bin/flatpak','update','--user','-y',*refs,timeout=1800)
-        for key in installed_browsers(): browser_info(key)
+        need(installed_browsers()==before,'Installed browser set changed during runtime update')
+        for key in before: browser_info(key)
         return output
     if kind=='cleanup':
         need(sys.stdin.isatty() and sys.stdout.isatty(),'Interactive terminal required for Flatpak cleanup; use the GUI or run from a terminal')
         # Do not silently remove unused components. Let Flatpak show and confirm its transaction.
+        before=installed_browsers()
+        for key in before: browser_info(key)
         r=subprocess.run(flatpak_args('uninstall','--user','--unused'),timeout=1800,env={**os.environ,'LC_ALL':'C.UTF-8'})
         need(r.returncode==0,'Flatpak cleanup cancelled or failed')
+        need(installed_browsers()==before,'Installed browser set changed during cleanup')
+        for key in before: browser_info(key)
         return 'Flatpak cleanup dialog finished; inspect the installed runtime list'
     if kind=='rollback':
         f=browser_info(browser)

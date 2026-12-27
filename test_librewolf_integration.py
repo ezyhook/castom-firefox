@@ -50,6 +50,21 @@ def rejects(fn, expected):
             cwd=self.core,env=self.env,text=True,capture_output=True,timeout=60)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
+    def test_profile_rejects_symlinked_xdg_ancestors_and_downloads(self):
+        self.python("""
+import shutil
+create()
+_,home=profile.load('wolf')
+external=project/'external';external.mkdir()
+for rel in ('.config','.cache','.local','Downloads'):
+    path=home/rel
+    shutil.rmtree(path)
+    path.symlink_to(external,target_is_directory=True)
+    rejects(lambda: profile.load('wolf'),'Unsafe profile directory')
+    path.unlink();path.mkdir()
+assert not list(external.iterdir())
+""")
+
     def test_create_distinct_profiles_and_preserve_firefox_default(self):
         self.python("""
 create()
@@ -160,6 +175,18 @@ with patch.object(backup,'offline',side_effect=lambda **kw:contextlib.nullcontex
     create(browser='firefox')
     rejects(lambda:backup.restore_profile(archive,password,'wolf','wolf'),'Cross-browser')
     assert browser_from_config(profile.load('wolf')[0]).key=='firefox'
+""")
+
+    def test_runtime_update_rejects_missing_mandatory_or_optional_browser(self):
+        self.python("""
+import updates as u
+from browser_model import browser_spec
+with patch.object(u,'command',return_value=browser_spec('librewolf').ref):
+    rejects(u.installed_browsers,'Mandatory private Firefox ref')
+with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=project),patch.object(u,'installed_browsers',side_effect=[['firefox','librewolf'],['firefox']]),patch.object(u,'browser_info',return_value={'runtime':'org.freedesktop.Platform/x86_64/26.08'}),patch.object(u,'command',return_value='updated'):
+    rejects(lambda:u.flatpak_update('runtime'),'browser set changed')
+with patch.object(u,'all_idle'),patch.object(u,'stage_dir',return_value=project),patch.object(u,'installed_browsers',side_effect=[['firefox','librewolf'],['firefox']]),patch.object(u,'browser_info'),patch.object(u.sys.stdin,'isatty',return_value=True),patch.object(u.sys.stdout,'isatty',return_value=True),patch.object(u.subprocess,'run',return_value=Mock(returncode=0)):
+    rejects(lambda:u.flatpak_update('cleanup'),'browser set changed')
 """)
 
     def test_update_and_rollback_are_scoped_to_selected_engine(self):

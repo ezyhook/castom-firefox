@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.1-rc1 (candidate)
+
+- Add optional, privately installed LibreWolf alongside default Firefox, with immutable per-profile browser identity and no migration of existing profiles.
+- Negotiate and verify the selected Flatpak engine, executable, UID, network namespace and session generation. Preserve the existing network and sing-box authorization contracts.
+- Preserve native LibreWolf privacy defaults while enforcing managed networking and WebRTC preferences. Document the RFP locale/timezone trade-off.
+- Support browser-aware creation, GTK status, clone, archive, backup, transfer, restore, independent Flatpak updates and rollback.
+- Refuse redirected HOME/XDG directories, verify the optional browser remote and preserve the installed browser set during runtime maintenance.
+- Add a combined laptop acceptance procedure and require additional engine-specific evidence before a stable 6.1 release. The published 6.0 candidate is unchanged.
+
 ## RC4 release stabilization
 
 - Preserve the exact previously published RC4 payload inventory in the release manifest, allowing recognized installations to upgrade without source-revision false negatives.

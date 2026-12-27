@@ -55,6 +55,18 @@ def verify(store,env, *, browser=DEFAULT_BROWSER):
     runtime=info(ref,'--show-runtime').removeprefix('runtime/')
     need(re.fullmatch(r'[A-Za-z0-9._-]+/x86_64/[A-Za-z0-9._-]+',runtime),'Unexpected runtime')
     location('runtime/'+runtime)
+    if browser != DEFAULT_BROWSER:
+        need(info(ref,'--show-origin')=='flathub',
+             'Unexpected LibreWolf origin')
+        result=subprocess.run([FLATPAK,'remotes','--user','--columns=name,url,options'],
+                              env={**env,'LC_ALL':'C.UTF-8'},stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=8)
+        rows=[row.split() for row in result.stdout.splitlines() if row.strip()]
+        need(result.returncode==0 and len(rows)==1 and len(rows[0])>=2
+             and rows[0][0]=='flathub'
+             and rows[0][1].rstrip('/')=='https://dl.flathub.org/repo'
+             and 'no-gpg-verify' not in result.stdout,
+             'Unrecognized or unsigned private LibreWolf remote')
 
 def main(args):
     if args == ['store-path']:
