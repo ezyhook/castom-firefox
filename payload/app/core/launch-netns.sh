@@ -44,6 +44,19 @@ mkdir -p \
     "$PROFILE_HOME/Downloads" \
     "$BROWSER_PROFILE"
 
+if [[ "$BROWSER" == librewolf ]]; then
+    TMP="$PROFILE_HOME/.cache/tmp"
+    if [[ -L "$TMP" ]]; then
+        echo "ERROR: redirected LibreWolf temporary directory"
+        exit 1
+    fi
+    mkdir -p -- "$TMP"
+    if [[ ! -d "$TMP" || "$(stat -c '%u %a' -- "$TMP")" != "$EUID 700" ]]; then
+        echo "ERROR: unsafe LibreWolf temporary directory"
+        exit 1
+    fi
+fi
+
 echo "========== PREFLIGHT =========="
 echo "APP=$APP"
 echo "PROFILE_HOME=$PROFILE_HOME"
@@ -94,11 +107,17 @@ echo "========== START BROWSER =========="
 PRIVATE_STORE="$(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" store-path)"
 # Variables in the inner shell expand inside Flatpak.
 # shellcheck disable=SC2016
-exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run-browser "$BROWSER" --user \
+RUNNER=(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run-browser "$BROWSER" --user)
+BUS_ARGS=(--no-session-bus)
+if [[ "$BROWSER" == librewolf ]]; then
+    RUNNER=(/usr/bin/python3 -I "$CORE_DIR/librewolf-portal.py" launch -- "${RUNNER[@]}")
+    BUS_ARGS=(--session-bus --talk-name=org.freedesktop.portal.Flatpak --unset-env=GLYCIN_DISABLE_SANDBOX)
+fi
+exec "${RUNNER[@]}" \
     --sandbox \
     --share=network \
     --unshare=ipc \
-    --no-session-bus \
+    "${BUS_ARGS[@]}" \
     --no-a11y-bus \
     --nosocket=x11 \
     --nosocket=fallback-x11 \
@@ -194,12 +213,24 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run-browser "$BROWSER" -
         echo "========== IPV6 ROUTES =========="
         cat /proc/net/ipv6_route
 
-        if [ -S "${XDG_RUNTIME_DIR}/bus" ] || [ -S /run/dbus/system_bus_socket ]; then
-            echo "ERROR: session bus socket is visible"
+        if [ -S /run/dbus/system_bus_socket ]; then
+            echo "ERROR: system bus socket is visible"
             exit 1
         fi
-
-        echo "PASS: session bus socket is absent"
+        if [ "$PROBE_APP" = io.gitlab.librewolf-community ]; then
+            bus_id=$(gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetId)
+            if [ "$bus_id" != "$PROBE_BUS_ID" ] || [ -n "${GLYCIN_DISABLE_SANDBOX:-}" ]; then
+                echo "ERROR: unexpected LibreWolf bus or Glycin override"
+                exit 1
+            fi
+            echo "PASS: isolated LibreWolf portal bus"
+        else
+            if [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
+                echo "ERROR: session bus socket is visible"
+                exit 1
+            fi
+            echo "PASS: session bus socket is absent"
+        fi
 
         case "$PROBE_AUDIO_PERMISSION" in
             yes)
@@ -224,7 +255,9 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run-browser "$BROWSER" -
             *) echo "ERROR: invalid sandbox audio permission"; exit 1 ;;
         esac
 
-        export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus
+        if [ "$PROBE_APP" != io.gitlab.librewolf-community ]; then
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus
+        fi
         export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus
 
         if [ "$BROWSER_PROFILE" != "$HOME/$PROBE_BROWSER_COMMAND" ] ||

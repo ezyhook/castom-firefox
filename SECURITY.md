@@ -56,3 +56,18 @@ desktop audio server.
 Use trusted upstream packages, verify downloaded release checksums independently,
 read privileged installer code before executing it, and do not disable AppArmor or
 weaken kernel restrictions. A checksum alone does not establish publisher identity.
+
+
+## LibreWolf graphical runtime (6.1 candidate)
+
+The optional LibreWolf launcher uses a generation-scoped private D-Bus daemon
+and the distribution Flatpak Portal inside the managed NetNS. There are no
+desktop services or activation directories. Only Spawn, SpawnSignal and
+read-only interface discovery are allowed. A startup denial challenge must
+prove the portal uses the exact-argv guard. The guard permits only the reviewed
+Glycin image-rs and SVG loader invocations, validates their connected Unix
+socket descriptor, pins the selected app/runtime commits and runs them as
+offline sandboxed children of the private installation. No host portal,
+unsandboxed loader fallback, desktop bus or direct network route is permitted.
+Systemd removes the generation runtime directory even on forced termination.
+These changes are source-tested; actual managed desktop acceptance is pending.

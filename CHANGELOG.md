@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.1-rc2 (candidate)
+
+- Record the successful disposable Ubuntu Wayland/Glycin reproduction and local portal proof.
+- Start a private local Flatpak Portal for LibreWolf only, with denied arbitrary
+  Spawn self-test, constrained decoder argv and offline nested sandbox.
+- Preserve exact RC1 payload and controller authorization for transactional upgrade
+  and rollback. Managed RC2 graphical acceptance is still required.
+
 ## 6.1-rc1 (candidate)
 
 - Add optional, privately installed LibreWolf alongside default Firefox, with immutable per-profile browser identity and no migration of existing profiles.

@@ -324,7 +324,7 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1-rc1 (application 6.1-rc1)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1-rc2 (application 6.1-rc2)')
     g=p.add_mutually_exclusive_group(required=False)
     for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','install-librewolf','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)

@@ -19,7 +19,7 @@ from experiments.udp import check_fault as fault
 from browser_model import browser_from_config
 from network_mode import check_active_status
 
-VERSION = '6.1-rc1'
+VERSION = '6.1-rc2'
 CACHE = Path('/var/cache/castom-firefoxd/trusted')
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 REFS = ('firefox', 'librewolf')

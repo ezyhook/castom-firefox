@@ -1790,7 +1790,13 @@ class Broker:
             require(namespace_identity(name)==target_ns,'Namespace changed before browser launch')
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             tick=time.monotonic()
-            self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
+            browser_properties = [netprop,'ExitType=cgroup']
+            if browser == 'librewolf':
+                # systemd owns generation-scoped cleanup, including hard stops.
+                browser_properties += ['RuntimeDirectory=castom-firefox-lw-'+generation,
+                                       'RuntimeDirectoryMode=0700','RuntimeDirectoryPreserve=no']
+                env['DBUS_SESSION_BUS_ADDRESS']='unix:path=/nonexistent/session_bus'
+            self.run_unit(name, 'browser', browser_properties, self.browser_command(name), env=env, restricted=False)
             browser_started=True
             wait_browser(name,self.uid,target_ns,self.project,browser,generation)
             session.update(browser=browser,browser_verified_at_start=True)

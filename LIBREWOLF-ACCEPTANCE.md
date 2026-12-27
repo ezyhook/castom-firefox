@@ -1,10 +1,15 @@
 # 6.1 release-candidate acceptance
 
-Status: **6.1-rc1 — source candidate, desktop acceptance pending**.
+Status: **6.1-rc2 — source candidate, desktop acceptance pending**.
 The frozen 6.0 release/tag and its controller authorization are not modified.
 The existing 6.0 network implementation and accepted test evidence provide the
 baseline; this procedure focuses on the changed engine, storage and maintenance
 boundaries. It is not a retrospective rerun of the 6.0 fault matrix.
+
+The offline experiment on Ubuntu proved the local portal path with a visible
+LibreWolf window and nested private-store Glycin decoders. This is not yet a
+managed RC2 desktop acceptance. The production guard, simultaneous Firefox
+control, generation cleanup and actual HTTPS/DNS behavior must be confirmed.
 
 ## Preconditions
 

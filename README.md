@@ -3,7 +3,7 @@
 A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
 proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Release candidate: 6.1-rc1.** This branch implements optional LibreWolf
+**Release candidate: 6.1-rc2.** This branch implements optional LibreWolf
 profiles; desktop qualification is pending. The published 6.0 candidate is
 unchanged. This version is a candidate, not a stable release. The
 installer, application maintenance and protected controller use the same `data/` layout. Source/CI results and artifact
@@ -104,6 +104,16 @@ The installer requires a current idle layout-2 deployment, the signed Flathub
 remote and a verified Firefox baseline. It installs or verifies the fixed
 `app/io.gitlab.librewolf-community/x86_64/stable` ref only in `data/flatpak/`.
 It never modifies an ordinary Flatpak installation.
+
+LibreWolf on modern Freedesktop runtimes needs Glycin's nested image-decoder
+sandbox for GTK icons. The 6.1-rc2 launcher starts an isolated D-Bus daemon
+and guarded Flatpak Portal in the profile's network namespace. The distribution
+must provide `dbus-daemon` and `flatpak-portal` (normally part of Flatpak).
+The launcher verifies the portal refuses arbitrary commands before starting
+the browser. Only the reviewed Glycin image-rs and SVG decoder commands
+from the verified private deployment are allowed, with no network or desktop
+bus. If this contract changes, launch fails closed. Firefox's no-bus launcher
+is unchanged. Desktop qualification of this production path is pending.
 
 Create a new profile and select Firefox or LibreWolf in Manager. The type is
 immutable; older configurations without a browser field still mean Firefox.
