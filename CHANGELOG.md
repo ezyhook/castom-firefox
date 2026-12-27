@@ -1,5 +1,29 @@
 # Changelog
 
+## 6.0 — selected release candidate (not stable)
+
+- Prepared the final-version 6.0 payload with recognized RC4 in-place upgrade
+  compatibility and actual installed-version reporting. The required complete
+  payload fingerprints, user data and protected component authorizations are
+  retained.
+- Added opt-in managed TUN, IPv4 UDP over TCP v2, per-namespace UDP destination
+  restrictions and experimental HTTP/3 with a confined TCP fallback; preserve
+  SOCKS/TCP-only defaults and disabled WebRTC. Optional audio remains explicit.
+- Hardened runtime lifecycle and controller requests: strict transient-unit
+  retirement and session verification, safe rollback/recovery and bounded
+  network startup checks.
+- Hardened storage and GTK lifecycle: durable catalogue replacement before
+  retiring credentials, archive/transfer validation, safe profile locks and
+  atomic profile publication, verified desktop entries and operation-owned
+  Manager transitions.
+- Consolidated exact-artifact acceptance into a resumable operator runner;
+  separate source/CI results, historical development evidence and actual
+  desktop acceptance. The stable gate remains unchanged.
+- See [release notes](RELEASE-NOTES-6.0.md) and
+  [publication handoff](RELEASE-PUBLICATION-6.0.md) for the frozen candidate,
+  verified CI receipt, installation instructions and known limitations.
+  No stable release or replacement of the published RC4 tag is implied.
+
 ## RC4 release stabilization
 
 - Preserve the exact previously published RC4 payload inventory in the release manifest, allowing recognized installations to upgrade without source-revision false negatives.
