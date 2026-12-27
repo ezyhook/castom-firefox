@@ -170,7 +170,7 @@ def idle_all(project, cli):
         run(cli, 'idle', name)
 
 
-def previous_socks_generation(name):
+def previous_portal_generation(name):
     """Recover the last verified portal generation from this boot's journal."""
     require(NAME.fullmatch(name), 'Invalid profile name')
     message = 'PASS: private LibreWolf portal and denied arbitrary spawn verified'
@@ -225,7 +225,8 @@ def cleanup_pending(cli, name, mode, portal_generation):
             except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
                 retained = False
         if not retained:
-            pending.append(path+' not absent or verified empty SOCKS namespace')
+            pending.append(path+(' not confirmed absent' if mode=='tun' else
+                                 ' not absent or verified empty SOCKS namespace'))
     if portal_generation is not None:
         portal = portal_directory(portal_generation)
         if os.path.lexists(portal):
@@ -233,8 +234,9 @@ def cleanup_pending(cli, name, mode, portal_generation):
         for part in (*fault.NETWORK,'browser'):
             unit = f'castom-firefox4-{part}-{name}-{portal_generation}.service'
             try:
-                if fault.state(unit)!='inactive':
-                    pending.append(unit+' still active or failed')
+                state = fault.state(unit)
+                if state!='inactive':
+                    pending.append(unit+' state='+state)
             except (RuntimeError,subprocess.SubprocessError) as exc:
                 pending.append(str(exc))
     return pending, retained
@@ -255,6 +257,62 @@ def removed(cli, name, seconds=30, *, mode='tun', portal_generation=None):
             return
         require(time.monotonic()<end, name+' cleanup not confirmed: '+'; '.join(pending))
         time.sleep(1)
+
+
+
+def cleanup_diagnostics(name, generation):
+    """Read-only, generation-scoped diagnostics; never stop or kill a unit."""
+    require(NAME.fullmatch(name), 'Invalid diagnostic profile name')
+    portal_directory(generation)
+    print('========== CLEANUP DIAGNOSTICS ==========',flush=True)
+    for part in (*fault.NETWORK,'browser'):
+        unit = f'castom-firefox4-{part}-{name}-{generation}.service'
+        print(unit,flush=True)
+        subprocess.run(['/usr/bin/systemctl','show','--no-pager',
+                        '-p','LoadState','-p','ActiveState','-p','SubState','-p','Result',
+                        '-p','MainPID','-p','ExecMainCode','-p','ExecMainStatus',
+                        '-p','ControlGroup','-p','TasksCurrent','-p','ExitType',unit],
+                       timeout=5,check=False)
+    ns = 'castom-firefox4-'+name
+    if privileged_test('-e','/run/netns/'+ns):
+        rows = run('/usr/bin/sudo','-n','ip','netns','pids',ns,timeout=5,capture=True)
+        pids = rows.split()
+        require(all(p.isdecimal() and int(p)>0 for p in pids), 'Invalid namespace PID list')
+        print('Namespace process list (no command arguments):',flush=True)
+        if pids:
+            subprocess.run(['/usr/bin/ps','-p',','.join(pids),
+                            '-o','pid,ppid,stat,etime,comm'],timeout=5,check=False)
+        else:
+            print('empty',flush=True)
+    print('Recent controller cleanup notices:',flush=True)
+    subprocess.run(['/usr/bin/sudo','-n','/usr/bin/journalctl','--boot','--no-pager',
+                    '--unit=castom-firefoxd.service','--output=cat','--lines=15',
+                    '--grep=^(Cleanup |Periodic gateway audit )'+name+':'],
+                   timeout=15,check=False)
+
+
+def resume_network_cleanup(project, cli, wolf, fox, generation):
+    cw,hw=config(project,wolf,'librewolf','tun','uot-v2')
+    cf,hf=config(project,fox,'firefox','tun','off')
+    require(cw.get('http3') is True and cw.get('ip_mode')=='ipv4' and hw!=hf,
+            'Expected the unchanged qualified LibreWolf and Firefox profiles')
+    run('/usr/bin/sudo','-v')
+    require(previous_portal_generation(wolf)==generation,
+            'Recovered LibreWolf generation does not match the previous qualification')
+    print('RESUME: previous SOCKS/TUN privacy and failure/recovery checks attested by operator',flush=True)
+    print('CHECK: waiting for normal closure of the previous sessions; no unit will be stopped',flush=True)
+    try:
+        removed(cli,wolf,seconds=90,portal_generation=generation)
+    except (RuntimeError,OSError,subprocess.SubprocessError):
+        try:
+            cleanup_diagnostics(wolf,generation)
+        except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+            print('Cleanup diagnostics incomplete: '+str(exc),flush=True)
+        raise
+    removed(cli,fox,seconds=90)
+    idle_all(project,cli)
+    print('PASS: preceding network checks retained; both profiles now idle',flush=True)
+    return cw
 
 
 def component_commit(project, browser):
@@ -321,6 +379,12 @@ def main():
     parser.add_argument('--resume-after-socks',action='store_true',
                         help='With --resume-installed, attest the earlier successful SOCKS browser check,\n'
                              'verify its retired generation, then continue with TUN')
+    parser.add_argument('--resume-after-network',action='store_true',
+                        help='Resume at cleanup/storage after previously passed network and recovery checks')
+    parser.add_argument('--recovered-generation',
+                        help='Exact last LibreWolf generation from the previous network qualification')
+    parser.add_argument('--previous-http3',choices=('H3','OTHER'),
+                        help='Actual HTTP/3 observation recorded by the previous qualification')
     parser.add_argument('--portal-only',action='store_true',
                         help='With --resume-installed, confirm both active profiles and portal without changing anything')
     args=parser.parse_args()
@@ -340,9 +404,16 @@ def main():
     require((CHECKOUT/'payload/VERSION').read_text().strip()==VERSION,'Wrong candidate source')
     require((project/'data/profiles'/fox/'config.json').is_file(),
             'Existing Firefox TCP-only control profile required')
-    require(not (args.portal_only or args.resume_after_socks) or args.resume_installed,
-            'Resume options require --resume-installed')
-    require(not (args.portal_only and args.resume_after_socks), 'Conflicting resume options')
+    modes=(args.portal_only,args.resume_after_socks,args.resume_after_network)
+    require(not any(modes) or args.resume_installed, 'Resume options require --resume-installed')
+    require(sum(modes)<=1, 'Conflicting resume options')
+    if args.resume_after_network:
+        require(args.recovered_generation is not None and args.previous_http3 is not None,
+                'Network resume requires the exact recovered generation and previous HTTP/3 result')
+        portal_directory(args.recovered_generation)
+    else:
+        require(args.recovered_generation is None and args.previous_http3 is None,
+                'Previous generation/HTTP/3 options require --resume-after-network')
     if args.resume_installed:
         require((project/'data/profiles'/wolf/'config.json').is_file(),
                 'Existing disposable LibreWolf profile required')
@@ -393,89 +464,94 @@ def main():
     run('systemctl','is-enabled','castom-firefoxd.service')
     print('PASS: exact installed candidate and sing-box pair confirmed' if args.resume_installed else
           'PASS: candidate installed; previous profile/configuration bytes and sing-box pair retained')
-    config(project,fox,'firefox','tun','off')
-    if args.resume_installed:
-        # The operator already started the two test browsers. No reinstall,
-        # migration, or second disposable source profile is needed.
-        cw,hw=config(project,wolf,'librewolf',
-                     None if args.portal_only else 'socks',
-                     None if args.portal_only else 'off')
-        cf,hf=config(project,fox,'firefox','tun','off')
-        status(cli,fox,cf,'firefox')
-        run('/usr/bin/sudo','-v')
-        if args.resume_after_socks:
-            socks_generation=previous_socks_generation(wolf)
+    if args.resume_after_network:
+        cw=resume_network_cleanup(project,cli,wolf,fox,args.recovered_generation)
+        h3=args.previous_http3
+        print('BROWSER HTTP/3 (previous observation):', 'operator-observed' if h3=='H3' else 'not-confirmed')
+    else:
+        config(project,fox,'firefox','tun','off')
+        if args.resume_installed:
+            # The operator already started the two test browsers. No reinstall,
+            # migration, or second disposable source profile is needed.
+            cw,hw=config(project,wolf,'librewolf',
+                         None if args.portal_only else 'socks',
+                         None if args.portal_only else 'off')
+            cf,hf=config(project,fox,'firefox','tun','off')
+            status(cli,fox,cf,'firefox')
+            run('/usr/bin/sudo','-v')
+            if args.resume_after_socks:
+                socks_generation=previous_portal_generation(wolf)
+            else:
+                socks_generation=portal_proof(project,cli,wolf,cw)
+                print('PASS: concurrent managed LibreWolf '+network_mode(cw)+' and Firefox TUN')
+                if args.portal_only:
+                    print('PASS: read-only managed portal check; existing sessions unchanged')
+                    return
+                confirm('Confirm the already open LibreWolf SOCKS window can load new HTTPS pages, '
+                        'has the expected proxy IP and DNS and no direct IPv6/WebRTC leak. '
+                        'This uses the existing dedicated test profile; no reinstall is needed.')
         else:
+            confirm(f'Open Manager. Create NEW {wolf}: LibreWolf, working SOCKS5 UoT-capable proxy, '
+                    'initially SOCKS mode, UDP off, HTTP/3 off. Launch it. '
+                    'Check a new HTTPS page and browserleaks.com/ip (expected proxy IP, configured DNS, '
+                    'no direct IPv6/WebRTC leak). Verify LibreWolf branding and close Manager only.')
+            cw,hw=config(project,wolf,'librewolf','socks','off')
+            run('/usr/bin/sudo','-v')
             socks_generation=portal_proof(project,cli,wolf,cw)
-            print('PASS: concurrent managed LibreWolf '+network_mode(cw)+' and Firefox TUN')
-            if args.portal_only:
-                print('PASS: read-only managed portal check; existing sessions unchanged')
-                return
-            confirm('Confirm the already open LibreWolf SOCKS window can load new HTTPS pages, '
-                    'has the expected proxy IP and DNS and no direct IPv6/WebRTC leak. '
-                    'This uses the existing dedicated test profile; no reinstall is needed.')
-    else:
-        confirm(f'Open Manager. Create NEW {wolf}: LibreWolf, working SOCKS5 UoT-capable proxy, '
-                'initially SOCKS mode, UDP off, HTTP/3 off. Launch it. '
-                'Check a new HTTPS page and browserleaks.com/ip (expected proxy IP, configured DNS, '
-                'no direct IPv6/WebRTC leak). Verify LibreWolf branding and close Manager only.')
-        cw,hw=config(project,wolf,'librewolf','socks','off')
+        if args.resume_after_socks:
+            print('RESUME: previous SOCKS browser acceptance attested by operator')
+        else:
+            print('PASS: managed LibreWolf SOCKS startup and operator browser check')
+            confirm(f'Close only {wolf}, leave Firefox running if already open. Do not edit the profile yet.')
         run('/usr/bin/sudo','-v')
-        socks_generation=portal_proof(project,cli,wolf,cw)
-    if args.resume_after_socks:
-        print('RESUME: previous SOCKS browser acceptance attested by operator')
-    else:
-        print('PASS: managed LibreWolf SOCKS startup and operator browser check')
-        confirm(f'Close only {wolf}, leave Firefox running if already open. Do not edit the profile yet.')
-    run('/usr/bin/sudo','-v')
-    removed(cli,wolf,mode='socks',portal_generation=socks_generation)
-    if args.resume_after_socks:
+        removed(cli,wolf,mode='socks',portal_generation=socks_generation)
+        if args.resume_after_socks:
+            status(cli,fox,cf,'firefox')
+            print('PASS: previous SOCKS generation retired; control Firefox still active')
+        confirm(f'Edit only {wolf} to TUN + UoT v2, IPv4, HTTP/3 on, using a known '
+                'UoT-capable SOCKS5 upstream; launch it and the existing Firefox '+fox+
+                '. Close Manager. Check fresh HTTPS, browserleaks.com/dns and /ip in both; '
+                'no host DNS or WebRTC leakage. Confirm LibreWolf remains the selected engine.')
+        cw,hw=config(project,wolf,'librewolf','tun','uot-v2')
+        cf,hf=config(project,fox,'firefox','tun','off')
+        require(cw.get('http3') is True and cw.get('ip_mode')=='ipv4' and hw!=hf,
+                'Expected distinct profiles and explicit LibreWolf HTTP/3/IPv4 settings')
+        status(cli,wolf,cw,'librewolf');status(cli,fox,cf,'firefox')
+        run('/usr/bin/sudo','-v')
+        tun_generation=portal_proof(project,cli,wolf,cw)
+        require(tun_generation!=socks_generation,'LibreWolf session generation reused')
+        live.check(cli,wolf,fox,check_off=True)
+        print('PASS: selected browser identities and concurrent managed networks')
+        print('Open https://cloudflare.com/cdn-cgi/trace in LibreWolf, reload, '
+              'and compare the proxy IP. If the origin reports http=http/3, type H3; '
+              'otherwise type OTHER (not a confirmed HTTP/3 result).')
+        h3=input('H3 or OTHER: ').strip()
+        require(h3 in ('H3','OTHER'),'Invalid HTTP/3 observation')
+        print('BROWSER HTTP/3:', 'operator-observed' if h3=='H3' else 'not-confirmed')
+        confirm('Next test intentionally stops only the disposable LibreWolf TUN unit. '
+                'Leave both browsers running.')
+        run('/usr/bin/sudo','-v')
+        generation=fault.generation(wolf)
+        require(generation==tun_generation,'TUN generation changed')
+        fault.check_fault(cli,wolf,fox,'tun')
+        confirm('In disconnected LibreWolf open a NEW URL: it must fail. '
+                'Firefox must remain online. Close LibreWolf only; leave Firefox running.')
+        run('/usr/bin/sudo','-v')
+        removed(cli,wolf,portal_generation=generation)
+        for part in (*fault.NETWORK,'browser'):
+            require(fault.state(f'castom-firefox4-{part}-{wolf}-{generation}.service')=='inactive',
+                    'Retired LibreWolf unit not inactive')
         status(cli,fox,cf,'firefox')
-        print('PASS: previous SOCKS generation retired; control Firefox still active')
-    confirm(f'Edit only {wolf} to TUN + UoT v2, IPv4, HTTP/3 on, using a known '
-            'UoT-capable SOCKS5 upstream; launch it and the existing Firefox '+fox+
-            '. Close Manager. Check fresh HTTPS, browserleaks.com/dns and /ip in both; '
-            'no host DNS or WebRTC leakage. Confirm LibreWolf remains the selected engine.')
-    cw,hw=config(project,wolf,'librewolf','tun','uot-v2')
-    cf,hf=config(project,fox,'firefox','tun','off')
-    require(cw.get('http3') is True and cw.get('ip_mode')=='ipv4' and hw!=hf,
-            'Expected distinct profiles and explicit LibreWolf HTTP/3/IPv4 settings')
-    status(cli,wolf,cw,'librewolf');status(cli,fox,cf,'firefox')
-    run('/usr/bin/sudo','-v')
-    tun_generation=portal_proof(project,cli,wolf,cw)
-    require(tun_generation!=socks_generation,'LibreWolf session generation reused')
-    live.check(cli,wolf,fox,check_off=True)
-    print('PASS: selected browser identities and concurrent managed networks')
-    print('Open https://cloudflare.com/cdn-cgi/trace in LibreWolf, reload, '
-          'and compare the proxy IP. If the origin reports http=http/3, type H3; '
-          'otherwise type OTHER (not a confirmed HTTP/3 result).')
-    h3=input('H3 or OTHER: ').strip()
-    require(h3 in ('H3','OTHER'),'Invalid HTTP/3 observation')
-    print('BROWSER HTTP/3:', 'operator-observed' if h3=='H3' else 'not-confirmed')
-    confirm('Next test intentionally stops only the disposable LibreWolf TUN unit. '
-            'Leave both browsers running.')
-    run('/usr/bin/sudo','-v')
-    generation=fault.generation(wolf)
-    require(generation==tun_generation,'TUN generation changed')
-    fault.check_fault(cli,wolf,fox,'tun')
-    confirm('In disconnected LibreWolf open a NEW URL: it must fail. '
-            'Firefox must remain online. Close LibreWolf only; leave Firefox running.')
-    run('/usr/bin/sudo','-v')
-    removed(cli,wolf,portal_generation=generation)
-    for part in (*fault.NETWORK,'browser'):
-        require(fault.state(f'castom-firefox4-{part}-{wolf}-{generation}.service')=='inactive',
-                'Retired LibreWolf unit not inactive')
-    status(cli,fox,cf,'firefox')
-    confirm('Relaunch LibreWolf using Manager; close Manager only.')
-    config(project,wolf,'librewolf','tun','uot-v2')
-    status(cli,wolf,cw,'librewolf')
-    run('/usr/bin/sudo','-v')
-    recovered_generation=portal_proof(project,cli,wolf,cw)
-    require(recovered_generation!=generation,'LibreWolf session generation reused')
-    live.check_https(wolf,live.snapshot(cli,wolf,'uot-v2'))
-    confirm('Close BOTH browsers and Manager for disposable storage and update checks.')
-    run('/usr/bin/sudo','-v')
-    removed(cli,wolf,portal_generation=recovered_generation);removed(cli,fox);idle_all(project,cli)
+        confirm('Relaunch LibreWolf using Manager; close Manager only.')
+        config(project,wolf,'librewolf','tun','uot-v2')
+        status(cli,wolf,cw,'librewolf')
+        run('/usr/bin/sudo','-v')
+        recovered_generation=portal_proof(project,cli,wolf,cw)
+        require(recovered_generation!=generation,'LibreWolf session generation reused')
+        live.check_https(wolf,live.snapshot(cli,wolf,'uot-v2'))
+        confirm('Close BOTH browsers and Manager for disposable storage and update checks.')
+        run('/usr/bin/sudo','-v')
+        removed(cli,wolf,portal_generation=recovered_generation);removed(cli,fox);idle_all(project,cli)
     storage_check(project,wolf,clone)
     # The protected update UI requires an encrypted backup. Exercise it when
     # a real newer LibreWolf commit exists, without forcing a downgrade.
@@ -516,7 +592,9 @@ def main():
     print('EVIDENCE:',json.dumps(dict(version=VERSION,source_commit=receipt['source_commit'],
                      artifact_sha256=receipt['artifact_sha256'],desktop_smoke='passed',
                      installation='source-resume' if args.resume_installed else 'verified-archive',
-                     socks_acceptance='operator-confirmed-before-resume' if args.resume_after_socks else 'checked',
+                     socks_acceptance='operator-confirmed-before-resume' if (args.resume_after_socks or args.resume_after_network) else 'checked',
+                     network_acceptance='operator-confirmed-before-resume' if args.resume_after_network else 'checked',
+                     final_cleanup='verified-after-resume' if args.resume_after_network else 'checked',
                      browser_http3='operator-observed' if h3=='H3' else 'not-confirmed',
                      librewolf_update_rollback=update),sort_keys=True))
     print('No GitHub release or stable acceptance was published.')

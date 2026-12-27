@@ -112,7 +112,7 @@ class Qualification(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'retained resource'):
                 q.removed('cli','wolf',seconds=0,mode='socks')
 
-    def test_previous_socks_generation_uses_exact_verified_unit(self):
+    def test_previous_portal_generation_uses_exact_verified_unit(self):
         msg='PASS: private LibreWolf portal and denied arbitrary spawn verified'
         entries=[('wolf-other','a'*24,msg),('wolf','b'*24,'wrong proof'),
                  ('wolf','c'*24,msg),('wolf','d'*24,msg)]
@@ -120,15 +120,15 @@ class Qualification(unittest.TestCase):
                            f'castom-firefox4-browser-{n}-{g}.service'}) for n,g,m in entries)
         with patch.object(q,'run',return_value=rows), \
              patch.object(q.subprocess,'run',return_value=Mock(returncode=1)):
-            self.assertEqual(q.previous_socks_generation('wolf'),'c'*24)
+            self.assertEqual(q.previous_portal_generation('wolf'),'c'*24)
         with patch.object(q,'run',return_value=rows), \
              patch.object(q.subprocess,'run',return_value=Mock(returncode=0)), \
              patch.object(q.fault,'generation',return_value='d'*24):
             with self.assertRaisesRegex(RuntimeError,'generation mismatch'):
-                q.previous_socks_generation('wolf')
+                q.previous_portal_generation('wolf')
         with patch.object(q,'run',return_value=''):
             with self.assertRaisesRegex(RuntimeError,'generation not found'):
-                q.previous_socks_generation('wolf')
+                q.previous_portal_generation('wolf')
 
     def test_resume_after_socks_skips_relaunch_and_checks_retired_generation(self):
         import release_lifecycle
@@ -152,7 +152,7 @@ class Qualification(unittest.TestCase):
                  patch.object(q,'run',return_value=q.VERSION) as run, \
                  patch.object(q,'config',return_value=({},root)),patch.object(q,'status') as status, \
                  patch.object(q,'portal_proof') as proof, \
-                 patch.object(q,'previous_socks_generation',return_value='a'*24) as previous, \
+                 patch.object(q,'previous_portal_generation',return_value='a'*24) as previous, \
                  patch.object(q,'removed') as removed, \
                  patch.object(q,'confirm',side_effect=RuntimeError('next step')) as confirm, \
                  patch('build_release.build',return_value=artifact):
@@ -166,6 +166,70 @@ class Qualification(unittest.TestCase):
             proof.assert_not_called()
             self.assertFalse(any('--upgrade' in c.args or '--install-librewolf' in c.args
                                  for c in run.call_args_list))
+
+    def test_resume_network_requires_exact_generation_before_cleanup(self):
+        root=Path('/instance')
+        configs=[({'http3':True,'ip_mode':'ipv4'},root/'wolf'),({},root/'fox')]
+        with patch.object(q,'config',side_effect=configs), \
+             patch.object(q,'run'), \
+             patch.object(q,'previous_portal_generation',return_value='b'*24), \
+             patch.object(q,'removed') as removed:
+            with self.assertRaisesRegex(RuntimeError,'generation does not match'):
+                q.resume_network_cleanup(root,'cli','wolf','fox','a'*24)
+            removed.assert_not_called()
+
+    def test_resume_network_never_proceeds_after_incomplete_cleanup(self):
+        root=Path('/instance')
+        configs=[({'http3':True,'ip_mode':'ipv4'},root/'wolf'),({},root/'fox')]
+        with patch.object(q,'config',side_effect=configs), \
+             patch.object(q,'run'), \
+             patch.object(q,'previous_portal_generation',return_value='a'*24), \
+             patch.object(q,'removed',side_effect=RuntimeError('cleanup incomplete')) as removed, \
+             patch.object(q,'cleanup_diagnostics') as diag,patch.object(q,'idle_all') as idle:
+            with self.assertRaisesRegex(RuntimeError,'cleanup incomplete'):
+                q.resume_network_cleanup(root,'cli','wolf','fox','a'*24)
+            removed.assert_called_once_with('cli','wolf',seconds=90,portal_generation='a'*24)
+            diag.assert_called_once_with('wolf','a'*24)
+            idle.assert_not_called()
+
+    def test_resume_network_main_skips_previous_network_checks_and_keeps_h3_result(self):
+        import release_lifecycle
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'instance'
+            for name in ('release-test','lw-rc-test'):
+                p=root/'data/profiles'/name
+                p.mkdir(parents=True)
+                (p/'config.json').write_text('{}')
+            artifact=Path(tmp)/'artifacts'/'candidate.tar.gz'
+            artifact.parent.mkdir()
+            artifact.with_suffix('.json').write_text(json.dumps({
+                'source_commit':'c'*40,'artifact_sha256':'a'*64}))
+            argv=['qualify_librewolf.py',str(root),'--artifact-dir',str(artifact.parent),
+                  '--resume-installed','--resume-after-network','--recovered-generation','d'*24,
+                  '--previous-http3','OTHER']
+            def run(*args,**kwargs):
+                return 'e'*64 if 'remote-info' in args else q.VERSION
+            with patch.object(q.sys,'argv',argv), patch.object(q.sys.stdin,'isatty',return_value=True), \
+                 patch.object(q.sys.stdout,'isatty',return_value=True), \
+                 patch.dict(os.environ,XDG_SESSION_TYPE='wayland'), \
+                 patch.object(release_lifecycle,'inspect',return_value={'version':q.VERSION}), \
+                 patch.object(q,'sha',return_value='same'),patch.object(q,'pair',return_value=('a','b')), \
+                 patch.object(q,'run',side_effect=run), \
+                 patch.object(q,'resume_network_cleanup',return_value={}) as resume, \
+                 patch.object(q,'storage_check') as storage, \
+                 patch.object(q,'component_commit',return_value='e'*64), \
+                 patch.object(q,'portal_proof') as proof,patch.object(q.live,'check') as live, \
+                 patch.object(q.fault,'check_fault') as fault,patch.object(q,'confirm') as confirm, \
+                 patch('build_release.build',return_value=artifact),patch('builtins.print') as output:
+                q.main()
+            resume.assert_called_once_with(root,root/'castom-firefox','lw-rc-test','release-test','d'*24)
+            storage.assert_called_once_with(root,'lw-rc-test','lw-rc-copy')
+            for method in (proof,live,fault,confirm): method.assert_not_called()
+            evidence=json.loads(next(c.args[1] for c in output.call_args_list if c.args[0]=='EVIDENCE:'))
+            self.assertEqual(evidence['browser_http3'],'not-confirmed')
+            self.assertEqual(evidence['network_acceptance'],'operator-confirmed-before-resume')
+            self.assertEqual(evidence['final_cleanup'],'verified-after-resume')
+            self.assertEqual(evidence['librewolf_update_rollback'],'not-exercised: no different remote commit')
 
     def test_inventory_preserves_implicit_firefox_and_explicit_librewolf(self):
         with tempfile.TemporaryDirectory() as tmp:

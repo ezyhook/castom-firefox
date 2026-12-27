@@ -82,6 +82,22 @@ private portal runtime. The receipt distinguishes resumed SOCKS acceptance
 from a fresh check. Do not use this option if the previous SOCKS check failed
 or the test profile was edited after closing it.
 
+If network, fail-closed and recovery checks already passed but final cleanup
+was not confirmed, close both browsers and Manager and keep their settings
+unchanged. Resume with `--resume-installed --resume-after-network
+--recovered-generation <last-verified-generation> --previous-http3 OTHER`
+(use `H3` instead of `OTHER` only if earlier observed). The generation must
+match the most recent verified portal startup in this boot's journal. This
+attests the earlier operator observations and retains the actual HTTP/3
+result, rather than rerunning network acceptance. Both sessions must now
+be idle with their TUN namespaces, session/BPF resources and the exact
+LibreWolf private portal directory removed. The bounded wait never stops
+or kills a unit. If cleanup is still incomplete, the script prints the
+remaining unit states, namespace process names without arguments, and
+controller cleanup notices; it does not start storage or component changes.
+The final evidence marks the networking as resumed and cleanup as separately
+verified after resume; it does not erase the earlier timeout.
+
 For a fresh qualification, the two named LibreWolf profiles must not already exist. Choose alternative
 unused names if retrying. The script builds a deterministic candidate archive
 from the clean Git HEAD, reports its commit and SHA-256, verifies the installer
