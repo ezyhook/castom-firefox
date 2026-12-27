@@ -3,7 +3,8 @@
 A GTK4 manager for isolated Firefox profiles, independent proxies and DNS,
 with a private Firefox Flatpak installation and a protected network controller.
 
-**Status: 6.0 RC4 release candidate.** The installer, application maintenance and
+**Application version: 6.0.** Builds from the source workflow are release
+candidates. The installer, application maintenance and
 protected controller use the same `data/` layout. Source/CI results and artifact
 verification are separate from real desktop acceptance. A candidate is not a
 stable release until [desktop acceptance](RELEASE-ACCEPTANCE.md) identifies the
@@ -53,7 +54,7 @@ sibling `instance/` or historical `rc4/` deployment, otherwise a new sibling
 `instance/`. If both exist, select one explicitly. Changing the installer
 checkout's name does not rename an existing application.
 
-Rerunning `--install` on a recognized installed RC4 verifies the controller's
+Rerunning `--install` on a recognized layout-2 installation verifies the controller's
 project/UID binding and private Firefox, then resynchronizes desktop entries.
 It accepts existing profiles and preserves deliberate deactivation. It does not
 silently update an older application: use `--upgrade` for that operation.
@@ -102,7 +103,7 @@ bash install.sh --reactivate --project "$HOME/castom-firefox/instance"
 | Command | Behavior |
 | --- | --- |
 | `--check` | Read-only payload, controller binding/artifact, private Flatpak and desktop checks. An intentionally disabled controller is a valid state only when its owned desktop launchers are absent. Host capability checks still apply. |
-| `--upgrade` | Update the whole recognized RC4 application and controller source revision, preserving `data/` and active/previous sing-box authorizations. |
+| `--upgrade` | Update the whole recognized layout-2 application and controller source revision, preserving `data/` and active/previous sing-box authorizations. |
 | `--recover` | Resolve an interrupted application update from its verified journal and backups. |
 | `--desktop` | Resynchronize manager and per-profile desktop entries for an enabled or running controller; use `--reactivate` after deactivation. |
 | `--remove-launchers` | Remove this deployment's owned desktop entries without changing controller state. Foreign launchers and layout-2 icons are retained. |

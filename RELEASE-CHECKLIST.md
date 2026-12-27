@@ -26,6 +26,10 @@ the Ubuntu release and must not be described as verified support.
 
 ## Verified installation artifact
 
+- [ ] Select the final version before exact-artifact desktop qualification.
+  Build it as a candidate first (without `--stable`); a final version string
+  alone does not signify stable acceptance. Keep the published RC4 unchanged.
+
 - [ ] Build from a clean committed checkout with
   `python3 -B build_release.py --output-dir ../release-artifacts`.
 - [ ] Keep the archive, SHA-256 file and receipt identifying the source commit.
@@ -37,6 +41,10 @@ the Ubuntu release and must not be described as verified support.
   `original/`, licenses and notices, and excludes fixtures and test code.
 
 ## Desktop acceptance and publication
+
+- [ ] Use the consolidated qualification runner in `experiments/release/`
+  against the pinned archive. Keep incomplete scenarios open and record actual
+  fresh installation separately from in-place upgrade.
 
 - [ ] Complete the scenarios in [RELEASE-ACCEPTANCE.md](RELEASE-ACCEPTANCE.md)
   using this archive on Ubuntu/GNOME/Wayland, including the explicit audio,
@@ -51,6 +59,9 @@ the Ubuntu release and must not be described as verified support.
   archive SHA-256. `build_release.py --stable --acceptance release-acceptance.json`
   rejects prerelease versions and incomplete/mismatched acceptance.
 - [ ] Review tag, release notes, checksums and support claims before publishing.
+  Freeze all shipped bytes once the candidate is selected; an included
+  documentation change also invalidates the tested hash. Only unshipped
+  acceptance/evidence may be added without changing the tested archive.
 
 CI uploads verified build artifacts; it never creates a GitHub Release or tag.
 A stable-shaped tag (`v6.0`, `6.0`, `v6.0.1`) also requires the acceptance record

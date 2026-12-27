@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and maintain RC4; never operate on ordinary Firefox."""
+"""Install and maintain Castom Firefox; never operate on ordinary Firefox."""
 import argparse, ctypes, importlib.util, json, os, platform, pwd, re, shlex, shutil, stat, subprocess, sys, tempfile
 from pathlib import Path
 import helpers as h
@@ -324,7 +324,7 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0-rc4 (application 6.0-rc4)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.0 (application 6.0)')
     g=p.add_mutually_exclusive_group(required=False)
     for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)

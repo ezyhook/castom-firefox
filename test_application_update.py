@@ -146,6 +146,32 @@ class ApplicationUpdate(unittest.TestCase):
         self.assertFalse(update.journal_path(self.project).exists())
         self.assert_data_retained()
 
+    def test_exact_rc4_to_final_version_preserves_current_controller_and_data(self):
+        for rel in self.old_payload.keys() - installer.rc2.M['payload'].keys():
+            (self.project/rel).unlink()
+        for rel in installer.rc2.M['payload']:
+            source = installer.HERE/'payload'/rel
+            update.mkdirs(self.project, str(Path(rel).parent))
+            self.host.write(self.project/rel, b'6.0-rc4\n' if rel=='VERSION' else source.read_bytes(),
+                            0o700 if source.stat().st_mode & 0o100 else 0o600)
+        self.old_payload = lifecycle.inspect(self.project)['payload']
+        self.assertEqual(lifecycle.inspect(self.project)['version'], '6.0-rc4')
+        for name in update.runtime.SOURCE_FILES:
+            self.host.write(self.project/'data/system/controller'/name,
+                            update.runtime_stage.source(name).read_bytes())
+        current = update.runtime.build_record(self.project,self.host.uid,self.host.setup.RUNTIME_PINS,self.host.digest)
+        self.old_record = self.host.record = self.host.materialized = current
+        self.host.write(self.host.unit, update.runtime.render_unit(current,self.host.code,self.host.setup.BOOTSTRAP_PIN),0o644)
+        self.host.loaded=self.host.unit.read_bytes()
+        before=self.host.state()
+        update.upgrade(self.project)
+        after=self.host.state()
+        self.assertEqual(lifecycle.inspect(self.project,current=True)['version'],'6.0')
+        for field in ('authorization_sha256','active_sha256','previous_sha256','active','enabled'):
+            self.assertEqual(before[field],after[field])
+        self.assertFalse(update.journal_path(self.project).exists())
+        self.assert_data_retained()
+
     def test_controller_only_upgrade_with_current_payload_preserves_data(self):
         # A reviewed root revision can change without altering any application
         # payload bytes. This must not trip the already-current fast path.

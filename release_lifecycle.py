@@ -1,4 +1,4 @@
-"""Inspection and maintenance of deployed RC4 applications.
+"""Inspection and maintenance of deployed layout-2 applications.
 
 Source revisions and privileged controller authorizations are verified
 independently. Inspecting an application never executes its entry point.
@@ -15,7 +15,8 @@ import trusted_runtime
 import universal
 from project_paths import ActivePaths, private_directory
 
-VERSION = b'6.0-rc4\n'
+VERSION = b'6.0\n'
+COMPATIBLE_VERSIONS = (VERSION, b'6.0-rc4\n')
 JOURNAL = 'application-update.json'
 MAX_SOURCE = 4 * 1024 * 1024
 
@@ -37,7 +38,8 @@ def default_project():
 def revisions():
     candidates = [installer.rc2.M['payload'],
                   *installer.rc2.M.get('previous_payloads', [])]
-    return [r for r in candidates if r.get('VERSION') == installer.h.digest(VERSION)]
+    allowed = {installer.h.digest(version) for version in COMPATIBLE_VERSIONS}
+    return [r for r in candidates if r.get('VERSION') in allowed]
 
 
 def read_source(path):
@@ -115,7 +117,7 @@ def inspect(project, *, current=False, allow_pending=False):
         source = installer.HERE/'payload'/rel
         if source.exists() and source.stat().st_mode & 0o100:
             need(value[1] & 0o100, 'Missing executable bit: ' + rel)
-    return {'version': VERSION.decode().strip(), 'current': is_current,
+    return {'version': files['VERSION'][0].decode('ascii').strip(), 'current': is_current,
             'revision': installer.h.digest(trusted_runtime.canonical(actual)),
             'payload': actual, 'files': files}
 
@@ -175,7 +177,7 @@ def check(project):
     else:
         installer.verify_no_desktop(project)
         print('STATE: deactivated; data and private Firefox retained')
-    print('PASS: read-only RC4 installation check')
+    print('PASS: read-only layout-2 installation check')
     return True
 
 

@@ -27,7 +27,7 @@ class ReleaseLifecycle(unittest.TestCase):
 
     def test_prepared_rc4_is_accepted_by_public_inspector_and_desktop_commands(self):
         version, fresh = installer.inspect(self.project)
-        self.assertEqual(version[0], b'6.0-rc4\n')
+        self.assertEqual(version[0], b'6.0\n')
         self.assertTrue(fresh)
         installer.desktop(self.project, 'sync')
         entry = self.root/'desktop/applications/io.github.castomfirefox.Manager.desktop'
@@ -35,6 +35,20 @@ class ReleaseLifecycle(unittest.TestCase):
         installer.desktop(self.project, 'uninstall')
         self.assertFalse(entry.exists())
         self.assertTrue(lifecycle.inspect(self.project)['current'])
+
+    def test_final_version_inspects_exact_preceding_rc4_without_misreporting_version(self):
+        # The preceding audited payload differs only in VERSION. Keep its exact
+        # complete fingerprint so 6.0 can upgrade it; never accept an arbitrary
+        # edit of VERSION or a mixed payload.
+        (self.project/'VERSION').write_bytes(b'6.0-rc4\n')
+        info = lifecycle.inspect(self.project)
+        self.assertEqual(info['version'], '6.0-rc4')
+        self.assertFalse(info['current'])
+        with self.assertRaisesRegex(ValueError, 'update is available'):
+            lifecycle.inspect(self.project, current=True)
+        (self.project/'VERSION').write_bytes(b'6.0-rc3\n')
+        with self.assertRaisesRegex(ValueError, 'Unknown or mixed'):
+            lifecycle.inspect(self.project)
 
     def test_published_pre_firefox_update_fix_remains_recognized(self):
         # Pin the complete published inventories, not a reconstruction from the

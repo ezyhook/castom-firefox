@@ -1,4 +1,4 @@
-"""RC4 installation, preparation resumption and existing-installation checks."""
+"""Layout-2 installation, preparation resumption and existing-installation checks."""
 import os
 from pathlib import Path
 import shlex
@@ -40,7 +40,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
             controller = 'unverified'
             print('UNVERIFIED:', exc)
         print('APPLICATION:', 'absent' if info is None else
-              'current RC4' if info['current'] else 'recognized older RC4')
+              'current 6.0' if info['current'] else 'recognized older layout-2 release')
         print('CONTROLLER:', controller)
         if env['distro'] in installer.PKGS:
             missing = universal.missing_packages(env['distro'])
@@ -49,7 +49,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
                 print(shlex.join(command))
         if controller == 'existing':
             print('PLAN: verify project/UID binding; retain disabled state; sync desktop if active')
-            print('Use --upgrade to update recognized RC4 sources; no implicit upgrade')
+            print('Use --upgrade to update recognized layout-2 sources; no implicit upgrade')
         else:
             print('PLAN: prepare data/, private Firefox and shared sing-box; install controller; sync desktop')
             print('SING-BOX:', 'explicit verified binary' if binary else universal.ASSET_URL)
@@ -67,7 +67,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
             info = lifecycle.inspect(project)
             state = lifecycle.verify_controller(project)
             if not info['current'] or state['sources'] != runtime_stage.root_setup().RUNTIME_PINS:
-                print('PENDING: recognized older RC4; run bash install.sh --upgrade --project', project)
+                print('PENDING: recognized older layout-2 release; run bash install.sh --upgrade --project', project)
                 return
             installer.flatpak_verify(project)
             if state['active'] or state['enabled']:
@@ -75,7 +75,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
             else:
                 installer.verify_no_desktop(project)
                 print('STATE: deactivated; use --reactivate to enable the controller and launchers')
-        print('PASS: existing RC4 installation verified')
+        print('PASS: existing layout-2 installation verified')
         return
     if info is not None:
         installer.need(info['current'], 'Update the prepared application from its original package before activation')
@@ -83,7 +83,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
     commands = universal.commands_for(env['distro'], missing)
     for command in commands:
         print(shlex.join(command), flush=True)
-    installer.need(input('Install listed dependencies and prepare RC4? Type INSTALL: ') == 'INSTALL', 'Cancelled')
+    installer.need(input('Install listed dependencies and prepare Castom Firefox? Type INSTALL: ') == 'INSTALL', 'Cancelled')
     for command in commands:
         subprocess.run(command, check=True)
     if commands and env['distro'] == 'arch':
@@ -95,5 +95,5 @@ def install(project, binary=None, digest=None, old=None, plan=False):
     installer.need(universal.controller_state() == 'absent', 'Controller appeared during preparation')
     record = fresh_install.prepare(project, binary, digest)
     fresh_activate.activate(project, record['active'])
-    print('PASS: RC4 installed:', project)
+    print('PASS: Castom Firefox installed:', project)
     print('Start:', project/'castom-firefox')
