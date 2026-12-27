@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -17,7 +18,7 @@ sys.path.insert(0, str(CHECKOUT))
 from experiments.udp import check_managed as live
 from experiments.udp import check_fault as fault
 from browser_model import browser_from_config
-from network_mode import check_active_status
+from network_mode import check_active_status, network_mode
 
 VERSION = '6.1-rc2'
 CACHE = Path('/var/cache/castom-firefoxd/trusted')
@@ -101,6 +102,67 @@ def status(cli, name, c, browser):
     return s
 
 
+def portal_directory(generation):
+    require(re.fullmatch(r'[0-9a-f]{24}', generation), 'Invalid LibreWolf generation')
+    return Path('/run/castom-firefox-lw-' + generation)
+
+
+def verify_portal_files(directory, expected):
+    info = directory.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700 and directory.resolve() == directory,
+            'Unsafe or missing LibreWolf portal directory')
+    bus = directory/'bus'
+    require(bus.is_socket() and not bus.is_symlink() and bus.lstat().st_uid == os.getuid(),
+            'Missing private LibreWolf bus')
+
+    def private_file(name):
+        p = directory/name
+        info = p.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077, 'Unsafe portal proof: ' + name)
+        return p
+
+    private_file('guard-proof')
+    require(json.loads(private_file('context.json').read_text()) == expected,
+            'Portal context does not match the managed deployment and namespace')
+    decoders = []
+    for path in directory.glob('decoder-*'):
+        private_file(path.name)
+        require(path.name in ('decoder-glycin-image-rs', 'decoder-glycin-svg'),
+                'Unexpected decoder proof')
+        decoders.append(path.name.removeprefix('decoder-'))
+    require(decoders, 'No guarded Glycin invocation observed')
+    return sorted(decoders)
+
+
+def portal_proof(project, cli, name, c):
+    # Missing network_mode in an active SOCKS status is intentional.
+    initial = status(cli, name, c, 'librewolf')
+    generation = fault.generation(name)
+    require(initial.get('namespace') == 'castom-firefox4-' + name, 'LibreWolf namespace mismatch')
+    ns = live.namespace_id(initial['namespace'], name)
+    fp = project/'app/core/private-flatpak.py'
+    def info(option, ref):
+        return run(sys.executable, '-I', '-B', fp, 'info', '--user', option, ref,
+                   capture=True)
+    ref = 'app/io.gitlab.librewolf-community/x86_64/stable'
+    runtime = info('--show-runtime', ref).removeprefix('runtime/')
+    match = re.fullmatch(r'org\.freedesktop\.Platform/x86_64/([A-Za-z0-9._-]+)', runtime)
+    require(match is not None, 'Unexpected LibreWolf runtime')
+    expected = dict(store=run(sys.executable, '-I', '-B', fp, 'store-path', capture=True),
+                    app=info('--show-commit', ref),
+                    runtime=info('--show-commit', 'runtime/'+runtime),
+                    version=match[1], netns=ns)
+    require(all(re.fullmatch(r'[0-9a-f]{64}', expected[key]) for key in ('app','runtime')),
+            'Invalid managed deployment commit')
+    decoders = verify_portal_files(portal_directory(generation), expected)
+    status(cli, name, c, 'librewolf')
+    require(fault.generation(name) == generation, 'LibreWolf generation changed during proof')
+    print('PASS: '+name+' '+network_mode(initial)+' private portal, exact deployment and guarded '+', '.join(decoders))
+    return generation
+
+
 def idle_all(project, cli):
     for path in sorted((project/'data/profiles').glob('*/config.json')):
         name = path.parent.name
@@ -108,7 +170,7 @@ def idle_all(project, cli):
         run(cli, 'idle', name)
 
 
-def removed(cli, name, seconds=30):
+def removed(cli, name, seconds=30, *, portal_generation=None):
     end = time.monotonic()+seconds
     paths = ('/run/netns/castom-firefox4-'+name,
              '/run/castom-firefoxd/runs/'+name,
@@ -117,8 +179,11 @@ def removed(cli, name, seconds=30):
         r = subprocess.run([str(cli),'idle',name], capture_output=True, timeout=15)
         absent = all(subprocess.run(['/usr/bin/sudo','-n','/usr/bin/test','!','-e',p],
                                    timeout=5).returncode == 0 for p in paths)
-        if r.returncode==0 and absent:
-            print('PASS: '+name+' namespace, session and BPF resources removed')
+        portal_absent = (portal_generation is None
+                         or not os.path.lexists(portal_directory(portal_generation)))
+        if r.returncode==0 and absent and portal_absent:
+            print('PASS: '+name+' namespace, session and BPF resources removed'
+                  + ('; private portal runtime removed' if portal_generation else ''))
             return
         require(time.monotonic()<end, name+' cleanup not confirmed')
         time.sleep(1)
@@ -144,12 +209,16 @@ project, wolf, clone = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 sys.path[:0] = [str(project/'app'/g) for g in ('core','ui','storage','transfer','updates')]
 import clone_profile, backup, manage, profile
 base=project/'data/profiles'
-source=base/wolf/'home/librewolf'/'cf-qualification-marker.txt'
-target=base/clone/'home/librewolf'/'cf-qualification-marker.txt'
 marker=secrets.token_hex(16)
-with source.open('x') as out: out.write(marker)
+filename='cf-qualification-'+marker+'.txt'
+source=base/wolf/'home/librewolf'/filename
+target=base/clone/'home/librewolf'/filename
 assert not (base/clone).exists()
-clone_profile.clone(wolf,clone,downloads=False)
+with source.open('x') as out: out.write(marker)
+try:
+    clone_profile.clone(wolf,clone,downloads=False)
+finally:
+    source.unlink()
 assert target.read_text()==marker
 assert profile.load(clone)[0]['browser']=='librewolf'
 before=set(manage.ARCHIVE.iterdir())
@@ -179,6 +248,10 @@ def main():
     parser.add_argument('--librewolf',default='lw-rc-test')
     parser.add_argument('--clone',default='lw-rc-copy')
     parser.add_argument('--artifact-dir',required=True,type=Path)
+    parser.add_argument('--resume-installed',action='store_true',
+                        help='Use the already installed exact RC2 payload and existing SOCKS LibreWolf test profile')
+    parser.add_argument('--portal-only',action='store_true',
+                        help='With --resume-installed, confirm both active profiles and portal without changing anything')
     args=parser.parse_args()
     require(os.getuid()!=0 and sys.stdin.isatty() and sys.stdout.isatty(),
             'Run as desktop user in an interactive terminal')
@@ -196,54 +269,89 @@ def main():
     require((CHECKOUT/'payload/VERSION').read_text().strip()==VERSION,'Wrong candidate source')
     require((project/'data/profiles'/fox/'config.json').is_file(),
             'Existing Firefox TCP-only control profile required')
-    for name in (wolf,clone):
-        require(not os.path.lexists(project/'data/profiles'/name),
-                'Choose unused disposable qualification names: '+name)
-    from build_release import build
-    artifact=build(CHECKOUT,out)
-    receipt=json.loads(artifact.with_suffix('.json').read_text())
-    print('CANDIDATE:',receipt['source_commit'],receipt['artifact_sha256'],flush=True)
-    confirm('Close Manager and every managed browser. This explicitly upgrades the selected deployment '
-            +str(project)+' to '+VERSION+' and installs optional LibreWolf. '
-            'Use a separate machine/VM if the installed 6.0 must stay untouched. '
-            'Have a verified backup before continuing.',word='UPGRADE')
-    idle_all(project,cli)
-    before=inventory(project)
-    binaries=pair(cli)
-    run('/usr/bin/sudo','-v')
-    # Exercise the exact verified archive, rather than installing from the
-    # development checkout. The builder already checks each member's bytes
-    # and mode; bind extraction to the receipt digest again.
-    require(sha(artifact)==receipt['artifact_sha256'],'Candidate archive changed')
-    with tempfile.TemporaryDirectory(prefix='cf-candidate-',dir=out) as stage:
-        with tarfile.open(artifact,'r:gz') as archive:
-            archive.extractall(stage,filter='data')
-        installer=Path(stage)/('castom-firefox-'+VERSION)/'install.sh'
-        require(installer.is_file() and not installer.is_symlink(),'Candidate installer missing')
-        if run(cli,'version',capture=True)!=VERSION:
-            run('bash',installer,'--upgrade','--project',project,timeout=3600)
-        run('bash',installer,'--check','--project',project,timeout=300)
-        run('bash',installer,'--install-librewolf','--project',project,timeout=7200)
+    require(not args.portal_only or args.resume_installed, '--portal-only requires --resume-installed')
+    if args.resume_installed:
+        require((project/'data/profiles'/wolf/'config.json').is_file(),
+                'Existing disposable LibreWolf profile required')
+        from release_lifecycle import inspect
+        require(inspect(project,current=True)['version']==VERSION, 'Exact installed payload required')
+    if not args.portal_only:
+        for name in ((clone,) if args.resume_installed else (wolf,clone)):
+            require(not os.path.lexists(project/'data/profiles'/name),
+                    'Choose unused disposable qualification names: '+name)
+    if not args.portal_only:
+        from build_release import build
+        artifact=build(CHECKOUT,out)
+        receipt=json.loads(artifact.with_suffix('.json').read_text())
+        print('CANDIDATE:',receipt['source_commit'],receipt['artifact_sha256'],flush=True)
+    if args.resume_installed:
+        binaries=pair(cli)
+    else:
+        confirm('Close Manager and every managed browser. This explicitly upgrades the selected deployment '
+                +str(project)+' to '+VERSION+' and installs optional LibreWolf. '
+                'Use a separate machine/VM if the installed 6.0 must stay untouched. '
+                'Have a verified backup before continuing.',word='UPGRADE')
+        idle_all(project,cli)
+        before=inventory(project)
+        binaries=pair(cli)
+        run('/usr/bin/sudo','-v')
+        # Exercise the exact verified archive, rather than installing from the
+        # development checkout. The builder already checks each member's bytes
+        # and mode; bind extraction to the receipt digest again.
+        require(sha(artifact)==receipt['artifact_sha256'],'Candidate archive changed')
+        with tempfile.TemporaryDirectory(prefix='cf-candidate-',dir=out) as stage:
+            with tarfile.open(artifact,'r:gz') as archive:
+                archive.extractall(stage,filter='data')
+            installer=Path(stage)/('castom-firefox-'+VERSION)/'install.sh'
+            require(installer.is_file() and not installer.is_symlink(),'Candidate installer missing')
+            if run(cli,'version',capture=True)!=VERSION:
+                run('bash',installer,'--upgrade','--project',project,timeout=3600)
+            run('bash',installer,'--check','--project',project,timeout=300)
+            run('bash',installer,'--install-librewolf','--project',project,timeout=7200)
     for key in REFS:
         run(sys.executable,'-I','-B',project/'app/core/private-flatpak.py','verify-browser',key)
     require(run(cli,'version',capture=True)==VERSION,'Installed candidate version mismatch')
     require(sha(CHECKOUT/'runtime-controller/daemon.py')==sha(CACHE/'controller/daemon.py'),
             'Installed controller differs from candidate')
     require(pair(cli)==binaries,'sing-box authorization changed')
-    require(inventory(project)==before,'Existing profile, archive or catalogue settings changed')
+    if not args.resume_installed:
+        require(inventory(project)==before,'Existing profile, archive or catalogue settings changed')
     run('systemctl','is-active','castom-firefoxd.service')
     run('systemctl','is-enabled','castom-firefoxd.service')
-    print('PASS: candidate installed; previous profile/configuration bytes and sing-box pair retained')
+    print('PASS: exact installed candidate and sing-box pair confirmed' if args.resume_installed else
+          'PASS: candidate installed; previous profile/configuration bytes and sing-box pair retained')
     config(project,fox,'firefox','tun','off')
-    confirm(f'Open Manager. Create NEW {wolf}: LibreWolf, working SOCKS5 UoT-capable proxy, '
-            'initially SOCKS mode, UDP off, HTTP/3 off. Launch it. '
-            'Check a new HTTPS page and browserleaks.com/ip (expected proxy IP, configured DNS, '
-            'no direct IPv6/WebRTC leak). Verify LibreWolf branding and close Manager only.')
-    cw,hw=config(project,wolf,'librewolf','socks','off')
-    status(cli,wolf,cw,'librewolf')
+    if args.resume_installed:
+        # The operator already started the two test browsers. No reinstall,
+        # migration, or second disposable source profile is needed.
+        cw,hw=config(project,wolf,'librewolf',
+                     None if args.portal_only else 'socks',
+                     None if args.portal_only else 'off')
+        cf,hf=config(project,fox,'firefox','tun','off')
+        status(cli,fox,cf,'firefox')
+        run('/usr/bin/sudo','-v')
+        socks_generation=portal_proof(project,cli,wolf,cw)
+        print('PASS: concurrent managed LibreWolf '+network_mode(cw)+' and Firefox TUN')
+        if args.portal_only:
+            print('PASS: read-only managed portal check; existing sessions unchanged')
+            return
+        confirm('Confirm the already open LibreWolf SOCKS window can load new HTTPS pages, '
+                'has the expected proxy IP and DNS and no direct IPv6/WebRTC leak. '
+                'This uses the existing dedicated test profile; no reinstall is needed.')
+    else:
+        confirm(f'Open Manager. Create NEW {wolf}: LibreWolf, working SOCKS5 UoT-capable proxy, '
+                'initially SOCKS mode, UDP off, HTTP/3 off. Launch it. '
+                'Check a new HTTPS page and browserleaks.com/ip (expected proxy IP, configured DNS, '
+                'no direct IPv6/WebRTC leak). Verify LibreWolf branding and close Manager only.')
+        cw,hw=config(project,wolf,'librewolf','socks','off')
+        run('/usr/bin/sudo','-v')
+        socks_generation=portal_proof(project,cli,wolf,cw)
     print('PASS: managed LibreWolf SOCKS startup and operator browser check')
-    confirm(f'Close {wolf}, edit only its network settings to TUN + UoT v2, IPv4, '
-            'HTTP/3 on; launch it and the existing Firefox '+fox+
+    confirm(f'Close only {wolf}, leave Firefox running if already open. Do not edit the profile yet.')
+    run('/usr/bin/sudo','-v')
+    removed(cli,wolf,portal_generation=socks_generation)
+    confirm(f'Edit only {wolf} to TUN + UoT v2, IPv4, HTTP/3 on, using a known '
+            'UoT-capable SOCKS5 upstream; launch it and the existing Firefox '+fox+
             '. Close Manager. Check fresh HTTPS, browserleaks.com/dns and /ip in both; '
             'no host DNS or WebRTC leakage. Confirm LibreWolf remains the selected engine.')
     cw,hw=config(project,wolf,'librewolf','tun','uot-v2')
@@ -252,6 +360,8 @@ def main():
             'Expected distinct profiles and explicit LibreWolf HTTP/3/IPv4 settings')
     status(cli,wolf,cw,'librewolf');status(cli,fox,cf,'firefox')
     run('/usr/bin/sudo','-v')
+    tun_generation=portal_proof(project,cli,wolf,cw)
+    require(tun_generation!=socks_generation,'LibreWolf session generation reused')
     live.check(cli,wolf,fox,check_off=True)
     print('PASS: selected browser identities and concurrent managed networks')
     print('Open https://cloudflare.com/cdn-cgi/trace in LibreWolf, reload, '
@@ -264,11 +374,12 @@ def main():
             'Leave both browsers running.')
     run('/usr/bin/sudo','-v')
     generation=fault.generation(wolf)
+    require(generation==tun_generation,'TUN generation changed')
     fault.check_fault(cli,wolf,fox,'tun')
     confirm('In disconnected LibreWolf open a NEW URL: it must fail. '
             'Firefox must remain online. Close LibreWolf only; leave Firefox running.')
     run('/usr/bin/sudo','-v')
-    removed(cli,wolf)
+    removed(cli,wolf,portal_generation=generation)
     for part in (*fault.NETWORK,'browser'):
         require(fault.state(f'castom-firefox4-{part}-{wolf}-{generation}.service')=='inactive',
                 'Retired LibreWolf unit not inactive')
@@ -277,11 +388,12 @@ def main():
     config(project,wolf,'librewolf','tun','uot-v2')
     status(cli,wolf,cw,'librewolf')
     run('/usr/bin/sudo','-v')
-    require(fault.generation(wolf)!=generation,'LibreWolf session generation reused')
+    recovered_generation=portal_proof(project,cli,wolf,cw)
+    require(recovered_generation!=generation,'LibreWolf session generation reused')
     live.check_https(wolf,live.snapshot(cli,wolf,'uot-v2'))
     confirm('Close BOTH browsers and Manager for disposable storage and update checks.')
     run('/usr/bin/sudo','-v')
-    removed(cli,wolf);removed(cli,fox);idle_all(project,cli)
+    removed(cli,wolf,portal_generation=recovered_generation);removed(cli,fox);idle_all(project,cli)
     storage_check(project,wolf,clone)
     # The protected update UI requires an encrypted backup. Exercise it when
     # a real newer LibreWolf commit exists, without forcing a downgrade.
@@ -298,15 +410,30 @@ def main():
                 'back up and update ONLY LibreWolf. Close Manager and confirm.')
         require(component_commit(project,'librewolf')==remote and
                 component_commit(project,'firefox')==fox_commit,'Unexpected browser update')
+        confirm(f'Launch ONLY {wolf} with the updated LibreWolf. Verify a new HTTPS page; close Manager only.')
+        run('/usr/bin/sudo','-v')
+        updated_generation=portal_proof(project,cli,wolf,cw)
+        confirm(f'Close {wolf} before rollback.')
+        run('/usr/bin/sudo','-v')
+        removed(cli,wolf,portal_generation=updated_generation)
         confirm('Use the LibreWolf rollback action in Manager > Updates. Close Manager afterwards.')
         require(component_commit(project,'librewolf')==old and
                 component_commit(project,'firefox')==fox_commit,'Unexpected rollback')
+        confirm(f'Launch ONLY {wolf} again after rollback and verify fresh HTTPS; close Manager only.')
+        run('/usr/bin/sudo','-v')
+        rollback_generation=portal_proof(project,cli,wolf,cw)
+        require(rollback_generation!=updated_generation,'Component rollback reused generation')
+        confirm(f'Close {wolf} to finish component maintenance.')
+        run('/usr/bin/sudo','-v')
+        removed(cli,wolf,portal_generation=rollback_generation)
         update='passed'
+    require(pair(cli)==binaries,'sing-box binary pair changed')
     print('PASS: original Firefox and selected LibreWolf component identities retained')
     print('UPDATE/ROLLBACK:',update)
     print('PASS: 6.1 candidate desktop smoke; both qualification profiles retained for review')
     print('EVIDENCE:',json.dumps(dict(version=VERSION,source_commit=receipt['source_commit'],
                      artifact_sha256=receipt['artifact_sha256'],desktop_smoke='passed',
+                     installation='source-resume' if args.resume_installed else 'verified-archive',
                      browser_http3='operator-observed' if h3=='H3' else 'not-confirmed',
                      librewolf_update_rollback=update),sort_keys=True))
     print('No GitHub release or stable acceptance was published.')

@@ -11,6 +11,14 @@ LibreWolf window and nested private-store Glycin decoders. This is not yet a
 managed RC2 desktop acceptance. The production guard, simultaneous Firefox
 control, generation cleanup and actual HTTPS/DNS behavior must be confirmed.
 
+The Ubuntu operator subsequently installed the reviewed RC2 payload and
+controller, retained the authorized sing-box pair, and reported that both
+LibreWolf and Firefox opened and worked. The first inline status probe
+stopped at the intentionally omitted default SOCKS `network_mode` field;
+it did not establish the concurrent control or guarded decoder evidence.
+The qualification helper now uses the canonical default and verifies the
+actual generation-scoped portal context and decoder proof files.
+
 ## Preconditions
 
 - Ubuntu/GNOME/Wayland, x86_64; normal desktop user; active sudo and Polkit.
@@ -42,7 +50,26 @@ python3 -I -B experiments/release/qualify_librewolf.py \
     --artifact-dir "$HOME/main/castom_firefox/6.1-artifacts"
 ```
 
-The two named LibreWolf profiles must not already exist. Choose alternative
+If RC2 is already installed and the existing disposable LibreWolf SOCKS
+and Firefox TCP-only TUN windows are running, resume without reinstalling:
+
+```bash
+python3 -I -B experiments/release/qualify_librewolf.py \
+    "$HOME/main/castom_firefox/rc4" \
+    --firefox release-test --librewolf lw-rc-test --clone lw-rc-copy \
+    --artifact-dir "$HOME/main/castom_firefox/6.1-artifacts" \
+    --resume-installed
+```
+
+This checks the exact installed payload and controller, builds a candidate
+archive but does not install it, uses the existing test profile, and continues
+only the outstanding engine-specific qualification. The clone name must be
+unused. Add `--portal-only` for a read-only active-session/portal check, with
+no archive build, upgrade, profile edit or forced network failure. The resume
+receipt explicitly records `source-resume` rather than claiming that this
+deployment was installed from the new archive.
+
+For a fresh qualification, the two named LibreWolf profiles must not already exist. Choose alternative
 unused names if retrying. The script builds a deterministic candidate archive
 from the clean Git HEAD, reports its commit and SHA-256, verifies the installer
 upgrade and optional LibreWolf installation, checks preserved profile/catalogue
@@ -59,7 +86,8 @@ through:
    the actual browser HTTP/3 outcome separately (STUN is not HTTP/3 proof).
 3. Stop only the disposable LibreWolf TUN unit; confirm fail-closed in its
    browser and independent Firefox connectivity. Close LibreWolf, verify
-   namespace/resource retirement and new generation on restart.
+   namespace/resource and private portal runtime retirement, plus new
+   generation and new guarded portal proof on restart.
 4. Close all sessions and the Manager; clone the disposable LibreWolf, archive
    and restore the clone, verify an encrypted temporary backup and restore the
    clone's marker and engine. This intentionally leaves the two new test
@@ -67,7 +95,9 @@ through:
    not replace or delete any pre-existing profile.
 5. Check browser component identities and the signed LibreWolf remote.
    If a different remote commit is available, use Manager to back up, update
-   and roll back only LibreWolf, checking that the Firefox commit is unchanged.
+   and roll back only LibreWolf, checking that the Firefox commit is unchanged
+   and that the actual updated and restored LibreWolf builds launch with a new
+   guarded portal generation.
    If no different commit is available, report `not-exercised`: do not force
    a downgrade or invent rollback evidence.
 
