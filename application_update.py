@@ -255,6 +255,10 @@ def recover_locked(project):
              'Root transaction has no matching user backup; source files were not changed')
         lifecycle.inspect(project)
         lifecycle.verify_controller(project, state)
+        if state['active'] or state['enabled']:
+            installer.verify_desktop(project)
+        else:
+            installer.verify_no_desktop(project)
         print('PASS: no interrupted application update')
         return
     state = lifecycle.root_state(project)
@@ -265,7 +269,11 @@ def recover_locked(project):
         lifecycle.inspect(project, current=True, allow_pending=True)
         lifecycle.verify_controller(project, state)
         save(project, journal, 'committed')
-        installer.desktop(project, 'sync' if journal['desktop'] else 'uninstall', allow_pending=True)
+        # A committed root transaction may be followed by an explicit service
+        # disable before desktop recovery. Respect the verified current state,
+        # not the pre-update desktop intent recorded in the user journal.
+        installer.desktop(project, 'sync' if state['active'] or state['enabled'] else 'uninstall',
+                          allow_pending=True)
         finish(project, journal, 'committed')
         print('PASS: application update completed; user data retained')
         return

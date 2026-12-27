@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """User-only XDG launchers. Never overwrite or remove unrelated files."""
 import argparse
+import contextlib
 import fcntl
 import os
 import re
@@ -96,16 +97,69 @@ def entry(project,name=None,base=None):
     return '\n'.join(lines)+'\n'
 
 
+class UnrelatedEntry(ValueError):
+    """A regular entry that does not belong to this deployment."""
+
+
 def read_owned(path,marker):
     try:
-        st=path.lstat()
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     except FileNotFoundError:
         return False
-    if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid():
-        raise ValueError('Refusing unsafe path: '+str(path))
-    if marker not in path.read_text(encoding='utf-8').splitlines():
-        raise ValueError('Refusing unrelated file: '+str(path))
+    with os.fdopen(fd,'rb') as stream:
+        st=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid()
+                or st.st_nlink!=1 or st.st_mode&0o022 or st.st_size>65536):
+            raise ValueError('Refusing unsafe path: '+str(path))
+        data=stream.read(65537)
+        current=path.lstat()
+        if len(data)!=st.st_size or (current.st_dev,current.st_ino)!=(st.st_dev,st.st_ino):
+            raise ValueError('Desktop entry changed while reading: '+str(path))
+    if marker.encode() not in data.splitlines():
+        raise UnrelatedEntry('Refusing unrelated file: '+str(path))
     return True
+
+
+@contextlib.contextmanager
+def launcher_lock(apps):
+    st=apps.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode&0o022:
+        raise ValueError('Unsafe applications directory: '+str(apps))
+    lock=apps/'.castom-firefox-sync.lock'
+    fd=os.open(lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    try:
+        st=os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid()
+                or st.st_nlink!=1 or st.st_mode&0o077):
+            raise ValueError('Unsafe desktop integration lock')
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Desktop integration is busy; retry the operation') from None
+        current=lock.lstat()
+        if (st.st_dev,st.st_ino)!=(current.st_dev,current.st_ino):
+            raise ValueError('Desktop integration lock replaced')
+        yield
+    finally:
+        os.close(fd)
+
+
+def sync_directory(path):
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def remove_owned(path,marker):
+    try:
+        owned=read_owned(path,marker)
+    except UnrelatedEntry:
+        return
+    if owned:
+        path.unlink()
+        sync_directory(path.parent)
 
 
 def write_atomic(path,data,marker=None,force=False):
@@ -124,6 +178,7 @@ def write_atomic(path,data,marker=None,force=False):
         with os.fdopen(fd,'wb') as f:
             f.write(data); f.flush(); os.fsync(f.fileno())
         os.chmod(tmp,0o644); os.replace(tmp,path)
+        sync_directory(path.parent)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
@@ -136,15 +191,17 @@ def installed(project=PROJECT,base=None):
         return False
 
 
-def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False):
+def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False,*,only_installed=False):
     project=Path(project).resolve(); marker=owner(project)
     base=data_home() if base is None else Path(base)
-    apps=base/'applications'; apps.mkdir(mode=0o755,parents=True,exist_ok=True)
-    # Concurrent launches of the manager and manual sync use the same lock.
-    lock=apps/'.castom-firefox-sync.lock'
-    fd=os.open(lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,'r+') as stream:
-        fcntl.flock(stream,fcntl.LOCK_EX)
+    apps=base/'applications'
+    if only_installed and not os.path.lexists(apps):
+        return None
+    apps.mkdir(mode=0o755,parents=True,exist_ok=True)
+    with launcher_lock(apps):
+        # An automatic refresh must not resurrect entries after deactivation.
+        if only_installed and not installed(project,base):
+            return None
         wanted={APP+'.desktop':entry(project,base=base)}
         wanted.update({PREFIX+n+'.desktop':entry(project,n,base) for n in profile_names(project)})
         paths=ActivePaths(project)
@@ -165,27 +222,27 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False):
         for name,text in wanted.items(): write_atomic(apps/name,text.encode(),marker,force=force_refresh)
         for p in apps.glob(PREFIX+'*.desktop'):
             if p.name in wanted: continue
-            try:
-                if read_owned(p,marker): p.unlink()
-            except (OSError,ValueError): pass
+            remove_owned(p,marker)
     return len(wanted)-1
 
 
 def uninstall(project=PROJECT,base=None,icon_dir=HERE/'icons'):
     base=data_home() if base is None else Path(base); marker=owner(project)
     apps=base/'applications'
-    # Without the owned manager entry, do not touch shared icon names.
-    remove_icons=installed(project,base)
-    for path in [apps/(APP+'.desktop'),*apps.glob(PREFIX+'*.desktop')]:
-        try:
-            if read_owned(path,marker): path.unlink()
-        except (OSError,ValueError): pass
-    if not remove_icons or ActivePaths(project).version==2: return
-    for icon in ICONS:
-        for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon,project),legacy_png_path(base,icon)):
-            try:
-                if not path.is_symlink() and path.is_file() and path.stat().st_uid==os.getuid() and path.read_bytes()==(Path(icon_dir)/path.name).read_bytes(): path.unlink()
-            except OSError: pass
+    if not os.path.lexists(apps):
+        return
+    with launcher_lock(apps):
+        # Without the owned manager entry, do not touch shared icon names.
+        remove_icons=installed(project,base)
+        for path in [apps/(APP+'.desktop'),*apps.glob(PREFIX+'*.desktop')]:
+            remove_owned(path,marker)
+        if not remove_icons or ActivePaths(project).version==2:
+            return
+        for icon in ICONS:
+            for path in (base/'icons/hicolor/scalable/apps'/(icon+'.svg'),icon_path(base,icon,project),legacy_png_path(base,icon)):
+                if not path.is_symlink() and path.is_file() and path.stat().st_uid==os.getuid() and path.read_bytes()==(Path(icon_dir)/path.name).read_bytes():
+                    path.unlink()
+                    sync_directory(path.parent)
 
 
 def main():

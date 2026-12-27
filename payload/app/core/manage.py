@@ -214,7 +214,7 @@ def archive(m, name):
     verified_files(m, path, name)
     destination = directory(ARCHIVE) / identifier(name)
     require(not destination.exists(), 'Archive already exists')
-    path.rename(destination)
+    m.rename_no_replace(path, destination)
     syncdir(ROOT); syncdir(ARCHIVE)
     print('ARCHIVED:', destination)
 
@@ -228,7 +228,7 @@ def restore(m, token):
     require(not final.exists() and not final.is_symlink(), 'Profile name already exists')
     c = verified_files(m, source, name)
     validate_target(m, c)
-    source.rename(final)
+    m.rename_no_replace(source, final)
     syncdir(ROOT); syncdir(ARCHIVE)
     print('RESTORED:', final)
 

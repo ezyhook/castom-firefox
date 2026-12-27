@@ -1257,9 +1257,55 @@ UDP destination policies or browser defaults.
   integrity cases. The actual layout-2 encrypted snapshot regression and
   source/payload pin review passed. Source tests use only disposable files
   and a memory Keyring adapter; real Secret Service remains a host gate.
-- [ ] Verify exact-source CI and a new package. Fold the focused real Keyring
-  and backup/transfer acceptance of this payload into the final candidate
-  cycle instead of repeating already accepted network fault experiments.
+- [x] Exact-commit CI for [7dfe550](https://github.com/ezyhook/castom-firefox/commit/7dfe5500234a1bdca69bd6c5317acecec024bbd5):
+  [run 52094833153](https://github.com/ezyhook/castom-firefox/actions/runs/52094833153)
+  passed all 42 current suites, nine legacy suites, seven reviewed root
+  simulations and artifact verification. The 109-file archive SHA-256
+  `952df6577a210eff00cf82bd11192999eda0d6a8ddb8d39d963c061c79637185`
+  matched the reproducible local builds. No desktop acceptance was attested.
+
+### Installer, profile lifecycle and GTK Manager audit — 2026-12-27
+
+- [x] Share and validate a nonblocking XDG integration lock across sync and
+  uninstall. Read actual regular entry descriptors without following symlinks,
+  rejecting FIFO/hardlink/unsafe modes. Propagate owned-launcher deletion and
+  filesystem sync failures; retain unrelated launchers and layout-2 icons.
+  Automatic Manager refresh checks installed ownership inside the lock, so it
+  cannot recreate entries after deactivation.
+- [x] Independently verify expected and stale launchers after synchronization,
+  their absence after uninstall and on disabled-controller checks. Refuse
+  manual launcher publication for a deactivated layout-2 controller; report
+  an incomplete desktop phase honestly and allow retry of deactivate/reactivate.
+  Verify fresh activation's launcher output and re-inspect existing
+  installations inside the maintenance lock. Support a legitimate XDG parent
+  alias without following a launcher symlink.
+- [x] Harden the installer maintenance lock against hardlinks, invalid runtime
+  directories and replaced lock inodes. Use atomic Linux RENAME_NOREPLACE
+  for profile creation, archive, restoration and deletion staging, rather than
+  relying on a check followed by a potentially replacing directory rename.
+- [x] Retain the application update journal on a failed post-commit desktop
+  operation, and on recovery use the verified current controller state rather
+  than recreate launchers from stale pre-update intent. Verify desktop
+  consistency when no interrupted update journal exists.
+- [x] Replace the Manager's fixed eight-second startup transition with
+  operation-owned state until the controller confirms the browser is running
+  or the worker completes. Ignore stale callbacks when a newer operation is
+  pending, disable duplicate actions and allow Stop after an active browser is
+  confirmed even if the network is partial. Argument-construction errors
+  follow the normal worker completion path. Tests exercise real temporary
+  filesystem operations and a GTK adapter, not an actual GNOME display.
+- [x] Preserve the complete preceding payload fingerprint; six app files
+  changed. The protected controller, BPF program, sing-box authorization,
+  defaults and network policies are unchanged.
+- [x] Local current-suite regression: 43 suites, 428 tests, 421 passed,
+  seven root-only skips, zero failures. Sixteen additional regressions cover
+  desktop locking and failure reporting, atomic directory publication,
+  installer locking, public deactivation/desktop checks, recovery and GTK
+  transition ownership. Source/payload review passed.
+- [ ] Verify exact-commit CI and the reproducible candidate package. Fold
+  actual Secret Service, encrypted backup/transfer, launcher, installer and
+  Manager acceptance into one exact-artifact host cycle instead of repeated
+  intermediate upgrades.
 
 - [ ] Review the final change set and security boundary; run all source tests,
   review skips, source integrity, dependency and licence checks.

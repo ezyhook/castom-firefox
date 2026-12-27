@@ -65,7 +65,7 @@ def delete(m, action, token, confirmation):
         require(stage_root.stat().st_dev == path.stat().st_dev, 'Deletion staging must be on the same filesystem')
         destination = stage_root / m.identifier(name)
         require(not destination.exists() and not destination.is_symlink(), 'Deletion staging collision')
-        path.rename(destination)
+        model.rename_no_replace(path, destination)
         # On interruption no second profile can be confused with the original.
         # Never retry/erase leftovers automatically.
         try:

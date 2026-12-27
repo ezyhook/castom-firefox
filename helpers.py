@@ -66,15 +66,24 @@ def idle(project):
     need(not active_units(),'Close all isolated browsers first')
     need(not manager_pids(project),'Close Castom Firefox Manager first')
 
+def runtime_directory():
+    runtime=Path(os.environ['XDG_RUNTIME_DIR'])
+    need(runtime==Path('/run/user')/str(os.getuid()),'Invalid XDG_RUNTIME_DIR')
+    owned_dir(runtime)
+    need(not runtime.stat().st_mode&0o077,'Invalid XDG_RUNTIME_DIR permissions')
+    return runtime
+
 @contextlib.contextmanager
 def lock():
-    runtime=Path(os.environ['XDG_RUNTIME_DIR'])
-    need(runtime==Path('/run/user')/str(os.getuid()) and runtime.stat().st_uid==os.getuid(),'Invalid XDG_RUNTIME_DIR')
-    fd=os.open(runtime/'castom-firefox-update.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    path=runtime_directory()/'castom-firefox-update.lock'
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600)
     try:
-        s=os.fstat(fd); need(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and not s.st_mode&0o077,'Invalid update lock')
+        s=os.fstat(fd)
+        need(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and s.st_nlink==1 and not s.st_mode&0o077,'Invalid update lock')
         try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ValueError('Firefox session or update is active') from None
+        current=path.lstat()
+        need((s.st_dev,s.st_ino)==(current.st_dev,current.st_ino),'Update lock replaced')
         yield
     finally:os.close(fd)
 

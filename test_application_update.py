@@ -244,6 +244,33 @@ class ApplicationUpdate(unittest.TestCase):
         self.desktop.assert_called_once_with(self.project, 'uninstall', allow_pending=True)
         self.assert_data_retained()
 
+    def test_recover_respects_disable_after_root_commit(self):
+        journal = self.prepare_transaction()
+        update.publish(self.project, journal, 'new')
+        update.save(self.project, journal, 'committing')
+        self.root_action('runtime-upgrade', self.project, journal['authorization_sha256'])
+        self.host.active = 'inactive'
+        self.host.enabled = 'disabled'
+        update.recover(self.project)
+        self.desktop.assert_called_once_with(self.project, 'uninstall', allow_pending=True)
+        self.assertFalse(update.journal_path(self.project).exists())
+        self.assert_data_retained()
+
+    def test_desktop_failure_after_commit_keeps_recoverable_journal(self):
+        self.desktop.side_effect = ValueError('synthetic desktop write failure')
+        with self.assertRaisesRegex(ValueError,'desktop write failure'):
+            update.upgrade(self.project)
+        self.assertTrue(self.host.state()['active'])
+        self.assertIsNone(self.host.state()['pending'])
+        self.assertEqual(update.load(self.project)['phase'],'committed')
+        self.assertTrue(lifecycle.inspect(self.project,allow_pending=True)['current'])
+        self.desktop.side_effect = None
+        self.desktop.reset_mock()
+        update.recover(self.project)
+        self.desktop.assert_called_once_with(self.project,'sync',allow_pending=True)
+        self.assertFalse(update.journal_path(self.project).exists())
+        self.assert_data_retained()
+
     def test_external_source_edit_is_retained_and_requires_review(self):
         self.prepare_transaction()
         target = self.project/'app/core/client.py'

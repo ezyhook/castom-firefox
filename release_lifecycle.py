@@ -173,6 +173,7 @@ def check(project):
     if state['active'] or state['enabled']:
         installer.verify_desktop(project)
     else:
+        installer.verify_no_desktop(project)
         print('STATE: deactivated; data and private Firefox retained')
     print('PASS: read-only RC4 installation check')
     return True
@@ -182,6 +183,14 @@ def control(project, enabled):
     with installer.h.lock():
         installer.rc2.idle(project)
         inspect(project)
+        if enabled:
+            from fresh_activate import desktop_preflight
+            desktop_preflight(project)
         root_action('runtime-enable' if enabled else 'runtime-disable', project)
-        installer.desktop(project, 'sync' if enabled else 'uninstall')
+        try:
+            installer.desktop(project, 'sync' if enabled else 'uninstall')
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            action='reactivate' if enabled else 'deactivate'
+            raise ValueError(f'Controller state changed; desktop integration incomplete. '
+                             f'Retry --{action} after resolving: {exc}') from exc
     print('PASS: application ' + ('reactivated' if enabled else 'deactivated'))

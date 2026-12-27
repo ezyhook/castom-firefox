@@ -76,6 +76,17 @@ class ReleaseLifecycle(unittest.TestCase):
         self.assertEqual([call[0] for call in root_calls], ['runtime-enable', 'runtime-disable'])
         self.assertEqual(sentinel.read_bytes(), b'keep')
 
+    def test_public_desktop_command_does_not_reactivate_disabled_installation(self):
+        state={'active':False,'enabled':False}
+        with patch.object(installer.h,'lock',return_value=contextlib.nullcontext()), \
+             patch.object(installer.rc2,'idle'), \
+             patch.object(lifecycle,'verify_controller',return_value=state), \
+             patch.object(installer,'desktop') as desktop, \
+             patch.object(sys,'argv',['installer.py','--desktop','--project',str(self.project)]):
+            with self.assertRaisesRegex(ValueError,'use --reactivate'):
+                installer.main()
+            desktop.assert_not_called()
+
     def test_unknown_python_source_is_refused_but_generated_cache_is_tolerated(self):
         cache = self.project/'app/core/__pycache__'
         cache.mkdir(mode=0o700)

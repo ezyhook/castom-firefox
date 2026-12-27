@@ -20,6 +20,7 @@ class FreshActivation(unittest.TestCase):
         self.mock(activation.installer.h, 'lock', return_value=contextlib.nullcontext())
         self.verify = self.mock(activation, 'verify_prepared')
         self.desktop = self.mock(activation, 'desktop_preflight')
+        self.desktop_verified = self.mock(activation.installer, 'verify_desktop')
         self.state = self.mock(activation.universal, 'controller_state', return_value='absent')
         self.run = self.mock(activation.subprocess, 'run')
 
@@ -38,6 +39,7 @@ class FreshActivation(unittest.TestCase):
         self.assertIn('runtime-install', calls[0])
         self.assertIn('runtime-verify', calls[1])
         self.assertEqual(calls[2][-1], 'sync')
+        self.desktop_verified.assert_called_once_with(self.project)
         for cmd in calls[:2]:
             self.assertIn(str(self.project), cmd)
             self.assertIn(self.digest, cmd)

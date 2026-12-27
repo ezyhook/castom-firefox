@@ -9,7 +9,6 @@ import os
 import sys
 import subprocess
 import threading
-import time
 from pathlib import Path
 from zoneinfo import available_timezones
 
@@ -62,6 +61,7 @@ class Manager(Gtk.Application):
         return 0
 
     def sync_launchers(self, *_):
+        if not self.require_controller():return
         try:
             count = desktop_entries.sync(force_refresh=True)
             self.synced_names = tuple(desktop_entries.profile_names(b.PROJECT))
@@ -127,6 +127,7 @@ class Manager(Gtk.Application):
         manager_shell.controller_notice(self)
         selected = self.selected_name()
         self.profiles = {p['name']: p for p in profiles}
+        self.update_pending()
         self.rebuilding = True
         names = [p['name'] for p in profiles]
         labels = [p['name'] + ' — ' + {'active':tr('сеть активна'), 'inactive':tr('сеть выключена'),
@@ -141,12 +142,12 @@ class Manager(Gtk.Application):
         self.rebuilding = False
         self.errors.set_text('\n'.join(errors))
         # Refresh only our installed desktop entries after profile changes.
-        if desktop_entries.installed():
+        if not self.controller_error and desktop_entries.installed():
             try:
                 current_names = tuple(desktop_entries.profile_names(b.PROJECT))
                 if current_names != self.synced_names:
-                    desktop_entries.sync()
-                    self.synced_names = current_names
+                    if desktop_entries.sync(only_installed=True) is not None:
+                        self.synced_names = current_names
             except (OSError,ValueError) as exc:
                 self.errors.set_text('\n'.join([*errors, tr('Ошибка ярлыков: ')+str(exc)]))
         navigation, self.navigation = self.navigation, None
@@ -166,6 +167,13 @@ class Manager(Gtk.Application):
                 self.message.set_text(tr('Профиль не найден: ')+name)
         self.render()
         return GLib.SOURCE_REMOVE
+
+    def update_pending(self):
+        # Start workers retain the session lock until Firefox exits. Release
+        # only their UI transition when the controller confirms the browser is active.
+        for name, pending in list(self.pending.items()):
+            if pending[0]=='start' and profile_dashboard.browser_started(self.profiles.get(name,{}).get('live')):
+                self.pending.pop(name)
 
     def remember_profile(self, name):
         if not name or name == self.last_profile:
@@ -215,7 +223,7 @@ class Manager(Gtk.Application):
         session = {'held':tr('блокировка занята'), 'free':tr('блокировка свободна'),
                    'unknown':tr('нет данных')}[p['session']]
         self.state.set_text(tr('Службы: DNS {1} · Host {3} · NetNS {5}\nСессия: {7}').format('', f'{dns}', '', f'{host}', '', f'{relay}', '', f'{session}'))
-        pending = time.monotonic() < self.pending.get(p['name'], 0)
+        pending = p['name'] in self.pending
         if self.cloning:
             for button in self.buttons.values():button.set_sensitive(False)
             self.create_button.set_sensitive(False)
@@ -226,7 +234,7 @@ class Manager(Gtk.Application):
             self.buttons[action].set_sensitive(not pending and p['session'] == 'free' and p['network'] == 'inactive')
         for key,reason in manager_shell.action_reasons(p,pending).items():
             self.buttons[key].set_tooltip_text(reason or None)
-        clone_reason=manager_shell.clone_reason(self.profiles.values(),p,self.creating or any(t>time.monotonic() for t in self.pending.values()))
+        clone_reason=manager_shell.clone_reason(self.profiles.values(),p,self.creating or bool(self.pending))
         self.buttons['clone'].set_sensitive(not clone_reason)
         self.buttons['clone'].set_tooltip_text(clone_reason or None)
         if self.controller_error:
@@ -352,7 +360,10 @@ class Manager(Gtk.Application):
 
     def maintenance(self, action, name, *args):
         if not self.require_controller():return
-        self.pending[name] = float('inf')
+        if name in self.pending or (action in ('restore','delete-archive') and self.archive_busy):
+            return
+        transition = ('maintenance', object())
+        self.pending[name] = transition
         if action in ('restore','delete-archive'):
             self.archive_busy=True
             manager_shell.refresh_archives(self)
@@ -367,7 +378,8 @@ class Manager(Gtk.Application):
                 raise RuntimeError(result.stderr.strip() or result.stdout.strip() or tr('Ошибка операции'))
             return result.stdout.strip()
         def done(value, error):
-            self.pending.pop(name,None)
+            if self.pending.get(name)==transition:
+                self.pending.pop(name,None)
             self.message.set_text(error or value or tr('Готово'))
             self.refresh()
             self.render()
@@ -423,14 +435,18 @@ class Manager(Gtk.Application):
 
     def launch(self, action, name):
         if action != 'downloads' and not self.require_controller():return
+        transition = None
+        if action in ('start','stop'):
+            if name in self.pending:
+                return
+            transition = (action, object())
+            self.pending[name] = transition
         if action == 'start':
             self.remember_profile(name)
-        if action in ('start', 'stop'):
-            self.pending[name] = time.monotonic() + 8 if action == 'start' else float('inf')
         self.message.set_text(tr('Операция {1}: {3}…').format('', f'{action}', '', f'{name}', ''))
         self.render()
-        args = [sys.executable, Path(__file__).resolve().parent / 'desktop_action.py', 'downloads', name] if action == 'downloads' else b.terminal_args(action, name)
         def execute():
+            args = [sys.executable, Path(__file__).resolve().parent / 'desktop_action.py', 'downloads', name] if action == 'downloads' else b.terminal_args(action, name)
             result = subprocess.run([str(x) for x in args], cwd=b.PROJECT, capture_output=True, text=True,
                                     timeout=None if action=='start' else 180)
             if result.returncode:
@@ -442,7 +458,11 @@ class Manager(Gtk.Application):
                 raise RuntimeError(detail or tr('{0}: код выхода {2}').format(f'{action}', '', f'{result.returncode}'))
             return result.stdout.strip()
         def done(value, error):
-            if action in ('start','stop'):
+            # A completed session worker must not clear a newer stop or
+            # maintenance transition for the same profile.
+            if transition is not None and name in self.pending and self.pending[name]!=transition:
+                return GLib.SOURCE_REMOVE
+            if transition is not None and self.pending.get(name)==transition:
                 self.pending.pop(name,None)
             if action in ('status','journal') and not error:
                 self.show_output(action+': '+name,value)

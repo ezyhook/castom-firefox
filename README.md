@@ -101,15 +101,22 @@ bash install.sh --reactivate --project "$HOME/castom-firefox/instance"
 
 | Command | Behavior |
 | --- | --- |
-| `--check` | Read-only payload, controller binding/artifact, private Flatpak and desktop checks. An intentionally disabled controller is a valid state. Host capability checks still apply. |
+| `--check` | Read-only payload, controller binding/artifact, private Flatpak and desktop checks. An intentionally disabled controller is a valid state only when its owned desktop launchers are absent. Host capability checks still apply. |
 | `--upgrade` | Update the whole recognized RC4 application and controller source revision, preserving `data/` and active/previous sing-box authorizations. |
 | `--recover` | Resolve an interrupted application update from its verified journal and backups. |
-| `--desktop` | Resynchronize manager and per-profile desktop entries. |
-| `--remove-launchers` | Remove this deployment's owned desktop entries. |
+| `--desktop` | Resynchronize manager and per-profile desktop entries for an enabled or running controller; use `--reactivate` after deactivation. |
+| `--remove-launchers` | Remove this deployment's owned desktop entries without changing controller state. Foreign launchers and layout-2 icons are retained. |
 | `--deactivate` / `uninstall.sh` | Stop and disable the controller, remove owned launchers, retain all application data and private Firefox. |
 | `--reactivate` | Verify and re-enable the existing authorized controller, then restore launchers. |
 | `--flatpak` | Prepare/repair only the private Firefox store; there is no ordinary-store fallback. |
 | `--dependencies` / `--install-deps` | Display or explicitly install the platform dependency set. |
+
+If a desktop write or removal fails after changing the controller state, the
+operation reports an incomplete desktop phase rather than success. Resolve the
+reported filesystem or lock error and retry the same `--deactivate` or
+`--reactivate` command. A committed application update with incomplete desktop
+publication retains its journal; use the same package with `--recover`. None of
+these maintenance paths erase the private Firefox store or profiles.
 
 ### Updating earlier RC4 installations
 

@@ -54,7 +54,7 @@ import desktop_entries as d
 from pathlib import Path
 p = Path(sys.argv[2])
 apps = d.data_home()/'applications'
-for name in [d.APP+'.desktop', *[x.name for x in apps.glob(d.PREFIX+'*.desktop')]]:
+for name in [d.APP+'.desktop', *[d.PREFIX+n+'.desktop' for n in d.profile_names(p)]]:
     d.read_owned(apps/name, d.owner(p))
 """
     subprocess.run(['/usr/bin/python3', '-B', '-I', '-c', script,
@@ -78,4 +78,5 @@ def activate(project, digest):
         subprocess.run(universal.root_command('runtime-verify', project, digest), check=True)
         subprocess.run(['/usr/bin/python3', '-B', '-I',
                         str(project/'app/ui/desktop_entries.py'), 'sync'], check=True)
+        installer.verify_desktop(project)
     print('PASS: layout-2 controller and desktop integration verified')

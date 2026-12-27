@@ -1,5 +1,4 @@
 """Read-only dashboard and profile-scoped, explicitly requested network checks."""
-import time
 import ipaddress
 from cf_i18n import tr
 import manager_shell as shell
@@ -37,11 +36,16 @@ def verified(status):
             and all(status['services'].get(k)=='active' for k in PARTS)
             and mode_ok(status) and shell.hooks_exact(status.get('bpf')))
 
-def state(p,pending=0,now=None):
+def browser_started(status):
+    return (isinstance(status,dict) and status.get('browser_present') is True
+            and isinstance(status.get('services'),dict)
+            and status['services'].get('browser')=='active')
+
+
+def state(p,pending=None):
     if not p:return 'unknown'
-    now=time.monotonic() if now is None else now
-    if pending>now:
-        if pending==float('inf'):return 'stopping'
+    if pending:
+        if pending[0]!='start':return 'stopping'
         if not verified(p.get('live')):return 'starting'
     s=p.get('live')
     if not isinstance(s,dict) or not isinstance(s.get('services'),dict):return 'unknown'
@@ -224,7 +228,7 @@ class Dashboard:
                     line.append(G.Image.new_from_icon_name('web-browser-symbolic'));labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True);labels.append(G.Label(label=name,xalign=0,wrap=True));status=G.Label(xalign=0,wrap=True);labels.append(status);line.append(labels);image=G.Image();line.append(image);row.set_child(line);self.list.append(row);self.rows[name]=(row,status,image)
             active=0
             for name,(row,label,image) in self.rows.items():
-                code=state(a.profiles.get(name),a.pending.get(name,0));active+=code=='active';text,icon,css=STATES[code];self.display(label,tr(text));image.set_from_icon_name(icon)
+                code=state(a.profiles.get(name),a.pending.get(name));active+=code=='active';text,icon,css=STATES[code];self.display(label,tr(text));image.set_from_icon_name(icon)
                 for c in ('success','warning','dim-label'):label.remove_css_class(c);image.remove_css_class(c)
                 label.add_css_class(css);image.add_css_class(css)
             self.display(self.count,tr('Профилей: {count} · активных: {active}').format(count=len(a.profiles),active=active))
@@ -232,7 +236,7 @@ class Dashboard:
             if name in self.rows:self.list.select_row(self.rows[name][0])
             self.display(self.title,name if p else tr('Нет доступных профилей'))
             self.menu.set_sensitive(bool(p) and not a.cloning)
-            code=state(p,a.pending.get(name,0)) if p else 'unknown';self.display(self.state,tr(STATES[code][0]) if p else tr('Создай профиль или обнови список.'))
+            code=state(p,a.pending.get(name)) if p else 'unknown';self.display(self.state,tr(STATES[code][0]) if p else tr('Создай профиль или обнови список.'))
             for c in ('success','warning','dim-label'):self.state.remove_css_class(c)
             self.state.add_css_class(STATES[code][2])
             data=facts(p) if p else [('', '')]*len(self.values)
@@ -245,7 +249,7 @@ class Dashboard:
             if not p or not verified(p.get('live')) or getattr(a,'profile_check_busy',False):
                 a.buttons['status'].set_sensitive(False);a.buttons['status'].set_tooltip_text(tr('Запусти профиль с проверенным шлюзом.'))
             else:a.buttons['status'].set_tooltip_text(tr('Проверка IP и DoH через защищённый шлюз.'))
-            idle=bool(p) and not a.cloning and not a.creating and not any(t>time.monotonic() for t in a.pending.values()) and all(x.get('session')=='free' and x.get('network')=='inactive' for x in a.profiles.values())
+            idle=bool(p) and not a.cloning and not a.creating and not a.pending and all(x.get('session')=='free' and x.get('network')=='inactive' for x in a.profiles.values())
             self.errors_exp.set_visible(bool(a.errors.get_text()))
         finally:self.syncing=False
 

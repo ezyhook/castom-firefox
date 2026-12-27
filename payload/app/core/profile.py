@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import ctypes
 import fcntl
 import json
 import os
@@ -216,6 +217,17 @@ def mode_args(args, old=None, *, verify_idle=None):
     return {key:updated[key] for key in ('network_mode','udp_mode','http3') if key in updated}
 
 
+def rename_no_replace(source, destination):
+    """Publish a directory atomically without replacing even an empty target."""
+    libc=ctypes.CDLL(None,use_errno=True)
+    rename=libc.renameat2
+    rename.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint]
+    rename.restype=ctypes.c_int
+    if rename(-100,os.fsencode(source),-100,os.fsencode(destination),1):
+        err=ctypes.get_errno()
+        raise OSError(err,os.strerror(err),str(destination))
+
+
 def create(args):
     c = validate({'name':args.name, 'timezone':args.timezone, 'locale':args.locale,
                   'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args), **mode_args(args)}, args.name)
@@ -240,7 +252,7 @@ def create(args):
             user = tmp/'home/firefox/user.js'
             user.write_text(preferences(c, final/'home'), encoding='utf-8')
             user.chmod(0o600)
-            tmp.rename(final)
+            rename_no_replace(tmp, final)
         finally:
             if tmp.exists():
                 shutil.rmtree(tmp)

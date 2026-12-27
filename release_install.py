@@ -64,6 +64,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
                        'Controller already installed; select its project with --project')
         with installer.h.lock():
             installer.rc2.idle(project)
+            info = lifecycle.inspect(project)
             state = lifecycle.verify_controller(project)
             if not info['current'] or state['sources'] != runtime_stage.root_setup().RUNTIME_PINS:
                 print('PENDING: recognized older RC4; run bash install.sh --upgrade --project', project)
@@ -72,6 +73,7 @@ def install(project, binary=None, digest=None, old=None, plan=False):
             if state['active'] or state['enabled']:
                 installer.desktop(project, 'sync')
             else:
+                installer.verify_no_desktop(project)
                 print('STATE: deactivated; use --reactivate to enable the controller and launchers')
         print('PASS: existing RC4 installation verified')
         return
