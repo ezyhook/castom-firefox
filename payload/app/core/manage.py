@@ -17,6 +17,7 @@ from pathlib import Path
 from project_paths import ActivePaths, LEGACY_EDIT_MARKER, LEGACY_RECOVERY_BACKUPS
 from rpc import call
 from proxies import Catalogue
+from browser_model import BROWSERS, browser_from_config, supports_browsers
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
@@ -25,7 +26,18 @@ ROOT = ActivePaths(PROJECT).directory('profiles')
 ARCHIVE = ActivePaths(PROJECT).directory('archives')
 PATHS = ActivePaths(PROJECT)
 BACKUPS = PATHS.profile_config_backups
-FILES = ('config.json', 'sing-box-dns.json', 'home/firefox/user.js')
+FILES = ('config.json', 'sing-box-dns.json', 'home/firefox/user.js')  # Legacy wire paths.
+
+
+def files_for(config):
+    spec=browser_from_config(config)
+    return (*FILES[:2], 'home/'+spec.profile_directory+'/user.js')
+
+
+def require_same_browser(old, new):
+    require(browser_from_config(old)==browser_from_config(new),
+            'Cross-browser profile replacement is not supported')
+
 MARKER = PATHS.edit_marker_name
 CREATE_LOCK = PATHS.creation_lock_name
 ID = re.compile(r'([a-z][a-z0-9-]{0,19})--[0-9]{8}T[0-9]{6}--[0-9a-f]{12}')
@@ -138,7 +150,7 @@ def verified_files(m, path, name, expected_home=None):
     require(not any(os.path.lexists(path / name) for name in ('.edit-pending', LEGACY_EDIT_MARKER)), 'Interrupted edit: recover first')
     c = m.validate(json.loads(regular(path / FILES[0]).read_text()), name)
     require(json.loads(regular(path / FILES[1]).read_text()) == m.gateway(c), 'Managed DNS config differs')
-    require(regular(path / FILES[2]).read_text() == m.preferences(c, ROOT / name / 'home' if expected_home is None else expected_home), 'Managed user.js differs')
+    require(regular(path / files_for(c)[2]).read_text() == m.preferences(c, ROOT / name / 'home' if expected_home is None else expected_home), 'Managed user.js differs')
     return c
 
 
@@ -150,6 +162,8 @@ def validate_target(m, c):
     require(m.normalized_locale(c['locale']) in {m.normalized_locale(x) for x in installed}, 'Requested locale missing on host')
     ping=call('ping')
     require(ping.get('version')=='5.5','Install v5.5 controller first')
+    if browser_from_config(c).key!='firefox':
+        require(supports_browsers(ping),'Controller does not support LibreWolf browser contract 1')
     if 'proxy_id' in c:
         item=Catalogue().read().get(c['proxy_id'])
         require(item is not None,'Proxy missing from catalogue')
@@ -169,7 +183,15 @@ def recover(path, name):
             if backup.is_dir():
                 break
             backup = PATHS.directory('backups') / old_root / token
-    for rel in FILES:
+    # The validated backup, not a possibly interrupted target edit, determines
+    # the fixed browser-specific path. A different engine is never overwritten.
+    saved=model().validate(json.loads(regular(backup / FILES[0]).read_text()),name)
+    current=model().validate(json.loads(regular(path / FILES[0]).read_text()),name)
+    require_same_browser(saved,current)
+    for rel in files_for(saved):
+        regular(backup / rel)
+        regular(path / rel)
+    for rel in files_for(saved):
         atomic(path / rel, regular(backup / rel).read_bytes())
     marker.unlink()
     syncdir(path)
@@ -184,22 +206,24 @@ def edit(m, args):
         policy={'dns':old['dns'],'ip_mode':old['ip_mode']}
     c = dict(name=args.name, timezone=args.timezone, locale=args.locale,
              browser_language=args.language, gateway_port=args.port, proxy_id=args.proxy, **policy, **m.audio_args(args, old),
-             **m.mode_args(args, old, verify_idle=lambda: idle(args.name)))
+             **m.mode_args(args, old, verify_idle=lambda: idle(args.name)), **m.browser_args(args,old))
     replace_config(m,path,old,c)
 
 def replace_config(m,path,old,c):
+    require_same_browser(old,c)
     validate_target(m,c)
     if c == old:
         print('No changes')
         return
     token = identifier(c['name'])
     backup = directory(BACKUPS / token)
-    for rel in FILES:
+    files=files_for(old)
+    for rel in files:
         directory((backup / rel).parent)
         atomic(backup / rel, regular(path / rel).read_bytes())
     atomic(path / MARKER, (token + '\n').encode())
     try:
-        for rel, content in zip(FILES, (encoded(c), encoded(m.gateway(c)), m.preferences(c, path / 'home').encode())):
+        for rel, content in zip(files, (encoded(c), encoded(m.gateway(c)), m.preferences(c, path / 'home').encode())):
             atomic(path / rel, content)
         (path / MARKER).unlink()
         syncdir(path)
@@ -246,6 +270,7 @@ def main():
         p.add_argument('--port',required=True,type=int)
         p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
         p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
+        if action=='create': p.add_argument('--browser', choices=tuple(BROWSERS))
         p.add_argument('--network-mode', choices=('socks','tun'))
         p.add_argument('--udp-mode', choices=('off','uot-v2'))
         p.add_argument('--http3', action=argparse.BooleanOptionalAction, default=None)
@@ -266,7 +291,7 @@ def main():
     directory(ROOT)
     with exclusive(name), Catalogue().locked():
         if args.action == 'create':
-            c = dict(name=name,timezone=args.timezone,locale=args.locale,browser_language=args.language,gateway_port=args.port,proxy_id=args.proxy, **m.policy_args(args), **m.audio_args(args), **m.mode_args(args))
+            c = dict(name=name,timezone=args.timezone,locale=args.locale,browser_language=args.language,gateway_port=args.port,proxy_id=args.proxy, **m.policy_args(args), **m.audio_args(args), **m.mode_args(args), **m.browser_args(args))
             validate_target(m,c)
             m.create(args)
             return
@@ -283,6 +308,7 @@ def maintenance(m,args,name):
     elif args.action=='v54':
         path=ROOT/name
         old=verified_files(m,path,name)
+        require(browser_from_config(old).key=='firefox', 'LibreWolf cannot use a legacy profile')
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
         c.pop('dns',None); c.pop('ip_mode',None); c.pop('audio',None); c.pop('network_mode',None); c.pop('udp_mode',None); c.pop('http3',None)
@@ -290,6 +316,7 @@ def maintenance(m,args,name):
     elif args.action=='legacy':
         path=ROOT/name
         old=verified_files(m,path,name)
+        require(browser_from_config(old).key=='firefox', 'LibreWolf cannot use a legacy profile')
         require(old.get('network_mode','socks') == 'socks', 'Select SOCKS explicitly before legacy conversion')
         c=dict(old)
         c.pop('proxy_id',None)

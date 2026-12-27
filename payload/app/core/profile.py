@@ -14,6 +14,7 @@ from project_paths import ActivePaths, LEGACY_EDIT_MARKER
 from zoneinfo import ZoneInfo
 from dns_settings import settings
 import network_mode as net
+from browser_model import BROWSERS, DEFAULT_BROWSER, browser_from_config, browser_spec
 
 HERE = Path(__file__).resolve().parent
 PATHS = ActivePaths(HERE.parent.parent)
@@ -39,7 +40,11 @@ def normalized_locale(value):
 
 def validate(c, name):
     base={'name','timezone','locale','browser_language','gateway_port'}
-    require(type(c) is dict and set(c)-{'audio','network_mode','udp_mode','http3'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    require(type(c) is dict and set(c)-{'audio','network_mode','udp_mode','http3','browser'} in (base|{'upstream_port'},base|{'proxy_id'},base|{'proxy_id','dns','ip_mode'}), 'Unexpected config fields')
+    browser_from_config(c)
+    if 'browser' in c:
+        require(PATHS.version == 2 and 'proxy_id' in c,
+                'Explicit browser requires a layout-2 catalogue profile')
     require(type(c.get('audio', False)) is bool, 'Invalid audio permission')
     net.http3_enabled(c)
     if any(key in c for key in ('network_mode','udp_mode','http3')):
@@ -103,7 +108,9 @@ def load(name):
     require(read_json(p / 'sing-box-dns.json') == gateway(c), 'DNS configuration differs from managed template')
     home = p / 'home'
     require(home.is_dir() and home.resolve() == home, 'Profile HOME missing or symlink')
-    require((home / 'firefox').is_dir() and (home / 'firefox').resolve() == home / 'firefox', 'Firefox profile missing or symlink')
+    directory = home / browser_from_config(c).profile_directory
+    require(directory.is_dir() and directory.resolve() == directory,
+            'Browser profile missing or symlink')
     return c, home
 
 
@@ -140,12 +147,41 @@ def preferences(c, home):
         'datareporting.healthreport.uploadEnabled': False,
         'toolkit.telemetry.enabled': False,
     }
+    if browser_from_config(c).key != DEFAULT_BROWSER:
+        # Keep native LibreWolf defaults for fingerprinting, session/cookie
+        # retention, first-run behavior, search and other privacy settings.
+        for key in ('privacy.resistFingerprinting', 'intl.accept_languages',
+                    'browser.startup.page', 'browser.startup.homepage',
+                    'browser.aboutwelcome.enabled'):
+            prefs.pop(key)
+        prefs['doh-rollout.enabled'] = False
+        # Explicit reset even for a newly created SOCKS profile; LibreWolf's
+        # packaged DoH defaults must not override the managed resolver.
+        prefs.update(net.network_preferences(c))
     # Keep byte-identical user.js for legacy profiles (including old backups).
     # Explicit modes always emit the complete switch-reset overlay.
     if 'network_mode' in c:
         prefs.update(net.network_preferences(c))
     return '// Managed by castom_firefox v4. Do not edit directly.\n' + ''.join(
         f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k,v in prefs.items())
+
+
+def browser_args(args, old=None):
+    requested = getattr(args, 'browser', None)
+    if old is not None:
+        previous = browser_from_config(old)
+        require(requested is None or browser_spec(requested) == previous,
+                'Browser type is immutable; create a new profile')
+        return {'browser': old['browser']} if 'browser' in old else {}
+    spec = browser_spec(DEFAULT_BROWSER if requested is None else requested)
+    return {'browser': spec.key} if spec.key != DEFAULT_BROWSER else {}
+
+
+def verify_browser_package(c):
+    spec = browser_from_config(c)
+    if spec.key != DEFAULT_BROWSER:
+        subprocess.run(['/usr/bin/python3', '-I', HERE/'private-flatpak.py',
+                        'verify-browser', spec.key], check=True, timeout=30)
 
 
 def policy_args(args):
@@ -230,7 +266,8 @@ def rename_no_replace(source, destination):
 
 def create(args):
     c = validate({'name':args.name, 'timezone':args.timezone, 'locale':args.locale,
-                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args), **mode_args(args)}, args.name)
+                  'browser_language':args.language, 'gateway_port':args.port, 'proxy_id':args.proxy, **policy_args(args), **audio_args(args), **mode_args(args), **browser_args(args)}, args.name)
+    verify_browser_package(c)
     installed = subprocess.check_output(['locale','-a'], text=True).splitlines()
     require(normalized_locale(c['locale']) in {normalized_locale(x) for x in installed}, 'Requested locale missing on host')
     ROOT.mkdir(mode=0o700, exist_ok=True)
@@ -245,11 +282,12 @@ def create(args):
         check_port(c)
         tmp = Path(tempfile.mkdtemp(prefix='.profile-new-', dir=ROOT))
         try:
-            for sub in ('firefox', 'Downloads', '.config', '.cache', '.local/share', '.local/state'):
+            directory = browser_from_config(c).profile_directory
+            for sub in (directory, 'Downloads', '.config', '.cache', '.local/share', '.local/state'):
                 (tmp / 'home' / sub).mkdir(mode=0o700, parents=True, exist_ok=True)
             write_json(tmp/'config.json', c)
             write_json(tmp/'sing-box-dns.json', gateway(c))
-            user = tmp/'home/firefox/user.js'
+            user = tmp/'home'/directory/'user.js'
             user.write_text(preferences(c, final/'home'), encoding='utf-8')
             user.chmod(0o600)
             rename_no_replace(tmp, final)
@@ -272,6 +310,7 @@ def main():
     p.add_argument('--proxy', required=True)
     p.add_argument('--dns'); p.add_argument('--ip-mode',choices=('dual','ipv4'))
     p.add_argument('--audio', action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument('--browser', choices=tuple(BROWSERS))
     p.add_argument('--network-mode', choices=net.NETWORK_MODES)
     p.add_argument('--udp-mode', choices=net.UDP_MODES)
     p.add_argument('--http3', action=argparse.BooleanOptionalAction, default=None)
@@ -292,6 +331,8 @@ def main():
         elif args.command == 'read':
             # The privileged controller selects the expected network mode.
             # Missing mode is legacy SOCKS, never implicit TUN.
+            require(browser_from_config(c).key == os.environ.get('CASTOM_BROWSER', DEFAULT_BROWSER),
+                    'Profile and controller browser mismatch')
             require(net.network_mode(c)==os.environ.get('CASTOM_NETWORK_MODE','socks'),
                     'Profile and controller network mode mismatch')
             require(net.udp_mode(c)==os.environ.get('CASTOM_UDP_MODE','off'),
@@ -299,9 +340,12 @@ def main():
             require('\n' not in str(home), 'Invalid HOME path')
             print(home, c['gateway_port'], c['timezone'], c['locale'], c['browser_language'], c.get('proxy_id',c.get('upstream_port')), 'yes' if c.get('audio',False) else 'no', sep='\n')
         else:
-            user = home/'firefox/user.js'
+            spec = browser_from_config(c)
+            require('CASTOM_BROWSER' not in os.environ or os.environ['CASTOM_BROWSER']==spec.key,
+                    'Profile and controller browser mismatch')
+            user = home/spec.profile_directory/'user.js'
             require(not user.is_symlink() and user.read_text(encoding='utf-8') == preferences(c, home), 'Managed user.js changed or missing; refusing launch')
-            print('PASS: managed Firefox preferences')
+            print('PASS: managed '+spec.title+' preferences')
 
 
 if __name__ == '__main__':

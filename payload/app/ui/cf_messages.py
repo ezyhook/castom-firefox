@@ -1229,3 +1229,17 @@ EN.update({
     'Доступ к звуковому серверу также может разрешить запись с микрофона. Включайте только для доверенного профиля.':
         'Audio server access may also permit microphone recording. Enable only for a trusted profile.',
 })
+
+EN.update({
+    'Браузер':'Browser',
+    'Язык браузера':'Browser language',
+    'Профили браузеров':'Browser profiles',
+    'Запустить браузер':'Launch browser',
+    'LibreWolf требует отдельной установки в Private Flatpak. RFP может показывать UTC и en-US сайтам.':'LibreWolf requires separate installation in Private Flatpak. RFP may expose UTC and en-US to sites.',
+})
+
+EN.update({
+    'LibreWolf требует отдельной установки в Private Flatpak.':'LibreWolf requires separate installation in Private Flatpak.',
+    'LibreWolf обновляется независимо от Firefox после создания проверенной зашифрованной копии.':'LibreWolf is updated independently of Firefox after a verified encrypted backup.',
+    '\nЗатем обновится выбранный независимый браузер.':'\nThe selected independent browser will then be updated.',
+})

@@ -2,6 +2,7 @@
 import ipaddress
 from cf_i18n import tr
 import manager_shell as shell
+from browser_model import browser_from_config
 
 PARTS=('dns','relay-host','relay-netns','browser')
 STATES={
@@ -36,6 +37,17 @@ def verified(status):
             and all(status['services'].get(k)=='active' for k in PARTS)
             and mode_ok(status) and shell.hooks_exact(status.get('bpf')))
 
+def engine_matches(profile, status):
+    if not isinstance(status,dict): return False
+    try:
+        expected=browser_from_config(profile).key
+        if browser_from_config(status).key!=expected: return False
+        return (expected=='firefox' and 'browser' not in status
+                or status.get('browser_verified_at_start') is True)
+    except ValueError:
+        return False
+
+
 def browser_started(status):
     return (isinstance(status,dict) and status.get('browser_present') is True
             and isinstance(status.get('services'),dict)
@@ -50,7 +62,7 @@ def state(p,pending=None):
     s=p.get('live')
     if not isinstance(s,dict) or not isinstance(s.get('services'),dict):return 'unknown'
     services=s['services']
-    if verified(s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway') and s.get('network_mode','socks')==p.get('network_mode','socks') and s.get('udp_mode','off')==p.get('udp_mode','off'):return 'active'
+    if verified(s) and engine_matches(p,s) and p.get('network')=='active' and s.get('dns')==p.get('dns') and s.get('ip_mode')==p.get('ip_mode') and s.get('gateway')==p.get('gateway') and s.get('network_mode','socks')==p.get('network_mode','socks') and s.get('udp_mode','off')==p.get('udp_mode','off'):return 'active'
     if services.get('tun','inactive')=='inactive' and all(services.get(k)=='inactive' for k in PARTS) and s.get('browser_present') is False and s.get('managed') is False and not s.get('pids') and p.get('session')=='free':return 'closed'
     if s.get('browser_present') is True and services.get('browser')=='active' and all(services.get(k)=='inactive' for k in PARTS[:3]) and services.get('tun','inactive')=='inactive':return 'offline'
     return 'unknown'
@@ -94,7 +106,7 @@ def manager_snapshot(backend):
     return controller_error, profiles, errors
 
 def facts(p):
-    s=p.get('live') or {}; safe=verified(s)
+    s=p.get('live') or {}; safe=verified(s) and engine_matches(p,s)
     return [
         (tr('IP при запуске'),str(s.get('external_ip_at_start') or '—') if safe else '—'),
         ('BPF',tr('6/6 подтверждены') if safe else tr('Не подтверждены')),
@@ -109,7 +121,7 @@ def facts(p):
         ('Gateway',f"127.0.0.1:{p.get('gateway','—')}"),
         (tr('Часовой пояс'),str(p.get('timezone','—'))),
         (tr('Локаль'),str(p.get('locale','—'))),
-        (tr('Язык Firefox'),str(p.get('language','—'))),
+        (tr('Язык браузера'),str(p.get('language','—'))),
         ('NetNS',str(s.get('namespace') or '—') if safe else '—'),
     ]
 
@@ -149,7 +161,7 @@ class Dashboard:
         for side in ('top','bottom','start','end'):getattr(root,'set_margin_'+side)(18)
         self.root=root
         header=Gtk.Box(spacing=8);root.append(header)
-        title=Gtk.Label(label=tr('Профили Firefox'),xalign=0,hexpand=True);title.add_css_class('title-1');header.append(title)
+        title=Gtk.Label(label=tr('Профили браузеров'),xalign=0,hexpand=True);title.add_css_class('title-1');header.append(title)
         refresh=Gtk.Button.new_from_icon_name('view-refresh-symbolic');refresh.set_tooltip_text(tr('Обновить'));refresh.connect('clicked',lambda *_:app.refresh());header.append(refresh)
         app.create_button=Gtk.Button(label=tr('Создать профиль'));app.create_button.add_css_class('suggested-action');app.create_button.connect('clicked',app.create_dialog);header.append(app.create_button)
         # Preserve the existing selection API for desktop actions and saved selection.
@@ -225,7 +237,7 @@ class Dashboard:
                 for name in a.names:
                     row=G.ListBoxRow();row.profile_name=name;line=G.Box(spacing=8)
                     for side in ('top','bottom','start','end'):getattr(line,'set_margin_'+side)(8)
-                    line.append(G.Image.new_from_icon_name('web-browser-symbolic'));labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True);labels.append(G.Label(label=name,xalign=0,wrap=True));status=G.Label(xalign=0,wrap=True);labels.append(status);line.append(labels);image=G.Image();line.append(image);row.set_child(line);self.list.append(row);self.rows[name]=(row,status,image)
+                    engine=browser_from_config(a.profiles[name]);line.append(G.Image.new_from_icon_name('security-high-symbolic' if engine.key=='librewolf' else 'web-browser-symbolic'));labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True);labels.append(G.Label(label=name+' · '+engine.title,xalign=0,wrap=True));status=G.Label(xalign=0,wrap=True);labels.append(status);line.append(labels);image=G.Image();line.append(image);row.set_child(line);self.list.append(row);self.rows[name]=(row,status,image)
             active=0
             for name,(row,label,image) in self.rows.items():
                 code=state(a.profiles.get(name),a.pending.get(name));active+=code=='active';text,icon,css=STATES[code];self.display(label,tr(text));image.set_from_icon_name(icon)
@@ -234,7 +246,7 @@ class Dashboard:
             self.display(self.count,tr('Профилей: {count} · активных: {active}').format(count=len(a.profiles),active=active))
             p=a.selected();name=a.selected_name()
             if name in self.rows:self.list.select_row(self.rows[name][0])
-            self.display(self.title,name if p else tr('Нет доступных профилей'))
+            self.display(self.title,(name+' · '+browser_from_config(p).title) if p else tr('Нет доступных профилей'))
             self.menu.set_sensitive(bool(p) and not a.cloning)
             code=state(p,a.pending.get(name)) if p else 'unknown';self.display(self.state,tr(STATES[code][0]) if p else tr('Создай профиль или обнови список.'))
             for c in ('success','warning','dim-label'):self.state.remove_css_class(c)
@@ -243,10 +255,11 @@ class Dashboard:
             for i,(key,val) in enumerate(self.values):
                 label,value=data[i];self.display(key,label);self.display(val,value);key.get_parent().set_visible(bool(p))
             self.display(self.note,str(p.get('live_error','')) if p and p.get('live_error') else tr('IP при запуске не является новым сетевым тестом.') if p else '')
+            self.start.set_label(tr('Запустить браузер')+' · '+browser_from_config(p).title if p else tr('Запустить браузер'))
             self.start.set_visible(code in ('closed','starting') or not p or (p and p.get('network')=='inactive'))
             self.stop.set_visible(bool(p) and p.get('network')!='inactive')
             if code!='closed':self.start.set_sensitive(False)
-            if not p or not verified(p.get('live')) or getattr(a,'profile_check_busy',False):
+            if not p or not verified(p.get('live')) or not engine_matches(p,p.get('live')) or getattr(a,'profile_check_busy',False):
                 a.buttons['status'].set_sensitive(False);a.buttons['status'].set_tooltip_text(tr('Запусти профиль с проверенным шлюзом.'))
             else:a.buttons['status'].set_tooltip_text(tr('Проверка IP и DoH через защищённый шлюз.'))
             idle=bool(p) and not a.cloning and not a.creating and not a.pending and all(x.get('session')=='free' and x.get('network')=='inactive' for x in a.profiles.values())

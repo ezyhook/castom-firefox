@@ -24,7 +24,7 @@ class Panel:
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12)
         for s in ('top','bottom','start','end'):getattr(box,'set_margin_'+s)(16)
         box.append(self.label(tr('Обновления'),'title-1'));box.append(self.label(tr('Выбери компонент. Загрузки обновлений идут через сеть основной системы.'),'dim-label'))
-        self.component=Gtk.DropDown.new_from_strings(['Firefox','Sing-box','Flatpak']);box.append(self.component)
+        self.component=Gtk.DropDown.new_from_strings(['Firefox','LibreWolf','Sing-box','Flatpak']);box.append(self.component)
         self.details=self.label();box.append(self.details)
         self.notice=self.label();box.append(self.notice)
         self.testbox=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6);self.testbox.append(self.label(tr('Профиль для защищённого теста')))
@@ -47,7 +47,7 @@ class Panel:
         i=self.component.get_selected()
         if i>=len(logic.COMPONENTS):return
         self.kind=logic.COMPONENTS[i];self.data=None;self.show('');self.expander.set_expanded(False)
-        self.notice.set_text({'firefox':tr('Обновляется независимый Firefox. Перед обновлением создаётся проверенная зашифрованная копия изолированных профилей.'),'singbox':tr('Обновляется только выделенный sing-box. Для регистрации и активации потребуется системная авторизация.'),'flatpak':tr('Обновление и очистка относятся только к отдельной установке Castom Firefox.')}[self.kind])
+        self.notice.set_text({'firefox':tr('Обновляется независимый Firefox. Перед обновлением создаётся проверенная зашифрованная копия изолированных профилей.'),'librewolf':tr('LibreWolf обновляется независимо от Firefox после создания проверенной зашифрованной копии.'),'singbox':tr('Обновляется только выделенный sing-box. Для регистрации и активации потребуется системная авторизация.'),'flatpak':tr('Обновление и очистка относятся только к отдельной установке Castom Firefox.')}[self.kind])
         self.names=logic.profiles() if self.kind=='singbox' and logic.ActivePaths(u.PROJECT).version==1 else []
         self.selector.set_model(Gtk.StringList.new([tr('Выбери профиль…'),*self.names]));self.selector.set_selected(0)
         self.render();self.run_action('status')
@@ -119,11 +119,12 @@ class Panel:
             if logic.terminal_prefix() is None:self.render();return
             self.confirm(tr('Закрой изолированные браузеры. Flatpak покажет предлагаемые удаления в отдельной установке и попросит подтверждение. Это может затронуть возможность отката.'),lambda:logic.flatpak_action('cleanup'),action);return
         if action=='rollback' and rollback:
-            self.confirm(tr('Откатить компонент? Для Firefox старый браузер может быть несовместим с обновлёнными данными профилей. Закрой браузеры.'),logic.singbox_rollback if self.kind=='singbox' else lambda:logic.flatpak_action('rollback'),action);return
+            self.confirm(tr('Откатить компонент? Для Firefox старый браузер может быть несовместим с обновлёнными данными профилей. Закрой браузеры.'),logic.singbox_rollback if self.kind=='singbox' else lambda:logic.flatpak_action('rollback',self.kind),action);return
         if action!='update' or not update:return
-        if self.kind=='firefox':
-            path=logic.backup_path()
-            self.confirm(tr('Закрой все изолированные браузеры. Сначала будет создана и проверена зашифрованная копия:\n')+str(path)+tr('\nЗатем обновится независимый Firefox Flatpak.'),lambda pw:logic.backup_update(path,pw),action,password=True)
+        if self.kind in ('firefox','librewolf'):
+            kind=self.kind
+            path=logic.backup_path(kind)
+            self.confirm(tr('Закрой все изолированные браузеры. Сначала будет создана и проверена зашифрованная копия:\n')+str(path)+tr('\nЗатем обновится выбранный независимый браузер.'),lambda pw:logic.backup_update(path,pw,kind),action,password=True)
         elif self.kind=='singbox':
             name=self.selected_profile();target=self.data['target']
             self.confirm(tr('Обновить выделенный sing-box до ')+target+tr('? Закрой все изолированные браузеры. Для административных этапов потребуется системная авторизация.')+(tr(' Пробный профиль: ')+name if name else tr(' Прокси для защищённого теста выбирается автоматически.')),lambda:logic.singbox_update(name,target,self.progress),action)

@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import errno
+import json
 import fcntl
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 from project_paths import ActivePaths
+from browser_model import browser_from_config
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
@@ -84,9 +86,19 @@ def entry(project,name=None,base=None):
     base=data_home() if base is None else Path(base)
     if name is not None and not valid_name(name):
         raise ValueError('Invalid profile name')
+    title='Firefox'
+    if name is not None:
+        config=ActivePaths(project).directory('profiles')/name/'config.json'
+        try:
+            if config.is_symlink(): raise ValueError('Unsafe profile')
+            title=browser_from_config(json.loads(config.read_text())).title
+        except FileNotFoundError:
+            pass
+        except (OSError,ValueError):
+            title='Browser'
     lines=['[Desktop Entry]','Type=Application','Version=1.5',
-           'Name='+('Castom Firefox Manager' if name is None else 'Firefox - '+name),
-           'Comment=Isolated Firefox profiles', 'Terminal=false','DBusActivatable=false',
+           'Name='+('Castom Firefox Manager' if name is None else title+' - '+name),
+           'Comment=Isolated browser profiles', 'Terminal=false','DBusActivatable=false',
            'Categories=Network;WebBrowser;', owner(project)]
     if name is None:
         lines+=['Icon='+icon_value(base,APP,project),'Exec='+command(project,'manager'),'StartupNotify=true']

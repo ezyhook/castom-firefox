@@ -35,47 +35,75 @@ class RuntimeStartup(unittest.TestCase):
             self.assertIsNone(self.daemon.external_ip('demo',1000,1000))
             with self.assertRaises(ValueError):self.daemon.external_ip('demo',1000,1000,required=True)
 
-    def test_readiness_requires_firefox_owner_and_exact_namespace(self):
+    def test_readiness_requires_selected_private_flatpak_owner_and_namespace(self):
+        d=self.daemon
+        project=self.root/'project'
         proc=self.root/'proc';proc.mkdir()
-        fixtures=((11,1001,'net:[55]','firefox'),(12,1000,'net:[66]','firefox'),
-                  (13,1000,'net:[55]','bash'),(14,1000,'net:[55]','firefox-bin'))
-        for pid,uid,namespace,executable in fixtures:
+        def create(pid,uid,namespace,browser,*,wrong_exe=False,wrong_app=False):
             folder=proc/str(pid);(folder/'ns').mkdir(parents=True)
+            (folder/'root').mkdir()
             (folder/'status').write_text('Uid:\t'+('\t'.join([str(uid)]*4))+'\n')
-            (folder/'exe').symlink_to('/app/lib/firefox/'+executable)
+            title,app,execs=d.browser_type(browser)
+            deployed=project/'data/flatpak/app'/app/'x86_64/stable'/('a'*64)/'files'
+            exe=deployed/execs[0];exe.parent.mkdir(parents=True,exist_ok=True)
+            exe.write_bytes(b'fixture executable')
+            if wrong_exe:
+                exe=self.root/'wrong'/exe.name;exe.parent.mkdir(exist_ok=True);exe.write_bytes(b'wrong')
+            (folder/'exe').symlink_to(exe)
             (folder/'ns/net').symlink_to(namespace)
+            (folder/'root/.flatpak-info').write_text('[Application]\nname='+('wrong.app' if wrong_app else app)+'\n[Instance]\napp-path='+str(deployed)+'\n')
+        create(11,1001,'net:[55]','librewolf')
+        create(12,1000,'net:[66]','librewolf')
+        create(13,1000,'net:[55]','firefox')
+        create(14,1000,'net:[55]','librewolf',wrong_exe=True)
+        create(15,1000,'net:[55]','librewolf',wrong_app=True)
+        create(16,1000,'net:[55]','librewolf')
         real_path=Path
         def mapped(value):return proc if value=='/proc' else real_path(value)
-        with patch.object(self.daemon,'Path',side_effect=mapped),patch.object(self.daemon,'pids',return_value=[11,12,13]):
-            self.assertIsNone(self.daemon.firefox_process('demo',1000,'net:[55]'))
-        with patch.object(self.daemon,'Path',side_effect=mapped),patch.object(self.daemon,'pids',return_value=[11,12,13,14]):
-            self.assertEqual(self.daemon.firefox_process('demo',1000,'net:[55]'),14)
+        with patch.object(d,'Path',side_effect=mapped),patch.object(d,'pids',return_value=list(range(11,16))):
+            self.assertIsNone(d.browser_process('demo',1000,'net:[55]',project,'librewolf'))
+            self.assertEqual(d.browser_process('demo',1000,'net:[55]',project,'firefox'),13)
+        with patch.object(d,'Path',side_effect=mapped),patch.object(d,'pids',return_value=[16]):
+            self.assertEqual(d.browser_process('demo',1000,'net:[55]',project,'librewolf'),16)
+            self.assertIsNone(d.browser_process('demo',1000,'net:[55]',project,'firefox'))
+
+    def wait(self, **kw):
+        d=self.daemon
+        with patch.object(d,'unit_token',return_value='a'*24),patch.object(d,'namespace_identity',return_value='net:[55]'):
+            return d.wait_browser('demo',1000,'net:[55]',self.root,'librewolf','a'*24,**kw)
+
+    def test_generation_change_rejects_browser_proof(self):
+        with patch.object(self.daemon,'unit_token',return_value='b'*24), \
+             patch.object(self.daemon,'browser_process') as process:
+            with self.assertRaisesRegex(ValueError,'generation changed'):
+                self.daemon.wait_browser('demo',1000,'net:[55]',self.root,'librewolf','a'*24)
+            process.assert_not_called()
 
     def test_browser_early_failure_has_service_exit_details(self):
         with patch.object(self.daemon,'state',return_value={'ActiveState':'failed','MainPID':'0'}), \
              patch.object(self.daemon,'cmd',return_value=subprocess.CompletedProcess([],0,'Result=exit-code\nExecMainStatus=1\n','')), \
-             patch.object(self.daemon,'firefox_process') as process:
+             patch.object(self.daemon,'browser_process') as process:
             with self.assertRaisesRegex(ValueError,'result=exit-code, status=1'):
-                self.daemon.wait_browser('demo',1000,'net:[55]')
+                self.wait()
             process.assert_not_called()
 
     def test_browser_readiness_times_out_without_a_firefox_process(self):
         with patch.object(self.daemon,'state',return_value={'ActiveState':'active','MainPID':'123'}), \
-             patch.object(self.daemon,'firefox_process',return_value=None), \
+             patch.object(self.daemon,'browser_process',return_value=None), \
              patch.object(self.daemon.time,'monotonic',side_effect=[0,0,20]), \
              patch.object(self.daemon.time,'sleep'):
             with self.assertRaisesRegex(ValueError,'startup timeout'):
-                self.daemon.wait_browser('demo',1000,'net:[55]')
+                self.wait()
 
     def test_browser_readiness_observes_process_after_launcher_exec(self):
         # ExitType=cgroup may keep a unit active after its main launcher exits.
         with patch.object(self.daemon,'state',return_value={'ActiveState':'active','MainPID':'0'}), \
-             patch.object(self.daemon,'firefox_process',return_value=321) as process:
-            self.assertEqual(self.daemon.wait_browser('demo',1000,'net:[55]'),321)
-            process.assert_called_once_with('demo',1000,'net:[55]')
+             patch.object(self.daemon,'browser_process',return_value=321) as process:
+            self.assertEqual(self.wait(),321)
+            process.assert_called_once_with('demo',1000,'net:[55]',self.root,'librewolf')
 
     def simulated_start(self,ready_error=None,network_error=None,mode='socks',tun_error=None,
-                        prepare_fault=None,existing_namespace=False):
+                        prepare_fault=None,existing_namespace=False,browser=None):
         d=self.daemon;runs=self.root/'runs';runs.mkdir();binary=self.root/'sing-box';binary.write_bytes(b'not executed')
         broker=object.__new__(d.Broker)
         broker.uid=os.getuid();broker.gid=os.getgid();broker.home=str(self.root);broker.user='fixture'
@@ -111,6 +139,7 @@ class RuntimeStartup(unittest.TestCase):
             if prepare_fault=='identity':raise RuntimeError('identity inspection failed')
             return 'net:[999999]'
         def launch(name,part,*args,**kwargs):
+            if part=='browser':self.assertEqual(kwargs['env']['CASTOM_BROWSER'],browser or 'firefox')
             events.append(part);broker.launch_regions[name]=set()
             states[part].update(ActiveState='active',MainPID='123')
         def tunnel(name,session,target,binary):
@@ -132,6 +161,7 @@ class RuntimeStartup(unittest.TestCase):
         ep=dict(kind='SOCKS5',host='192.0.2.1',ip='192.0.2.1',port=1081,credentials=None)
         request=dict(endpoint=ep,gateway=1101,dns=d._dns.PRESETS['Cloudflare'],ip_mode='ipv4',wayland='wayland-0')
         if mode=='tun':request['network_mode']='tun'
+        if browser is not None:request['browser']=browser
         with patch.multiple(d,RUNS=runs,PINROOT=self.root/'pins',BIN=binary), \
              patch.object(broker,'reap'),patch.object(d,'listener',return_value=False), \
              patch.object(d,'cmd',side_effect=command), \
@@ -148,6 +178,14 @@ class RuntimeStartup(unittest.TestCase):
             try:result=broker.start('demo',request)
             except Exception as exc:return events,runs,None,exc
             return events,runs,result,None
+
+    def test_librewolf_start_proof_records_selected_engine(self):
+        events,runs,result,error=self.simulated_start(mode='tun',browser='librewolf')
+        self.assertIsNone(error)
+        self.assertIn('LibreWolf process started.',result)
+        record=json.loads((runs/'demo/session.json').read_text())
+        self.assertEqual(record['browser'],'librewolf')
+        self.assertIs(record['browser_verified_at_start'],True)
 
     def test_normal_launch_survives_ip_service_outage_and_reports_unavailable(self):
         events,runs,result,error=self.simulated_start()

@@ -396,7 +396,10 @@ class TrustedTun(unittest.TestCase):
         self.assertEqual(setup.runtime_revision({'sources':guard}),'tun-managed-v1-udp-link-local')
         trial=dict(setup.RUNTIME_PINS,**{'daemon.py':'56119ab758ecdf81a84f0be21eb8a0d3447e86e73c62de768cbb00bb020d3298'})
         self.assertEqual(setup.runtime_revision({'sources':trial}),'tun-managed-v1-udp-trial')
-        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'tun-managed-v1-lifecycle-audit')
+        published=dict(setup.RUNTIME_PINS)
+        published['daemon.py']='00e0efc91264f01ee0e0542bca214284709180db15340addec04a34717ebbda2'
+        self.assertEqual(setup.runtime_revision({'sources':published}),'tun-managed-v1-lifecycle-audit')
+        self.assertEqual(setup.runtime_revision({'sources':setup.RUNTIME_PINS}),'browser-contract-v1')
         with self.assertRaises(ValueError):
             setup.runtime_revision({'sources':previous})
         primitives=dict(old,**{'daemon.py':'7bdb5e67b76dee5c6f939f395615f7498163b63c079859a3c06f0357c50a2be1'})

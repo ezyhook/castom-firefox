@@ -40,9 +40,18 @@ EXPECTED={'version':'5.5','updates':'5.7','gateway_security':'dynamic-uid-v2','p
 PINS={'admin.py': 'd80fdc5e5cef38d9c142aab3cb217565dfeacfc87a398d96a2fe48d6236a8356', 'daemon.py': 'c021936f9c7aba36b19491caf6be9026eb578c8a8d683634249b5cf77ecf69ed', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e'}
 # Independent reviewed pins for the new runtime controller. Legacy pins above
 # stay unchanged for exact verification of RC3 installations and rollback.
-RUNTIME_PINS={'admin.py': '95b116ae494e01a50ea4fb245b5d9a114c8d22d3e403b709d0fc33a7d3be4afa', 'daemon.py': '00e0efc91264f01ee0e0542bca214284709180db15340addec04a34717ebbda2', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
+RUNTIME_PINS={'admin.py': '95b116ae494e01a50ea4fb245b5d9a114c8d22d3e403b709d0fc33a7d3be4afa', 'daemon.py': 'c3ee435b0faf26daaa52b9b5e48893189994997af5f6070469169c1f4cb17d4c', 'dns-template.json': 'e52d3c9a1f690844ad498507bd9732edc9ff315240ef6f16d217de28ef341924', 'dns_settings.py': '841076166bec17c554f1af315b89775749649b88b8f2c37f09a324a700d5b99c', 'filter.c': '55e53c48242548d216f51ff857c462165b2b5263bdcb45de0e88bd4c2be7d790', 'start-gateway.py': '3619304a4c3da426df1d6fe9d9ad2860e2f4cd3b2d036ea5d52c7f26e5caf43e', 'bootstrap.py': '3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'}
 BOOTSTRAP_PIN='3f4ecafcf6b6a71f9625b8180f4fbe136ac059213104e86056d8b8bf6a4f766f'
 RUNTIME_EXPECTED=dict(EXPECTED, updates='runtime', storage_layout=2)
+
+def runtime_expected(record):
+    # Old exact authorizations remain verifiable during rollback, but the
+    # newly approved controller must advertise the new browser contract.
+    expected=dict(RUNTIME_EXPECTED)
+    if record['sources']==RUNTIME_PINS:
+        expected.update(browser_contract=1,browsers=['firefox','librewolf'])
+    return expected
+
 LEGACY_UNIT_DATA=b'''[Unit]
 Description=Castom Firefox restricted network controller
 After=local-fs.target
@@ -302,7 +311,7 @@ def verify_runtime(project,uid,digest):
     runtime_unit_selected(unit)
     bootstrap.verify_materialized(record,artifacts)
     need(protected(POLICY).read_bytes()==POLICY_DATA,'Unexpected Polkit policy')
-    api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=digest,previous_sha256=record['previous']))
+    api(uid,dict(runtime_expected(record),project=str(project),active_sha256=digest,previous_sha256=record['previous']))
     print('PASS: layout-2 systemd authorization, protected runtime and controller API')
 
 
@@ -402,7 +411,7 @@ def recover_runtime(project,uid):
         old,record,_=old_runtime(project,uid)
         old.verify_artifacts(record)
         run('systemctl','start',SERVICE)
-        api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
+        api(uid,dict(runtime_expected(record),project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
 
 
 PRE_UID_FIX_ADMIN_PIN='b8092ab728b408f3dd565819f01bf36369857611074e17b702133fe9f387c155'
@@ -464,6 +473,9 @@ def cache_repair_pins():
         dict(CACHE_REVIEWED_COMMON,**{
             'admin.py':'95b116ae494e01a50ea4fb245b5d9a114c8d22d3e403b709d0fc33a7d3be4afa',
             'daemon.py':'56119ab758ecdf81a84f0be21eb8a0d3447e86e73c62de768cbb00bb020d3298'}),
+        dict(CACHE_REVIEWED_COMMON,**{
+            'admin.py':'95b116ae494e01a50ea4fb245b5d9a114c8d22d3e403b709d0fc33a7d3be4afa',
+            'daemon.py':'00e0efc91264f01ee0e0542bca214284709180db15340addec04a34717ebbda2'}),
         RUNTIME_PINS,
     )
 
@@ -528,12 +540,12 @@ def recover_polkit(project,uid):
         bootstrap.verify_artifacts(record)
         run('systemctl','start',SERVICE)
         bootstrap.verify_materialized(record,bootstrap.verify_artifacts(record))
-        api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
+        api(uid,dict(runtime_expected(record),project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
 
 
 def runtime_revision(record):
     revisions=cache_repair_pins()
-    for pins,name in zip(revisions,('rc4-cache-noexec','rc4-cache-polkit','rc4-cache-mounts','rc4-cache-startup','rc4-cache-relay-exit','rc4-cache-current','tun-worker-primitives','tun-managed-v1','tun-managed-v1-readiness','tun-managed-v1-mount-retry','tun-managed-v1-dns-retry','tun-managed-v1-udp','tun-managed-v1-udp-link-local','tun-managed-v1-udp-trial','tun-managed-v1-lifecycle-audit')):
+    for pins,name in zip(revisions,('rc4-cache-noexec','rc4-cache-polkit','rc4-cache-mounts','rc4-cache-startup','rc4-cache-relay-exit','rc4-cache-current','tun-worker-primitives','tun-managed-v1','tun-managed-v1-readiness','tun-managed-v1-mount-retry','tun-managed-v1-dns-retry','tun-managed-v1-udp','tun-managed-v1-udp-link-local','tun-managed-v1-udp-trial','tun-managed-v1-lifecycle-audit','browser-contract-v1')):
         if record['sources']==pins:return name
     raise ValueError('Unsupported controller revision; use its documented compatibility repair first')
 
@@ -667,7 +679,7 @@ def lifecycle_finish(bootstrap,record,code,journal):
     need(state['enabled']==journal['enabled'] and state['active']==journal['active'] and
          state['active_state'] in ('active','inactive'), 'Controller lifecycle state not restored')
     if journal['active']:
-        api(record['uid'],dict(RUNTIME_EXPECTED,project=record['project'],active_sha256=record['active'],
+        api(record['uid'],dict(runtime_expected(record),project=record['project'],active_sha256=record['active'],
                               previous_sha256=record['previous']))
 
 
@@ -783,7 +795,7 @@ def set_runtime_enabled(project,uid,enabled):
             run('systemctl','enable','--now',SERVICE)
             runtime_unit_selected(raw)
             bootstrap.verify_materialized(record,bootstrap.verify_artifacts(record),runtime=RUN)
-            api(uid,dict(RUNTIME_EXPECTED,project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
+            api(uid,dict(runtime_expected(record),project=str(project),active_sha256=record['active'],previous_sha256=record['previous']))
         state=lifecycle_state(project,uid)
         need(state['enabled']==enabled and state['active']==enabled and
              state['active_state'] in ('active','inactive'),'Controller enable state not verified')

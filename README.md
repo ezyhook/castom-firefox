@@ -1,11 +1,10 @@
 # Castom Firefox
 
-A GTK4 manager for isolated Firefox profiles, independent proxies and DNS,
-with a private Firefox Flatpak installation and a protected network controller.
+A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
+proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Development version: 6.1-dev.** This branch works toward optional LibreWolf
-profiles; profile creation and launch still support Firefox only until the
-complete managed-browser contract is ready. The published 6.0 candidate is
+**Development version: 6.1-dev.** This branch implements optional LibreWolf
+profiles; desktop qualification is pending. The published 6.0 candidate is
 unchanged. Builds from this source workflow are development candidates. The
 installer, application maintenance and protected controller use the same `data/` layout. Source/CI results and artifact
 verification are separate from real desktop acceptance. A candidate is not a
@@ -90,23 +89,53 @@ An independently verified local sing-box binary can be supplied with
 The default archive URL and reviewed checksum are defined in `universal.py`.
 The archive is not trusted merely because it was downloaded over HTTPS.
 
-## Development: optional LibreWolf preparation
+## Development: optional LibreWolf profiles
 
-The 6.1 development branch introduces a fixed browser identity model and
-optional LibreWolf preparation from the existing signed Flathub remote. It
-does not yet allow LibreWolf profile creation or managed launch. After upgrading
-a separate test deployment to the current development payload, reviewers can
-explicitly prepare the optional package:
+Version 6.1 adds an optional second browser inside the same independent private
+Flatpak store. Firefox remains mandatory and the default. After preparing a
+**separate development test deployment**, close its Manager and browser sessions
+and install the optional package from the reviewed installer checkout:
 
 ```bash
 bash install.sh --install-librewolf --project /absolute/path/to/test/project
 ```
 
-This command requires a current idle layout-2 deployment and a verified private
-Firefox baseline. It installs or verifies the fixed LibreWolf ref only in
-`data/flatpak/` and never modifies a normal system/user Flatpak installation.
-No existing profile or its configuration is migrated. The released 6.0
-candidate remains unchanged; do not install development builds in production.
+The installer requires a current idle layout-2 deployment, the signed Flathub
+remote and a verified Firefox baseline. It installs or verifies the fixed
+`app/io.gitlab.librewolf-community/x86_64/stable` ref only in `data/flatpak/`.
+It never modifies an ordinary Flatpak installation.
+
+Create a new profile and select Firefox or LibreWolf in Manager. The type is
+immutable; older configurations without a browser field still mean Firefox.
+Firefox retains `home/firefox/` and LibreWolf uses `home/librewolf/` under its
+own profile HOME. No profiles are migrated, rewritten or converted.
+
+The user-side client negotiates browser contract 1 with the trusted controller.
+The controller selects only a fixed browser identity and checks the owner,
+namespace, session generation, Flatpak application identity and real executable
+inode against the selected private deployment. It never imports user-owned
+browser code as root. The same SOCKS/TUN, protected DNS, UDP UoT v2 and BPF
+policies apply to either browser. Missing LibreWolf is an error, not
+permission to fall back to Firefox or the ordinary user installation.
+
+LibreWolf keeps its native privacy defaults, including RFP and its cookie/session
+retention behavior. The managed `user.js` overlay controls networking, protected
+DNS, WebRTC (disabled), explicit HTTP/3 opt-in, the requested UI locale and
+Downloads. It does not force changes to RFP or native cookie/session settings.
+RFP may expose UTC and en-US to sites even when the profile requests a local time
+zone or UI language. No shared `librewolf.overrides.cfg` is installed.
+
+Clone, archive, encrypted backup, restore and transfer keep the browser type.
+Cross-browser replacement is rejected. Firefox and LibreWolf have separate
+update/rollback records and share only the private Flatpak store and required
+runtime dependencies. Update either browser after a verified encrypted backup;
+close all managed browsers before changing shared runtimes or cleaning unused
+dependencies.
+
+**Development qualification:** source implementation is not desktop acceptance.
+The actual LibreWolf Flatpak execution, effective browser preferences, concurrent
+browser isolation and update/rollback must be verified before 6.1 is released.
+The published 6.0 candidate remains unchanged.
 
 ## Application maintenance
 

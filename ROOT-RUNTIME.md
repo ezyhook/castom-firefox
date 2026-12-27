@@ -134,3 +134,20 @@ window is visible or a page has loaded; desktop acceptance covers those facts.
 The broker checks mount aliases rather than assuming a particular home mount.
 Opaque namespace mount roots are handled without accepting aliases of private
 data. These checks and fail-closed policy are not relaxed to make tests pass.
+
+
+## 6.1 development: managed browser identity
+
+Browser contract 1 adds a fixed selector (`firefox` or `librewolf`) to normal
+start requests; update probes cannot select a browser. The controller maintains
+its own reviewed allowlist, passes the selector as an environment field to the
+unprivileged launcher, and does not import user-owned code as root. The startup
+proof checks the selected app's Flatpak metadata, exact private deployment path
+and executable inode, the four owner UIDs, the managed namespace and current
+unit generation. Only then is `browser_verified_at_start` set in the
+root-owned session record. This proves an observed start, not continuous
+executable attestation or trust in the authorized user's writable Flatpak
+deployment. A missing or mismatched process triggers the standard startup
+cleanup. The frozen 6.0 controller authorization remains recognized as a
+distinct historical revision. No network rules or sing-box authorization
+semantics are changed.

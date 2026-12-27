@@ -66,6 +66,8 @@ def report(manifest):
         tr('Разделы: ') + ', '.join(sorted({k.split('/')[0] for k in e})),
         tr('Пароли прокси Keyring: не включены'),
         'Firefox commit: ' + str((manifest.get('components') or {}).get('firefox', {}).get('commit', tr('не записан'))),
+        *(['LibreWolf commit: '+str(manifest['components']['librewolf']['commit'])]
+          if 'librewolf' in (manifest.get('components') or {}) else []),
     ])
 
 

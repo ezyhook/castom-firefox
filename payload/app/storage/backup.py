@@ -11,6 +11,7 @@ import manage as m
 from proxies import Catalogue
 from dns_catalog import Catalogue as DNSCatalogue
 from update_guard import guard
+from browser_model import BROWSERS, browser_from_config, browser_spec
 import ui_state
 sys.path.insert(0,str(PROJECT/'app/updates'))
 import updates
@@ -82,8 +83,8 @@ def omit(rel,cache,downloads):
     if parts[0] not in (WIRE_PROFILES,WIRE_ARCHIVES): return False
     if len(parts)<4 or parts[2]!='home': return False
     if not downloads and parts[3]=='Downloads': return True
-    if parts[3]=='firefox' and len(parts)==5 and parts[4] in ('lock','.parentlock','parent.lock'): return True
-    if cache and (parts[3]=='.cache' or (parts[3]=='firefox' and len(parts)>=5 and parts[4] in ('cache2','startupCache','shader-cache','thumbnails','crashes','minidumps'))): return True
+    if parts[3] in BROWSERS and len(parts)==5 and parts[4] in ('lock','.parentlock','parent.lock'): return True
+    if cache and (parts[3]=='.cache' or (parts[3] in BROWSERS and len(parts)>=5 and parts[4] in ('cache2','startupCache','shader-cache','thumbnails','crashes','minidumps'))): return True
     return False
 
 def path_ok(name):
@@ -202,6 +203,18 @@ def safe_destination(path):
     for q in forbidden: need(q!=p and q not in p.parents,'Destination cannot be inside managed data')
     return p
 
+def component_metadata():
+    result={}
+    for browser in BROWSERS:
+        try:
+            details=updates.browser_info(browser)
+            if browser=='firefox' or details.get('ref')==browser_spec(browser).ref:
+                result[browser]=details
+        except (OSError,ValueError,subprocess.SubprocessError):
+            continue
+    return result or None
+
+
 def create(path,password,guard_held=False,locked_entries=None,**options):
     password_bytes(password);p=safe_destination(path);need(p.name.endswith('.cfbackup'),'Use .cfbackup extension')
     fd,tmp=tempfile.mkstemp(prefix='.cf-backup-',dir=p.parent);tmp=Path(tmp)
@@ -210,8 +223,7 @@ def create(path,password,guard_held=False,locked_entries=None,**options):
             fd=-1
             if 'components' not in options:
                 # Record only the private deployment when available; backups must still work offline.
-                try: options['components']={'firefox':updates.info()}
-                except (OSError,ValueError,subprocess.SubprocessError): options['components']=None
+                options['components']=component_metadata()
             result=write_snapshot(f,password,entries,**options);f.flush();os.fsync(f.fileno())
         # Read back and verify encrypted output before publication.
         checked=read_snapshot(tmp,password);need(checked==result,'Backup verification mismatch')
@@ -278,7 +290,13 @@ def scan_tar(stream,dest=None,select=None):
     need(set(manifest)==fields and isinstance(manifest['project'],str) and manifest['project'].startswith('/') and not any(ord(c)<32 for c in manifest['project']) and type(manifest['uid']) is int and type(manifest['cache_excluded']) is bool and type(manifest['downloads_included']) is bool,'Invalid manifest metadata')
     components=manifest['components']
     if components is not None:
-        need(type(components) is dict and set(components)=={'firefox'} and type(components['firefox']) is dict and isinstance(components['firefox'].get('commit'),str) and HEX.fullmatch(components['firefox']['commit']),'Invalid component metadata')
+        need(type(components) is dict and components and set(components)<=BROWSERS.keys(),
+             'Invalid component metadata')
+        for browser, details in components.items():
+            need(type(details) is dict and isinstance(details.get('commit'),str)
+                 and HEX.fullmatch(details['commit'])
+                 and ('ref' not in details or details['ref']==browser_spec(browser).ref),
+                 'Invalid component metadata')
     datetime.fromisoformat(manifest['created'])
     return manifest
 
@@ -332,7 +350,7 @@ def restore_managed(model,source,name,manifest):
     if old==new:
         return m.verified_files(model,source,name)
     c=m.verified_files(model,source,name,expected_home=old)
-    m.atomic(source/'home/firefox/user.js',model.preferences(c,new).encode())
+    m.atomic(source/m.files_for(c)[2],model.preferences(c,new).encode())
     return m.verified_files(model,source,name)
 
 def restore_profile(path,password,name,confirmation):
@@ -355,7 +373,8 @@ def restore_profile(path,password,name,confirmation):
             sync_tree(source)
             final=m.ROOT/name
             if final.exists() or final.is_symlink():
-                owned(final,stat.S_ISDIR);reject_mounts(final);m.verified_files(model,final,name)
+                owned(final,stat.S_ISDIR);reject_mounts(final)
+                m.require_same_browser(m.verified_files(model,final,name),c)
                 # Preserve the old directory even if fsync fails or process is interrupted.
                 keep=True;rename2(source,final,2);m.syncdir(final.parent);m.syncdir(source.parent)
                 return 'RESTORED: '+str(final)+'\nPREVIOUS PROFILE: '+str(source)
@@ -371,7 +390,7 @@ def rollback_profile(token,name,confirmation):
     with offline(extra=(name,)):
         final=m.ROOT/name
         for p in (source,final):owned(p,stat.S_ISDIR);reject_mounts(p);m.verified_files(model,p,name)
-        c=m.verified_files(model,source,name);m.validate_target(model,c)
+        c=m.verified_files(model,source,name);m.require_same_browser(m.verified_files(model,final,name),c);m.validate_target(model,c)
         need('proxy_id' in c,'Legacy profile needs migration first')
         rename2(source,final,2);m.syncdir(source.parent);m.syncdir(final.parent)
     return 'ROLLED BACK: '+str(final)+'\nPREVIOUS PROFILE: '+str(source)
@@ -447,15 +466,18 @@ def restore_catalogues(path,password,confirmation):
         if not keep:shutil.rmtree(stage)
 
 def summary(result):
-    e=result['entries']; return '\n'.join([f"FORMAT: {result['format']}",f"CREATED: {result['created']}",f"PROJECT: {result['project']}",f"FILES: {sum(v['type']=='file' for v in e.values())}",f"BYTES: {sum(v.get('size',0) for v in e.values())}",'KEYRING: excluded', 'FIREFOX COMMIT: '+str((result.get('components') or {}).get('firefox',{}).get('commit','not recorded')), 'PROFILES: '+', '.join(sorted({PurePosixPath(n).parts[1] for n in e if n.startswith(WIRE_PROFILES+'/')})), 'ARCHIVES: '+', '.join(sorted({PurePosixPath(n).parts[1] for n in e if n.startswith(WIRE_ARCHIVES+'/')})), 'ROOTS: '+', '.join(sorted({PurePosixPath(n).parts[0] for n in e}))])
+    e=result['entries']; return '\n'.join([f"FORMAT: {result['format']}",f"CREATED: {result['created']}",f"PROJECT: {result['project']}",f"FILES: {sum(v['type']=='file' for v in e.values())}",f"BYTES: {sum(v.get('size',0) for v in e.values())}",'KEYRING: excluded', 'FIREFOX COMMIT: '+str((result.get('components') or {}).get('firefox',{}).get('commit','not recorded')), *(['LIBREWOLF COMMIT: '+result['components']['librewolf']['commit']] if 'librewolf' in (result.get('components') or {}) else []), 'PROFILES: '+', '.join(sorted({PurePosixPath(n).parts[1] for n in e if n.startswith(WIRE_PROFILES+'/')})), 'ARCHIVES: '+', '.join(sorted({PurePosixPath(n).parts[1] for n in e if n.startswith(WIRE_ARCHIVES+'/')})), 'ROOTS: '+', '.join(sorted({PurePosixPath(n).parts[0] for n in e}))])
 
-def backup_then_update(path,password):
+def backup_then_update(path,password,browser='firefox'):
+    spec=browser_spec(browser)
     with updates.operation(),guard(exclusive=True):
         updates.all_idle(flatpak=True)
         with offline(guard_held=True) as entries:
-            result=create(path,password,guard_held=True,locked_entries=entries,components={'firefox':updates.info()})
+            components=component_metadata() or {}
+            components[spec.key]=updates.browser_info(spec.key)
+            result=create(path,password,guard_held=True,locked_entries=entries,components=components)
             print('VERIFIED BACKUP: '+str(path),flush=True)
-            return updates.flatpak_update('firefox')
+            return updates.flatpak_update(spec.key)
 
 def main():
     os.umask(0o077);need(os.getuid()!=0,'Run as normal user')
@@ -464,6 +486,7 @@ def main():
         a=sub.add_parser(action);a.add_argument('archive')
         if action=='create':
             a.add_argument('--profile',action='append');a.add_argument('--no-archives',action='store_true');a.add_argument('--no-catalogues',action='store_true');a.add_argument('--no-settings',action='store_true');a.add_argument('--no-code',action='store_true');a.add_argument('--include-cache',action='store_true');a.add_argument('--no-downloads',action='store_true')
+        elif action=='backup-update':a.add_argument('--browser',choices=tuple(BROWSERS),default='firefox')
         elif action=='extract':a.add_argument('destination')
         elif action in ('restore-profile','restore-archive'):a.add_argument('name');a.add_argument('--confirm',required=True)
         elif action=='restore-catalogues':a.add_argument('--confirm',required=True)
@@ -479,7 +502,7 @@ def main():
     elif a.action=='restore-profile':print(restore_profile(a.archive,pw,a.name,a.confirm))
     elif a.action=='restore-archive':print(restore_archive(a.archive,pw,a.name,a.confirm))
     elif a.action=='restore-catalogues':print(restore_catalogues(a.archive,pw,a.confirm))
-    else: print(backup_then_update(a.archive,pw))
+    else: print(backup_then_update(a.archive,pw,a.browser))
     print('PASS: '+a.action)
 if __name__=='__main__':
     try:main()

@@ -11,6 +11,7 @@ from rpc import call
 from proxies import Catalogue
 from endpoint import prepare
 from network_mode import start_fields
+from browser_model import start_fields as browser_fields, browser_from_config
 
 
 def runtime(name):
@@ -29,7 +30,13 @@ def start(name):
         with m.lock(path/'network.lock'):
             m.idle(name)
             profile = b.read_profile(name)
-            extension = start_fields(profile, ping)
+            extension = {**start_fields(profile, ping), **browser_fields(profile, ping)}
+            selected = browser_from_config(profile)
+            if selected.key != 'firefox':
+                result = b.run(['/usr/bin/python3','-I',b.HERE/'private-flatpak.py',
+                                'verify-browser',selected.key],timeout=30)
+                if result.returncode:
+                    raise ValueError(result.stderr.strip() or result.stdout.strip())
             result = b.run(['/usr/bin/python3', b.HERE/'profile.py', 'prefs', name])
             if result.returncode:
                 raise ValueError(result.stderr.strip() or result.stdout.strip())

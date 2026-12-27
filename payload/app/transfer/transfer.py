@@ -8,6 +8,7 @@ sys.path.insert(0,str(PROJECT/'app/storage'))
 import backup as b
 import backup_ui as ui
 from proxies import Catalogue, credentials
+from browser_model import BROWSERS, browser_from_config
 
 
 def profiles(manifest):
@@ -17,7 +18,9 @@ def profiles(manifest):
         if len(p.parts)==3 and p.parts[0]==b.WIRE_PROFILES and p.parts[2]=='config.json':
             name=model.name_check(p.parts[1]); prefix=b.WIRE_PROFILES+'/'+name+'/'
             entries=manifest['entries']
-            if all(entries.get(prefix+x,{}).get('type')=='file' for x in b.m.FILES): result.append(name)
+            if any(all(entries.get(prefix+x,{}).get('type')=='file'
+                       for x in b.m.files_for({'browser':kind})) for kind in BROWSERS):
+                result.append(name)
     return sorted(set(result))
 
 
@@ -33,8 +36,8 @@ def export_profile(path,password,name,downloads=True):
     b.m.model().name_check(name)
     p=b.safe_destination(path)
     b.need(HERE not in p.parents,'Destination cannot be inside the application transfer directory')
-    info=b.updates.info()
-    return b.create(p,password,selected=[name],archives=False,catalogues=False,settings=False,code=False,cache=True,downloads=downloads,components={'firefox':info})
+    return b.create(p,password,selected=[name],archives=False,catalogues=False,
+                    settings=False,code=False,cache=True,downloads=downloads)
 
 
 def inspect(path,password):
@@ -96,18 +99,19 @@ def import_profile(path,password,original,name,proxy,port=None,expected=None):
             choose_port(model,c,port);b.m.validate_target(model,c)
             # Keep only browser HOME, regenerate all three managed files locally.
             target=stage/'new';target.mkdir(mode=0o700)
-            home=source/'home';b.owned(home,stat.S_ISDIR);b.owned(home/'firefox',stat.S_ISDIR)
+            directory=browser_from_config(c).profile_directory
+            home=source/'home';b.owned(home,stat.S_ISDIR);b.owned(home/directory,stat.S_ISDIR)
             home.rename(target/'home')
             for sub in ('Downloads','.cache','.config','.local/share','.local/state'):
                 (target/'home'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
             for lock in ('lock','.parentlock','parent.lock'):
-                p=target/'home/firefox'/lock
-                if p.exists():b.need(p.is_file() and not p.is_symlink(),'Unexpected Firefox lock');p.unlink()
+                p=target/'home'/directory/lock
+                if p.exists():b.need(p.is_file() and not p.is_symlink(),'Unexpected browser lock');p.unlink()
             b.m.atomic(target/'config.json',b.m.encoded(c));b.m.atomic(target/'sing-box-dns.json',b.m.encoded(model.gateway(c)))
-            b.m.atomic(target/'home/firefox/user.js',model.preferences(c,final/'home').encode())
+            b.m.atomic(target/b.m.files_for(c)[2],model.preferences(c,final/'home').encode())
             b.sync_tree(target)
             b.rename2(target,final,1);b.m.syncdir(final.parent)
-        return {'name':name,'port':c['gateway_port'],'proxy':proxy,'path':str(final),'source_commit':(result.get('components') or {}).get('firefox',{}).get('commit')}
+        return {'name':name,'port':c['gateway_port'],'proxy':proxy,'path':str(final),'source_commit':(result.get('components') or {}).get(browser_from_config(c).key,{}).get('commit')}
     finally:shutil.rmtree(stage)
 
 

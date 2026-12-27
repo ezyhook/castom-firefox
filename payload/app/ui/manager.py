@@ -88,7 +88,7 @@ class Manager(Gtk.Application):
             p=subprocess.run(['/usr/bin/python3',str(b.PROJECT/'app/updates/updates.py'),'auto-check'],cwd=b.PROJECT,capture_output=True,text=True,timeout=160)
             return json.loads(p.stdout) if p.returncode==0 else {}
         def done(value,error):
-            if not error and value and (value.get('firefox_update') or value.get('singbox_update')):
+            if not error and value and (value.get('firefox_update') or value.get('librewolf_update') or value.get('singbox_update')):
                 self.stack.get_page(self.stack.get_child_by_name('updates')).set_needs_attention(True)
             return GLib.SOURCE_REMOVE
         self.work(check,done)
@@ -574,7 +574,7 @@ class Manager(Gtk.Application):
         box.append(grid)
         fields = {}
         specs = [('name',tr('Имя'),''), ('timezone',tr('Часовой пояс'),'America/New_York'),
-                 ('locale',tr('Локаль'),'en_US.UTF-8'), ('language',tr('Язык Firefox'),'en-US')]
+                 ('locale',tr('Локаль'),'en_US.UTF-8'), ('language',tr('Язык браузера'),'en-US')]
         for i, (key, label, default) in enumerate(specs):
             grid.attach(Gtk.Label(label=label, xalign=0), 0, i, 1, 1)
             fields[key] = Gtk.Entry(text=existing[key] if existing else default, hexpand=True)
@@ -623,6 +623,20 @@ class Manager(Gtk.Application):
         http3.set_active(bool(existing and existing.get('http3') is True))
         http3.set_tooltip_text(tr('Требуется TUN с UDP over TCP v2. HTTP/3 не гарантирован; HTTP/2 остаётся доступен через защищённый путь. WebRTC выключен.'))
         grid.attach(http3,1,11,1,1)
+        from browser_model import BROWSERS, browser_from_config, supports_browsers
+        browser_keys=list(BROWSERS)
+        browser_select=Gtk.DropDown.new_from_strings([BROWSERS[key].title for key in browser_keys])
+        browser_select.set_selected(browser_keys.index(browser_from_config(existing or {}).key))
+        browser_select.set_sensitive(not existing)
+        grid.attach(Gtk.Label(label=tr('Браузер'),xalign=0),0,12,1,1)
+        grid.attach(browser_select,1,12,1,1)
+        browser_hint=Gtk.Label(xalign=0,wrap=True)
+        grid.attach(browser_hint,1,13,1,1)
+        def browser_changed(*_):
+            wolf=browser_keys[browser_select.get_selected()]=='librewolf'
+            browser_hint.set_text(tr('LibreWolf требует отдельной установки в Private Flatpak. RFP может показывать UTC и en-US сайтам.') if wolf else '')
+        browser_select.connect('notify::selected',browser_changed)
+        browser_changed()
         def http3_availability(*_):
             idx=upstream.get_selected()
             allowed=(mode_select.get_selected()==1 and udp.get_active()
@@ -667,7 +681,10 @@ class Manager(Gtk.Application):
                 requested=mode if mode!=previous or mode=='tun' else None
                 if http3.get_active() and (mode!='tun' or not udp.get_active()):
                     raise ValueError('HTTP/3 requires TUN with UDP over TCP v2')
-                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested,udp_mode='uot-v2' if udp.get_active() else 'off',http3=http3.get_active())
+                browser=browser_keys[browser_select.get_selected()]
+                if browser=='librewolf' and not supports_browsers(manager_shell.read_json(b,'ping')):
+                    raise ValueError('Controller does not support LibreWolf browser contract 1')
+                args = b.create_args(*values, gateway.get_value_as_int(), ids[idx-1], dns_values[dns_select.get_selected()], ('dual','ipv4')[ip_select.get_selected()], audio.get_active(),network_mode=requested,udp_mode='uot-v2' if udp.get_active() else 'off',http3=http3.get_active(),browser=None if existing else browser)
                 if values[1] not in available_timezones():
                     raise ValueError(tr('Неизвестный часовой пояс'))
             except (ValueError, IndexError, OSError, subprocess.SubprocessError) as exc:
@@ -679,7 +696,7 @@ class Manager(Gtk.Application):
             self.create_button.set_sensitive(False)
             self.message.set_text(tr('Создание профиля…'))
             def create():
-                result = b.run(args, timeout=30)
+                result = b.run(args, timeout=60)
                 if result.returncode:
                     raise ValueError(result.stderr.strip() or result.stdout.strip())
                 return result.stdout.strip()

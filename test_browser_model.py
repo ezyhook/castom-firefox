@@ -125,6 +125,24 @@ class PrivateBrowser(unittest.TestCase):
             private.verify(self.store,{},browser='librewolf')
         self.mock.assert_not_called()
 
+    def test_managed_launch_injects_only_the_selected_ref(self):
+        self.put(browser_spec('librewolf').ref)
+        with patch.object(private,'store_env',return_value=(self.store,self.env)), \
+             patch.object(private.os,'execve') as execute:
+            private.main(['run-browser','librewolf','--user','--command=sh','--','-c','fixture'])
+        execute.assert_called_once_with('/usr/bin/flatpak',
+            ['/usr/bin/flatpak','run','--user','--command=sh',browser_spec('librewolf').ref,'-c','fixture'],self.env)
+
+    def test_managed_launch_missing_package_or_invalid_options_never_executes(self):
+        self.put(browser_spec().ref)
+        with patch.object(private,'store_env',return_value=(self.store,self.env)), \
+             patch.object(private.os,'execve') as execute:
+            with self.assertRaisesRegex(ValueError,'deployment missing'):
+                private.main(['run-browser','librewolf','--user','--'])
+            with self.assertRaisesRegex(ValueError,'Only private'):
+                private.main(['run-browser','librewolf','--user','--system','--'])
+            execute.assert_not_called()
+
     def test_verification_cli_does_not_launch(self):
         self.put(browser_spec('librewolf').ref)
         with patch.object(private,'store_env',return_value=(self.store,self.env)), \

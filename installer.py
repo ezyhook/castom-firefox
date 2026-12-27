@@ -420,7 +420,7 @@ def main():
                 rc2.idle(project)
                 release_lifecycle.inspect(project,current=True)
                 fresh_flatpak.install(project,browser='librewolf')
-                print('PASS: independent LibreWolf prepared; managed profiles are not enabled yet')
+                print('PASS: independent LibreWolf prepared; select LibreWolf when creating a new profile')
             return
         if a.action=='flatpak':
             import fresh_flatpak

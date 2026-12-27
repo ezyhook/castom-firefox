@@ -11,15 +11,17 @@ import updates as u
 from project_paths import ActivePaths
 from update_guard import guard
 
-COMPONENTS=('firefox','singbox','flatpak')
+from browser_model import BROWSERS, browser_spec
+
+COMPONENTS=('firefox','librewolf','singbox','flatpak')
 
 def version(text):
     m=re.search(r'^\s*Version:\s*(.+)$',text,re.M)
     return m.group(1).strip() if m else tr('не указана')
 
-def previous_firefox(f):
+def previous_firefox(f, browser='firefox'):
     try:
-        old=json.loads((ActivePaths(u.PROJECT).directory('update-stage')/u.ROLLBACK_RECORD).read_text())
+        old=u.read_browser_rollback(browser,f)
         if isinstance(old,dict) and old.get('installation')=='castom-firefox-private' and old['ref']==f['ref'] and old['origin']==f['origin'] and u.HEX.fullmatch(old['commit']):
             return old['commit']
     except (OSError,ValueError,TypeError,KeyError):pass
@@ -35,9 +37,12 @@ def newer(current,available):
 
 def component_info(kind,online=False):
     u.need(kind in COMPONENTS,tr('Неизвестный компонент'))
-    if kind=='firefox':
-        f=u.info(); prev=previous_firefox(f)
-        installed=version(u.command('/usr/bin/flatpak','info','--user',u.APP_REF))
+    if kind in BROWSERS:
+        if kind=='librewolf' and kind not in u.installed_browsers():
+            return dict(rows={'Установленная версия':tr('не установлен')},
+                        update=False,rollback=False,checked=False,ready=False)
+        f=u.browser_info(kind); prev=previous_firefox(f,kind)
+        installed=version(u.command('/usr/bin/flatpak','info','--user',f['ref']))
         rows={'Установленная версия':installed,'Commit':f['commit'],'Runtime':f['runtime'],'Предыдущий commit':prev or tr('нет')}
         d=dict(rows=rows,update=False,rollback=bool(prev and prev!=f['commit']),checked=online)
         if online:
@@ -61,15 +66,20 @@ def component_info(kind,online=False):
         if online and ready:
             a=u.latest();rows['Доступная версия']=a['version'];d['update']=newer(current,a['version']);d['target']=a['version']
         return d
-    f=u.info(); ref='runtime/'+f['runtime']
-    origin=u.command('/usr/bin/flatpak','info','--user','--show-origin',ref)
-    u.need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',origin),tr('Некорректный remote'))
-    commit=u.command('/usr/bin/flatpak','info','--user','--show-commit',ref)
-    u.need(u.HEX.fullmatch(commit),tr('Некорректный runtime commit'))
-    rows={'Runtime Firefox':f['runtime'],'Commit':commit,'Источник':origin}
-    d=dict(rows=rows,update=False,rollback=False,checked=online)
-    if online:
-        remote=remote_commit(origin,ref);rows['Доступный commit']=remote;d['update']=remote!=commit
+    refs=u.runtime_refs()
+    u.need(refs,'No private browser runtimes')
+    rows={}; available=False
+    for ref in refs:
+        origin=u.command('/usr/bin/flatpak','info','--user','--show-origin',ref)
+        u.need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',origin),tr('Некорректный remote'))
+        commit=u.command('/usr/bin/flatpak','info','--user','--show-commit',ref)
+        u.need(u.HEX.fullmatch(commit),tr('Некорректный runtime commit'))
+        rows[ref]=commit+' · '+origin
+        if online:
+            remote=remote_commit(origin,ref)
+            rows[ref+' (remote)']=remote
+            available=available or remote!=commit
+    d=dict(rows=rows,update=available,rollback=False,checked=online)
     return d
 
 def check(kind,online=False):
@@ -79,14 +89,14 @@ def profiles():
     from backend import valid_name
     return sorted(p.parent.name for p in ActivePaths(u.PROJECT).directory('profiles').glob('*/config.json') if valid_name(p.parent.name))
 
-def backup_path():
-    return ActivePaths(u.PROJECT).directory('backups')/('before-firefox-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.cfbackup')
+def backup_path(browser='firefox'):
+    return ActivePaths(u.PROJECT).directory('backups')/('before-'+browser_spec(browser).key+'-'+datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]+'.cfbackup')
 
-def backup_update(path,password):
+def backup_update(path,password,browser='firefox'):
     sys.path.insert(0,str(u.PROJECT/'app/storage'))
     import backup
     backup.password_bytes(password)
-    result=backup.backup_then_update(path,password)
+    result=backup.backup_then_update(path,password,browser)
     return tr('Проверенная резервная копия: ')+str(path)+"\n"+str(result)
 
 def terminal_prefix():
@@ -179,15 +189,19 @@ def singbox_rollback():
         u.need(digest(active)==old and digest(previous)==current,tr('Откат не подтверждён'))
         return tr('PASS: предыдущий sing-box восстановлен.')
 
-def flatpak_action(action):
+def flatpak_action(action,browser='firefox'):
     with u.operation(),guard(exclusive=True):
         if action=='cleanup':
             u.all_idle(flatpak=True,all_apps=True)
             # Native Flatpak transaction displays proposed removals and prompts before deleting.
+            before=u.installed_browsers()
+            for key in before: u.browser_info(key)
             terminal(u.flatpak_args('uninstall','--user','--unused'))
+            u.need(u.installed_browsers()==before,'Installed browser set changed during cleanup')
+            for key in before: u.browser_info(key)
             return tr('Диалог очистки Flatpak завершён. Проверь список компонентов; операция могла быть отменена.')
         u.need(action in ('runtime','rollback'),tr('Неизвестная операция Flatpak'))
-        return u.flatpak_update(action)
+        return u.flatpak_update(action,browser=browser)
 
 def runtimes():
     with u.operation():return u.command('/usr/bin/flatpak','list','--user','--runtime','--columns=application,arch,branch,version,size')
@@ -196,6 +210,8 @@ def allowed(kind,data,profile=None):
     if not data:return False,False,tr('Сначала получи состояние компонента.')
     ok=bool(data.get('checked') and data.get('update'))
     reason=tr('Обновление доступно.') if ok else tr('Обновления не требуются.') if data.get('checked') else tr('Проверь наличие обновлений.')
+    if kind=='librewolf' and data.get('ready') is False:
+        return False,False,tr('LibreWolf требует отдельной установки в Private Flatpak.')
     if kind=='singbox' and not data.get('ready'):ok=False;reason=tr('Нужны выделенный sing-box и доступный системный контроллер.')
     elif kind=='singbox' and ok and ActivePaths(u.PROJECT).version==1 and not profile:ok=False;reason=tr('Выбери профиль для защищённого теста.')
     elif kind=='singbox' and ok and data.get('proxy_configured') is False:ok=False;reason=tr('Сначала добавь прокси для защищённого теста обновления.')

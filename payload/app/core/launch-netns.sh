@@ -9,7 +9,7 @@ NETWORK_MODE="${CASTOM_NETWORK_MODE:-socks}"
 case "$NETWORK_MODE" in socks|tun) ;; *) echo "ERROR: invalid network mode"; exit 1 ;; esac
 
 if [[ "$EUID" -eq 0 ]]; then
-    echo "ERROR: Firefox must not run as root"
+    echo "ERROR: browser must not run as root"
     exit 1
 fi
 
@@ -24,10 +24,16 @@ fi
 echo "PASS: launcher entered the expected NetNS"
 echo "EXPECTED_NETNS=$EXPECTED_NETNS"
 
-APP="org.mozilla.firefox"
+BROWSER="${CASTOM_BROWSER:-firefox}"
+case "$BROWSER" in
+    firefox) APP=org.mozilla.firefox; BROWSER_COMMAND=firefox ;;
+    librewolf) APP=io.gitlab.librewolf-community; BROWSER_COMMAND=librewolf ;;
+    *) echo "ERROR: unsupported browser"; exit 1 ;;
+esac
+APP_REF="app/$APP/x86_64/stable"
 # shellcheck source=/dev/null
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh" "${1:?Missing profile name}"
-FIREFOX_PROFILE="$PROFILE_HOME/firefox"
+BROWSER_PROFILE="$PROFILE_HOME/$BROWSER"
 
 
 mkdir -p \
@@ -36,12 +42,12 @@ mkdir -p \
     "$PROFILE_HOME/.local/share" \
     "$PROFILE_HOME/.local/state" \
     "$PROFILE_HOME/Downloads" \
-    "$FIREFOX_PROFILE"
+    "$BROWSER_PROFILE"
 
 echo "========== PREFLIGHT =========="
 echo "APP=$APP"
 echo "PROFILE_HOME=$PROFILE_HOME"
-echo "FIREFOX_PROFILE=$FIREFOX_PROFILE"
+echo "BROWSER_PROFILE=$BROWSER_PROFILE"
 echo "TIMEZONE=$TIMEZONE"
 echo "LOCALE=$LOCALE"
 echo "HOST_NETNS=$HOST_NETNS"
@@ -79,16 +85,16 @@ case "$AUDIO_PERMISSION" in
         ;;
 esac
 
-echo "========== FIREFOX CONFIGURATION =========="
+echo "========== BROWSER CONFIGURATION =========="
 
 python3 "$CORE_DIR/profile.py" prefs "$PROFILE_NAME"
 
-echo "========== START FIREFOX =========="
+echo "========== START BROWSER =========="
 
 PRIVATE_STORE="$(/usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" store-path)"
 # Variables in the inner shell expand inside Flatpak.
 # shellcheck disable=SC2016
-exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
+exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run-browser "$BROWSER" --user \
     --sandbox \
     --share=network \
     --unshare=ipc \
@@ -98,6 +104,8 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --nosocket=fallback-x11 \
     --nosocket=system-bus \
     --nosocket=session-bus \
+    --nosocket=pcsc \
+    --nosocket=cups \
     --socket=wayland \
     "$AUDIO_SOCKET" \
     --device=dri \
@@ -119,10 +127,13 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
     --env=PROBE_HOST_NETNS="$HOST_NETNS" \
     --env=PROBE_AUDIO_PERMISSION="$AUDIO_PERMISSION" \
     --env=PROBE_NETWORK_MODE="$NETWORK_MODE" \
-    --env=FIREFOX_PROFILE="$FIREFOX_PROFILE" \
+    --env=PROBE_APP="$APP" \
+    --env=PROBE_APP_REF="$APP_REF" \
+    --env=PROBE_BROWSER_COMMAND="$BROWSER_COMMAND" \
+    --env=BROWSER_PROFILE="$BROWSER_PROFILE" \
     --cwd="$PROFILE_HOME" \
     --command=sh \
-    "app/org.mozilla.firefox/x86_64/stable" -c '
+    -- -c '
         set -eu
 
         echo "========== SANDBOX PREFLIGHT =========="
@@ -158,17 +169,24 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
 
         echo "PASS: exact network interfaces for $PROBE_NETWORK_MODE"
 
+        APP_ID=$(awk '\''/^\[Application\]$/ { app=1; next }
+            /^\[/ { app=0 }
+            app && /^name=/ { sub(/^name=/,""); print }
+        '\'' /.flatpak-info)
+        if [ "$APP_ID" != "$PROBE_APP" ]; then
+            echo "ERROR: wrong Flatpak app"; exit 1
+        fi
         APP_PATH=$(sed -n "s/^app-path=//p" /.flatpak-info)
         RUNTIME_PATH=$(sed -n "s/^runtime-path=//p" /.flatpak-info)
         case "$APP_PATH" in
-            "$PROBE_PRIVATE_STORE"/app/org.mozilla.firefox/x86_64/stable/*/files) ;;
-            *) echo "ERROR: unexpected Firefox deployment"; exit 1 ;;
+            "$PROBE_PRIVATE_STORE"/"$PROBE_APP_REF"/*/files) ;;
+            *) echo "ERROR: unexpected browser deployment"; exit 1 ;;
         esac
         case "$RUNTIME_PATH" in
             "$PROBE_PRIVATE_STORE"/runtime/*/x86_64/*/*/files) ;;
             *) echo "ERROR: unexpected runtime deployment"; exit 1 ;;
         esac
-        echo "PASS: independent Firefox and runtime"
+        echo "PASS: independent browser and runtime"
 
         echo "========== IPV4 ROUTES =========="
         cat /proc/net/route
@@ -209,9 +227,17 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
         export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/bus
         export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/system_bus
 
+        if [ "$BROWSER_PROFILE" != "$HOME/$PROBE_BROWSER_COMMAND" ] ||
+           [ "$XDG_CONFIG_HOME" != "$HOME/.config" ] ||
+           [ "$XDG_CACHE_HOME" != "$HOME/.cache" ] ||
+           [ "$XDG_DATA_HOME" != "$HOME/.local/share" ] ||
+           [ "$XDG_STATE_HOME" != "$HOME/.local/state" ]; then
+            echo "ERROR: browser HOME or XDG directory mismatch"
+            exit 1
+        fi
         echo "HOME=$HOME"
         echo "XDG_CACHE_HOME=$XDG_CACHE_HOME"
-        echo "FIREFOX_PROFILE=$FIREFOX_PROFILE"
+        echo "BROWSER_PROFILE=$BROWSER_PROFILE"
 
         date "+%Y-%m-%d %H:%M:%S %Z %z"
         locale charmap
@@ -225,11 +251,15 @@ exec /usr/bin/python3 -I "$CORE_DIR/private-flatpak.py" run --user \
         fi
         echo "PASS: requested Flatpak locale available"
 
-        echo "========== FIREFOX EXEC =========="
+        echo "========== BROWSER EXEC =========="
 
-        exec firefox \
+        case "$PROBE_APP:$PROBE_BROWSER_COMMAND" in
+            org.mozilla.firefox:firefox|io.gitlab.librewolf-community:librewolf) ;;
+            *) echo "ERROR: wrong browser command"; exit 1 ;;
+        esac
+        exec "/app/bin/$PROBE_BROWSER_COMMAND" \
             --no-remote \
             --new-instance \
-            --profile "$FIREFOX_PROFILE" \
+            --profile "$BROWSER_PROFILE" \
             about:blank
     '

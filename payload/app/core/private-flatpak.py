@@ -66,6 +66,18 @@ def main(args):
         verify(store,env,browser=spec.key)
         print('PASS: independent '+spec.title+' and runtime')
         return
+    if args and args[0]=='run-browser':
+        need(len(args)>3 and '--' in args[2:], 'Invalid managed browser launch')
+        spec=browser_spec(args[1])
+        boundary=args.index('--',2)
+        options=args[2:boundary]
+        need('--user' in options and all(opt.startswith('--') and opt!='--system'
+             and not opt.startswith('--installation') for opt in options),
+             'Only private user installation is supported')
+        store,env=store_env()
+        verify(store,env,browser=spec.key)
+        os.execve(FLATPAK,[FLATPAK,'run',*options,spec.ref,*args[boundary+1:]],env)
+        return
     need(args and args[0] in ('info','list','remote-info','run','update','uninstall'),'Unexpected private Flatpak command')
     need('--user' in args and not any(a=='--system' or a.startswith('--installation') for a in args),'Only private user installation is supported')
     store,env=store_env()

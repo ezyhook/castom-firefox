@@ -8,6 +8,7 @@ BACKEND=PROJECT/'app/core'
 sys.path.insert(0,str(BACKEND))
 from project_paths import ActivePaths, LEGACY_BINARY, LEGACY_CONTROLLER_LIB
 import offline_sandbox
+from browser_model import BROWSERS, browser_spec
 BIN=LEGACY_BINARY
 ADMIN=str(LEGACY_CONTROLLER_LIB/'admin.py')
 RUNTIME=Path('/var/cache/castom-firefoxd')  # Verified executable cache, not session state
@@ -15,6 +16,27 @@ APP='org.mozilla.firefox'
 APP_REF='app/org.mozilla.firefox/x86_64/stable'
 PRIVATE_FLATPAK=BACKEND/'private-flatpak.py'
 ROLLBACK_RECORD='firefox-private-previous.json'
+
+
+def rollback_record(browser):
+    return browser_spec(browser).key+'-private-previous.json'
+
+
+def installed_browsers():
+    # The private wrapper verifies the mandatory Firefox deployment first.
+    refs={row.strip().removeprefix('app/') for row in
+          command('/usr/bin/flatpak','list','--user','--app','--columns=ref').splitlines()}
+    return [key for key, spec in BROWSERS.items() if spec.ref.removeprefix('app/') in refs]
+
+
+def browser_info(browser):
+    return info() if browser=='firefox' else info(browser)
+
+
+def runtime_refs():
+    return sorted({'runtime/'+browser_info(browser)['runtime']
+                   for browser in installed_browsers()})
+
 
 def flatpak_args(*args):
     return ['/usr/bin/python3','-I',str(PRIVATE_FLATPAK),*map(str,args)]
@@ -425,12 +447,16 @@ def trial(name=None):
         with candidate.open('rb') as f:suffix=' '+hashlib.file_digest(f,'sha256').hexdigest()
     return str(result)+'\nTo activate:\nsudo /usr/bin/python3 -I -B '+admin+' activate'+suffix
 
-def info():
-    def fp(opt): return command('/usr/bin/flatpak','info','--user',opt,APP_REF)
-    ref=fp('--show-ref'); need(ref=='app/org.mozilla.firefox/x86_64/stable','Unexpected Firefox ref')
+def info(browser='firefox'):
+    spec=browser_spec(browser)
+    if browser!='firefox':
+        command('/usr/bin/python3','-I',PRIVATE_FLATPAK,'verify-browser',spec.key)
+    def fp(opt): return command('/usr/bin/flatpak','info','--user',opt,spec.ref)
+    ref=fp('--show-ref'); need(ref==spec.ref,'Unexpected browser ref')
     commit=fp('--show-commit'); need(HEX.fullmatch(commit),'Invalid installed commit')
     runtime=fp('--show-runtime'); need(re.fullmatch(r'(?:runtime/)?[A-Za-z0-9._-]+/x86_64/[A-Za-z0-9._-]+',runtime),'Invalid runtime')
     origin=fp('--show-origin'); need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',origin),'Unexpected remote name')
+    need(browser=='firefox' or origin=='flathub','Unexpected LibreWolf origin')
     return dict(ref=ref,commit=commit,runtime=runtime.removeprefix('runtime/'),origin=origin,installation='castom-firefox-private')
 
 def status():
@@ -442,11 +468,19 @@ def check_data():
     f=info(); remote=command('/usr/bin/flatpak','remote-info','--user','--show-commit',f['origin'],f['ref'],timeout=90)
     need(HEX.fullmatch(remote),'Invalid remote commit');a=latest();require_update_controller();current=sb_version(singbox_paths()[0])
     newer=VERSION.fullmatch(current) is not None and tuple(map(int,a['version'].split('.')))>tuple(map(int,current.split('.')))
-    return {'firefox_update':remote!=f['commit'],'singbox_update':newer,'installed_commit':f['commit'],'remote_commit':remote,'installed_singbox':current,'latest_singbox':a['version'],'archive_sha256':a['sha256']}
+    result={'firefox_update':remote!=f['commit'],'singbox_update':newer,'installed_commit':f['commit'],'remote_commit':remote,'installed_singbox':current,'latest_singbox':a['version'],'archive_sha256':a['sha256']}
+    if 'librewolf' in installed_browsers():
+        wolf=info('librewolf')
+        digest=command('/usr/bin/flatpak','remote-info','--user','--show-commit',
+                       wolf['origin'],wolf['ref'],timeout=90)
+        need(HEX.fullmatch(digest),'Invalid LibreWolf remote commit')
+        result.update(librewolf_update=digest!=wolf['commit'],
+                      installed_librewolf_commit=wolf['commit'],remote_librewolf_commit=digest)
+    return result
 
 def check():
     x=check_data()
-    return 'Firefox: '+('different remote commit available' if x['firefox_update'] else 'up to date')+'\nInstalled: '+x['installed_commit']+'\nRemote: '+x['remote_commit']+'\nInstalled sing-box: '+x['installed_singbox']+'\nLatest stable sing-box: '+x['latest_singbox']+'\nArchive SHA256: '+x['archive_sha256']
+    return ('LibreWolf: '+('different remote commit available' if x['librewolf_update'] else 'up to date')+'\n' if 'librewolf_update' in x else '')+'Firefox: '+('different remote commit available' if x['firefox_update'] else 'up to date')+'\nInstalled: '+x['installed_commit']+'\nRemote: '+x['remote_commit']+'\nInstalled sing-box: '+x['installed_singbox']+'\nLatest stable sing-box: '+x['latest_singbox']+'\nArchive SHA256: '+x['archive_sha256']
 
 def preferences_path():
     return ActivePaths(PROJECT).setting('update-preferences.json')
@@ -462,17 +496,37 @@ def set_auto(value):
     need(not p.is_symlink() and p.parent.resolve()==p.parent,'Unsafe preferences path')
     atomic(p,json.dumps({'auto_check':bool(value)}).encode())
 
-def flatpak_update(kind):
-    all_idle(flatpak=True,all_apps=kind=='cleanup'); f=info(); p=stage_dir()
-    if kind=='firefox':
+def read_browser_rollback(browser,current):
+    path=stage_dir()/rollback_record(browser)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        st=os.fstat(stream.fileno())
+        need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1
+             and not st.st_mode&0o077 and st.st_size<=4096,'Unsafe browser rollback record')
+        old=json.loads(stream.read(4097))
+    need(type(old) is dict and old.get('installation')=='castom-firefox-private'
+         and old.get('ref')==browser_spec(browser).ref==current['ref']
+         and old.get('origin')==current['origin'] and isinstance(old.get('commit'),str)
+         and HEX.fullmatch(old['commit']),'Invalid browser rollback record')
+    return old
+
+
+def flatpak_update(kind, *, browser='firefox'):
+    all_idle(flatpak=True,all_apps=kind=='cleanup')
+    if kind in BROWSERS:
+        browser=kind
+    spec=browser_spec(browser)
+    p=stage_dir()
+    if kind in BROWSERS:
+        f=browser_info(browser)
         remote=command('/usr/bin/flatpak','remote-info','--user','--show-commit',f['origin'],f['ref'],timeout=90)
         need(HEX.fullmatch(remote),'Invalid remote commit')
-        if remote==f['commit']: return 'Firefox is already up to date; previous rollback record preserved'
+        if remote==f['commit']: return spec.title+' is already up to date; previous rollback record preserved'
         # Publish the current commit before the Flatpak transaction. If the
         # process crashes after deployment changes, this remains a usable
         # rollback target. Do not lose an older successful rollback if the
         # transaction fails without changing the installed Firefox.
-        record=p/ROLLBACK_RECORD
+        record=p/rollback_record(browser)
         previous_record=None
         if os.path.lexists(record):
             fd=os.open(record,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -480,21 +534,21 @@ def flatpak_update(kind):
                 st=os.fstat(stream.fileno())
                 need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
                      and not st.st_mode&0o077 and st.st_nlink==1
-                     and st.st_size<=4096,'Unsafe Firefox rollback record')
+                     and st.st_size<=4096,'Unsafe browser rollback record')
                 previous_record=stream.read(4097)
         atomic(record,json.dumps(f).encode())
         observed=None
         try:
             output=command('/usr/bin/flatpak','update','--user','-y',f['ref'],timeout=1800)
-            observed=info()
+            observed=browser_info(browser)
             need(observed['commit']==remote and observed['ref']==f['ref']
                  and observed['origin']==f['origin'],
-                 'Firefox commit after update differs from expected remote; rollback is retained')
+                 'Browser commit after update differs from expected remote; rollback is retained')
         except Exception:
             # A nonzero Flatpak exit may still leave a changed deployment.
             # Keep the new rollback target if state cannot be confirmed.
             if observed is None:
-                try: observed=info()
+                try: observed=browser_info(browser)
                 except Exception: observed=None
             if (observed is not None and observed['commit']==f['commit']
                     and observed['ref']==f['ref'] and observed['origin']==f['origin']):
@@ -502,7 +556,12 @@ def flatpak_update(kind):
                 else:atomic(record,previous_record)
             raise
         return output
-    if kind=='runtime': return command('/usr/bin/flatpak','update','--user','-y','runtime/'+f['runtime'],timeout=1800)
+    if kind=='runtime':
+        refs=runtime_refs()
+        need(refs,'No private browser runtimes')
+        output=command('/usr/bin/flatpak','update','--user','-y',*refs,timeout=1800)
+        for key in installed_browsers(): browser_info(key)
+        return output
     if kind=='cleanup':
         need(sys.stdin.isatty() and sys.stdout.isatty(),'Interactive terminal required for Flatpak cleanup; use the GUI or run from a terminal')
         # Do not silently remove unused components. Let Flatpak show and confirm its transaction.
@@ -510,12 +569,17 @@ def flatpak_update(kind):
         need(r.returncode==0,'Flatpak cleanup cancelled or failed')
         return 'Flatpak cleanup dialog finished; inspect the installed runtime list'
     if kind=='rollback':
-        old=json.loads((p/ROLLBACK_RECORD).read_text()); need(isinstance(old,dict) and old.get('installation')=='castom-firefox-private' and old['ref']==f['ref'] and old['origin']==f['origin'] and HEX.fullmatch(old['commit']),'Invalid rollback record')
-        return command('/usr/bin/flatpak','update','--user','-y','--commit='+old['commit'],f['ref'],timeout=1800)
+        f=browser_info(browser)
+        old=read_browser_rollback(browser,f)
+        output=command('/usr/bin/flatpak','update','--user','-y','--commit='+old['commit'],f['ref'],timeout=1800)
+        restored=browser_info(browser)
+        need(restored['commit']==old['commit'] and restored['ref']==f['ref']
+             and restored['origin']==f['origin'],'Browser rollback not confirmed')
+        return output
     raise ValueError('Unknown Flatpak operation')
 
 def main():
-    os.umask(0o077); need(os.getuid()!=0,'Run as normal user'); p=argparse.ArgumentParser(); p.add_argument('action',choices=['status','check','auto-check','prepare','trial','firefox','runtime','runtimes','cleanup','rollback']); p.add_argument('profile',nargs='?'); a=p.parse_args()
+    os.umask(0o077); need(os.getuid()!=0,'Run as normal user'); p=argparse.ArgumentParser(); p.add_argument('action',choices=['status','check','auto-check','prepare','trial','firefox','librewolf','runtime','runtimes','cleanup','rollback','rollback-librewolf']); p.add_argument('profile',nargs='?'); a=p.parse_args()
     with operation():
         if a.action=='status': out=status()
         elif a.action=='check': out=check()
@@ -527,11 +591,11 @@ def main():
             with guard(exclusive=True):
                 out=prepare() if a.action=='prepare' else trial(a.profile)
         elif a.action=='runtimes': out=command('/usr/bin/flatpak','list','--user','--runtime','--columns=application,arch,branch,version,size')
-        elif a.action=='firefox':
-            raise ValueError('Use app/storage/backup.py backup-update ARCHIVE.cfbackup to create a verified backup before updating Firefox')
+        elif a.action in BROWSERS:
+            raise ValueError('Use app/storage/backup.py backup-update ARCHIVE.cfbackup --browser '+a.action+' to create a verified backup before updating')
         else:
             from update_guard import guard
-            with guard(exclusive=True): out=flatpak_update(a.action)
+            with guard(exclusive=True): out=flatpak_update('rollback',browser='librewolf') if a.action=='rollback-librewolf' else flatpak_update(a.action)
     print(out)
 
 if __name__=='__main__':

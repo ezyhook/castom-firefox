@@ -61,12 +61,12 @@ def clone(original,name,downloads=True):
         stage=Path(tempfile.mkdtemp(prefix='.cf-clone-',dir=base))
         try:
             target=stage/'new';target.mkdir(mode=0o700)
-            b.owned(source/'home',stat.S_ISDIR);b.owned(source/'home/firefox',stat.S_ISDIR)
+            b.owned(source/'home',stat.S_ISDIR);b.owned(source/b.m.files_for(c)[2].rsplit('/',1)[0],stat.S_ISDIR)
             copy_tree(source/'home',target/'home',b.WIRE_PROFILES+'/'+original+'/home',downloads,[0,0])
             for sub in ('Downloads','.cache','.config','.local/share','.local/state'):
                 (target/'home'/sub).mkdir(mode=0o700,parents=True,exist_ok=True)
             b.m.atomic(target/'config.json',b.m.encoded(c));b.m.atomic(target/'sing-box-dns.json',b.m.encoded(model.gateway(c)))
-            b.m.atomic(target/'home/firefox/user.js',model.preferences(c,final/'home').encode())
+            b.m.atomic(target/b.m.files_for(c)[2],model.preferences(c,final/'home').encode())
             b.sync_tree(target);b.rename2(target,final,1);b.m.syncdir(final.parent)
         finally:shutil.rmtree(stage)
     return dict(name=name,port=c['gateway_port'],proxy=proxy,path=str(final))

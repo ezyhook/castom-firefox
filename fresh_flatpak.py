@@ -20,8 +20,8 @@ def need(ok, message):
 def install(project, *, browser='firefox'):
     """Prepare a fixed browser package; never fall back to another installation.
 
-    Firefox is mandatory. Optional preparation is deliberately separate from
-    profile selection and launch until the complete browser contract is ready.
+    Firefox is mandatory. Optional preparation is deliberately separate from profile selection
+    and launch. The managed launcher verifies the selected deployment again.
     """
     need(type(browser) is str and browser in ('firefox', 'librewolf'),
          'Unsupported browser type')

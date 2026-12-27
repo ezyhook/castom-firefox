@@ -5,6 +5,7 @@ import errno
 import fcntl
 import hashlib
 import contextlib
+import configparser
 from collections import namedtuple
 import importlib.util
 import ipaddress
@@ -71,6 +72,21 @@ BASE_NETWORK = ('dns', 'relay-host', 'relay-netns')
 PARTS = BASE_NETWORK + ('tun', 'browser')
 NETWORK_CONTRACT = 1
 UDP_CONTRACT = 1
+BROWSER_CONTRACT = 1
+# This root-owned allowlist is intentionally independent of the client module.
+# Never import or execute a user-owned browser model with root privileges.
+BROWSER_TYPES = {
+    'firefox': ('Firefox', 'org.mozilla.firefox',
+                ('lib/firefox/firefox', 'lib/firefox/firefox-bin')),
+    'librewolf': ('LibreWolf', 'io.gitlab.librewolf-community',
+                  ('lib/librewolf/librewolf', 'lib/librewolf/librewolf-bin')),
+}
+
+
+def browser_type(value):
+    require(type(value) is str and value in BROWSER_TYPES, 'Invalid browser type')
+    return BROWSER_TYPES[value]
+
 # UDP is numeric public IPv4 only. DNS is handled by the protected DoH
 # route; multicast, local, benchmark and special-purpose ranges are denied.
 UDP_DENIED_CIDRS = [
@@ -190,6 +206,10 @@ def validate(req):
     keys = {'op', 'name'}
     if op in ('start','probe-update'):
         keys |= {'endpoint', 'gateway', 'wayland','dns','ip_mode'}
+        if 'browser' in req:
+            require(op=='start', 'Browser selection is not allowed in an update probe')
+            browser_type(req['browser'])
+            keys.add('browser')
         if 'network_mode' in req:
             require(op=='start' and req['network_mode']=='tun', 'Invalid network mode extension')
             keys.add('network_mode')
@@ -455,37 +475,95 @@ def external_ip(name, uid, gid, required=False):
         return None
 
 
-def firefox_process(name, owner, expected_namespace):
-    """Observe an owner-owned Firefox process in this exact network namespace."""
-    for pid in pids(name):
-        proc=Path('/proc')/str(pid)
+def process_uid_namespace(proc, owner, expected_namespace):
+    fields=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
+    uids=list(map(int,fields['Uid'].split()))
+    return (len(uids)==4 and set(uids)=={owner}
+            and os.readlink(proc/'ns/net')==expected_namespace)
+
+
+def browser_deployment(proc, project, browser):
+    """Match the actual executable to the selected private Flatpak deployment.
+
+    This is an observation of normal-user processes, not executable trust:
+    the owner's Flatpak tree is writable by that owner. Never execute it as
+    root. Bound metadata reads, refuse symlinks/special files, and use only
+    fixed app identities and executable paths for the subsequent stat checks.
+    """
+    _, app, executables = browser_type(browser)
+    fd=os.open(proc/'root/.flatpak-info', os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,'rb') as handle:
+        info=os.fstat(handle.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size<=65536, 'Invalid Flatpak metadata')
+        raw=handle.read(65537)
+        require(len(raw)<=65536, 'Oversized Flatpak metadata')
+    metadata=configparser.ConfigParser(interpolation=None)
+    metadata.read_string(raw.decode('utf-8'))
+    require(metadata['Application']['name']==app, 'Unexpected Flatpak application')
+    deployed=Path(metadata['Instance']['app-path'])
+    prefix=project/'data/flatpak/app'/app/'x86_64/stable'
+    require(deployed.name=='files' and deployed.parent.parent==prefix
+            and re.fullmatch(r'[0-9a-f]{64}',deployed.parent.name)
+            and deployed.resolve()==deployed and deployed.is_dir(),
+            'Unexpected Flatpak deployment')
+    live=os.stat(proc/'exe')
+    require(stat.S_ISREG(live.st_mode), 'Unexpected browser executable')
+    for rel in executables:
+        path=deployed/rel
         try:
-            fields=dict(line.split(':',1) for line in (proc/'status').read_text().splitlines() if ':' in line)
-            uids=list(map(int,fields['Uid'].split()))
-            if len(uids)!=4 or set(uids)!={owner}:continue
-            if os.readlink(proc/'ns/net')!=expected_namespace:continue
-            if Path(os.readlink(proc/'exe')).name in ('firefox','firefox-bin'):return pid
-        except (FileNotFoundError,ProcessLookupError,PermissionError,KeyError,ValueError):
+            actual=path.stat()
+        except FileNotFoundError:
+            continue
+        if (path.resolve()==path and stat.S_ISREG(actual.st_mode)
+                and (actual.st_dev,actual.st_ino)==(live.st_dev,live.st_ino)):
+            return True
+    return False
+
+
+def browser_process(name, owner, expected_namespace, project, browser):
+    """Observe the selected browser under the owner in the exact NetNS."""
+    browser_type(browser)
+    for pid in pids(name):
+        # Holding a proc directory fd prevents a reused PID from silently
+        # switching the set of /proc files that are being inspected.
+        try:
+            fd=os.open(Path('/proc')/str(pid),os.O_RDONLY|os.O_DIRECTORY|os.O_CLOEXEC)
+            try:
+                proc=Path('/proc/self/fd')/str(fd)
+                if (process_uid_namespace(proc,owner,expected_namespace)
+                        and browser_deployment(proc,project,browser)
+                        and process_uid_namespace(proc,owner,expected_namespace)):
+                    return pid
+            finally:
+                os.close(fd)
+        except (OSError, KeyError, ValueError, configparser.Error):
             continue
     return None
 
 
-def wait_browser(name, owner, expected_namespace, seconds=20):
+def wait_browser(name, owner, expected_namespace, project, browser, generation, seconds=20):
+    title=browser_type(browser)[0]
+    require(generation is not None, 'Missing browser launch generation')
     deadline=time.monotonic()+seconds
     while True:
+        require(unit_token(name)==generation, 'Browser launch generation changed')
         current=state(name,'browser')
         if current['ActiveState'] not in ('active','activating'):
             result=cmd('systemctl','show',unit(name,'browser'),'-p','Result','-p','ExecMainStatus',
                        check=False,timeout=5).stdout
             details=dict(line.split('=',1) for line in result.splitlines() if '=' in line)
-            raise ValueError('Firefox launcher exited before Firefox started '
+            raise ValueError(f'{title} launcher exited before {title} started '
                              f'(state={current["ActiveState"]}, result={details.get("Result","unknown")}, '
                              f'status={details.get("ExecMainStatus","unknown")}). Open the profile journal.')
         if current['ActiveState']=='active':
-            pid=firefox_process(name,owner,expected_namespace)
-            if pid is not None:return pid
+            pid=browser_process(name,owner,expected_namespace,project,browser)
+            if pid is not None:
+                require(unit_token(name)==generation and namespace_identity(name)==expected_namespace
+                        and state(name,'browser')['ActiveState']=='active',
+                        'Browser session changed during startup proof')
+                return pid
         if time.monotonic()>=deadline:
-            raise ValueError('Firefox process did not appear within the startup timeout. Open the profile journal.')
+            raise ValueError(f'{title} process did not appear within the startup timeout. Open the profile journal.')
         time.sleep(.15)
 
 
@@ -1605,6 +1683,9 @@ class Broker:
 
     def start(self, name, req, trial=False, disposable=False):
         started=tick=time.monotonic()
+        browser=req.get('browser','firefox')
+        title=browser_type(browser)[0]
+        require(not trial or 'browser' not in req, 'Browser selection is not allowed in an update probe')
         mode='tun' if trial else req.get('network_mode','socks')
         require(mode in ('socks','tun'),'Invalid network mode')
         udp=udp_policy(req.get('udp_mode','off'),mode,endpoint(req['endpoint'])['kind'])
@@ -1637,7 +1718,7 @@ class Broker:
         browser_started=False
         try:
             path.chmod(0o755)
-            begin_unit_token(name)
+            generation=begin_unit_token(name)
             target_ns = prepare_namespace(name,mode,path)
             pin, ids = pin_programs(name,ip_addr,port)
             relay = path / 'relay'
@@ -1705,17 +1786,20 @@ class Broker:
             env = {'HOME':self.home, 'USER':self.user, 'LOGNAME':self.user, 'LANG':'C.UTF-8', 'PATH':'/usr/local/bin:/usr/bin:/bin', 'XDG_RUNTIME_DIR':runtime,'XDG_SESSION_TYPE':'wayland','WAYLAND_DISPLAY':req['wayland'],'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus','CASTOM_HOST_NETNS':host_ns,'CASTOM_EXPECTED_NETNS':target_ns}
             env['CASTOM_NETWORK_MODE']=mode
             env['CASTOM_UDP_MODE']=udp
-            if mode=='tun':require(namespace_identity(name)==target_ns,'TUN namespace changed before browser launch')
+            env['CASTOM_BROWSER']=browser
+            require(namespace_identity(name)==target_ns,'Namespace changed before browser launch')
             # Do not set NoNewPrivileges or remove bounding capabilities here: retain the tested Flatpak launcher behavior.
             tick=time.monotonic()
             self.run_unit(name, 'browser', [netprop,'ExitType=cgroup'], self.browser_command(name), env=env, restricted=False)
             browser_started=True
-            wait_browser(name,self.uid,target_ns)
+            wait_browser(name,self.uid,target_ns,self.project,browser,generation)
+            session.update(browser=browser,browser_verified_at_start=True)
+            (path/'session.json').write_text(json.dumps(session))
             tick=startup_phase(name, 'browser-process', tick)
             if mode=='tun':self.verify_network(name,session)
             startup_phase(name, 'post-launch-audit', tick)
             startup_phase(name, 'total', started)
-            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\nFirefox process started.'
+            return 'PASS: all six BPF filters attached\n' + output + '\nEXTERNAL_IP=' + (ip or 'unavailable') + '\n'+title+' process started.'
         except BaseException as failure:
             # Keep marker if cleanup fails, so a later reap can retry.
             try:
@@ -1771,7 +1855,7 @@ class Broker:
         if op == 'ping':
             trust=json.loads(TRUST.read_text())
             require(trust['uid']==self.uid and trust['project']==str(self.project),'Runtime authorization mismatch')
-            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts),'network_contract':NETWORK_CONTRACT,'network_modes':['socks','tun'],'udp_contract':UDP_CONTRACT,'udp_modes':['off','uot-v2']}
+            return {'version':'5.5', 'uid':self.uid, 'updates':'runtime', 'storage_layout':2, 'project':str(self.project), 'active_sha256':trust['active'], 'previous_sha256':trust['previous'], 'gateway_security':'dynamic-uid-v2','performance':'batched-status-v1','gateway_audit':'cooperative-v1','relay_logging':'warning-v1','periodic_audit_counts':dict(self.audit_counts),'network_contract':NETWORK_CONTRACT,'network_modes':['socks','tun'],'udp_contract':UDP_CONTRACT,'udp_modes':['off','uot-v2'],'browser_contract':BROWSER_CONTRACT,'browsers':list(BROWSER_TYPES)}
         if op == 'probe-auto':
             with update_lock():
                 return self.automatic_probe(req)

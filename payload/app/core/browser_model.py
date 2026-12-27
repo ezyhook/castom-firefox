@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 
 DEFAULT_BROWSER = 'firefox'
+BROWSER_CONTRACT = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,3 +46,19 @@ def browser_from_config(config):
     if type(config) is not dict:
         raise ValueError('Invalid profile configuration')
     return browser_spec(config.get('browser', DEFAULT_BROWSER))
+
+
+def supports_browsers(ping):
+    return (type(ping) is dict and type(ping.get('browser_contract')) is int
+            and ping['browser_contract'] == BROWSER_CONTRACT
+            and ping.get('browsers') == list(BROWSERS))
+
+
+def start_fields(profile, ping):
+    """Old controllers can only start Firefox; never downgrade LibreWolf."""
+    spec = browser_from_config(profile)
+    if supports_browsers(ping):
+        return {'browser': spec.key}
+    if spec.key != DEFAULT_BROWSER:
+        raise ValueError('Controller does not support LibreWolf browser contract 1')
+    return {}

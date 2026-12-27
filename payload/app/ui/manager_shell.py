@@ -271,6 +271,7 @@ def installed_components(backend):
     fp=['/usr/bin/python3','-I',str(Path(__file__).resolve().parent.parent/'core/private-flatpak.py')]
     result={
         'firefox':query([*fp,'list','--user','--app','--columns=application,arch,branch,version'],r'^org\.mozilla\.firefox[ \t]+x86_64[ \t]+stable[ \t]+([^\s]+)[ \t]*$'),
+        'librewolf':query([*fp,'list','--user','--app','--columns=application,arch,branch,version'],r'^io\.gitlab\.librewolf-community[ \t]+x86_64[ \t]+stable[ \t]+([^\s]+)[ \t]*$'),
         'runtime':query([*fp,'info','--user','--show-runtime','app/org.mozilla.firefox/x86_64/stable']),
         'singbox':None,
     }
@@ -298,7 +299,7 @@ def build_about(app,box,backend,Gtk,GLib):
     app.about_version=Gtk.Label(label=tr('Версия приложения: ') + APP_VERSION,xalign=0,selectable=True)
     titles.append(app.about_version);header.append(titles);box.append(header)
     labels={}
-    for key,label in (('firefox','Firefox Flatpak'),('singbox','Sing-box'),('runtime','Runtime'),('controller',tr('Системный контроллер'))):
+    for key,label in (('firefox','Firefox Flatpak'),('librewolf','LibreWolf Flatpak'),('singbox','Sing-box'),('runtime','Runtime'),('controller',tr('Системный контроллер'))):
         row=Gtk.Box(spacing=12);row.append(Gtk.Label(label=label,xalign=0))
         value=Gtk.Label(label='—',xalign=1,hexpand=True,selectable=True)
         value.set_ellipsize(Pango.EllipsizeMode.END);value.set_max_width_chars(40)
