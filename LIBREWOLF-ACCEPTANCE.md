@@ -69,6 +69,19 @@ no archive build, upgrade, profile edit or forced network failure. The resume
 receipt explicitly records `source-resume` rather than claiming that this
 deployment was installed from the new archive.
 
+If the operator already confirmed the SOCKS browser check and closed
+LibreWolf, keep that profile in SOCKS mode and Firefox running. Add
+`--resume-after-socks` to the same resume command to continue from cleanup
+without relaunching the SOCKS browser. This explicitly attests the previous
+operator observation; the script recovers the last verified portal generation
+from the current boot journal and refuses to proceed unless its units and
+private portal runtime are retired. SOCKS intentionally retains its empty
+loopback-only namespace; TUN must remove its namespace. Both require idle
+units, no remaining namespace processes, no session or BPF resources, and no
+private portal runtime. The receipt distinguishes resumed SOCKS acceptance
+from a fresh check. Do not use this option if the previous SOCKS check failed
+or the test profile was edited after closing it.
+
 For a fresh qualification, the two named LibreWolf profiles must not already exist. Choose alternative
 unused names if retrying. The script builds a deterministic candidate archive
 from the clean Git HEAD, reports its commit and SHA-256, verifies the installer
