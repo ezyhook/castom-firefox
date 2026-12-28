@@ -9,7 +9,7 @@ No new sing-box download or package upgrade is required.
 Run the pure checks first:
 
 ```sh
-python3 -B test_tun_policy.py
+python3 -B -m tests.network.test_tun_policy
 ```
 
 On an Ubuntu or Arch test desktop, review `live_probe.py`, then leave a
@@ -94,7 +94,7 @@ If cleanup fails, the printed temporary HOME is retained for inspection.
 Run the pure checks, then leave the existing RC4 profile running:
 
 ```sh
-python3 -B test_tun_worker.py
+python3 -B -m tests.network.test_tun_worker
 python3 -B experiments/tun/live_probe.py \
     --project "$HOME/main/castom_firefox/rc4" --profile release-test --hardened-worker
 ```

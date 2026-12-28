@@ -14,7 +14,7 @@ the Ubuntu release and must not be described as verified support.
 ## Source readiness
 
 - [ ] Run `python3 -B run_tests.py` on the exact candidate commit. The runner
-  discovers every root suite, isolates suites in separate processes, and
+  discovers every runnable suite under `tests/`, isolates suites in separate processes, and
   reports all failures. Review skips rather than counting them as passes.
 - [ ] Pass the explicit temporary-filesystem root simulations in CI.
 - [ ] Pass `python3 -B release_path_review.py`. This verifies source syntax,

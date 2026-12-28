@@ -5,8 +5,9 @@ and reserved documentation addresses (RFC 5737 / RFC 3849). Never commit profile
 proxy catalogs, Keyring exports, backups, logs, local Flatpak data or binary builds.
 
 Run `python3 -B run_tests.py` and `python3 -B release_path_review.py` as a normal
-user from the source checkout. The runner executes all root suites separately
-and reports every failure. CI also runs an explicit allowlist of temporary
+user from the source checkout. The runner recursively discovers suites under
+`tests/`, executes them separately and reports every failure. Place new tests
+in the relevant package; see [tests/README.md](tests/README.md). CI also runs an explicit allowlist of temporary
 filesystem root simulations. Historical payload fixtures remain immutable and
 are excluded from release archives. Live systemd, eBPF, GTK, Flatpak and
 fail-closed checks require a target desktop environment; source tests do not

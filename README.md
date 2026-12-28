@@ -521,12 +521,18 @@ python3 -B release_path_review.py
 python3 -B build_release.py --output-dir ../release-artifacts
 ```
 
-The runner discovers all root test suites, runs them in separate processes and
-reports every failure. CI separates current-product and historical compatibility
-suites, and runs an explicit allowlist of root simulations. Historical payloads
-are immutable fixtures under `fixtures/` or `tests/`; they are not shipped with
+The runner recursively discovers test suites under `tests/`, runs them in
+separate processes and reports every failure. The topical packages cover the
+installer, runtime, network, browsers, storage, UI and release tooling. CI
+separates current-product suites from `tests/legacy/` and runs an explicit
+allowlist of seven root simulations. The legacy adapter stages its historical
+inputs from `tests/legacy/compat/`; it does not run them twice. Immutable payload
+fixtures are under `tests/fixtures/`. No tests or fixtures are shipped with
 the application. `--test`, `--test-universal` and `--regression` are source-checkout
-compatibility commands, not installed-application checks.
+compatibility commands, not installed-application checks. Their three source-only
+launchers retain the historical root filenames without duplicating test code.
+See [tests/README.md](tests/README.md) in the source checkout for the layout
+and individual suite commands.
 
 The builder requires a clean committed source tree, reads tracked Git objects,
 creates a deterministic installation archive, validates its contents and stages
@@ -544,4 +550,4 @@ Stable publication requires the exact-artifact acceptance in
 | `payload/app/core`, `ui`, `storage`, `transfer`, `updates` | Shipped application |
 | `project_paths.py`, `manifest.json` | Layout contract and complete source revision fingerprints |
 | `migrate.py`, `original/`, historical helpers | Explicit compatibility verification; not the default RC4 route |
-| `tests/`, `fixtures/`, `test_*.py` | Development-only behavior and historical compatibility evidence |
+| `tests/` | Development-only test suites, historical compatibility adapters and immutable fixtures |

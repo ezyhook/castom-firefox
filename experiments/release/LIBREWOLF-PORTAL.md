@@ -53,8 +53,7 @@ No automatic fallback to the host bus or unsandboxed loaders is permitted.
 The CLI script and its non-desktop tests run outside the release payload:
 
 ```sh
-cd experiments/release
-python3 -B -m unittest -v test_librewolf_portal_probe
+python3 -B -m unittest -v tests.browsers.test_librewolf_portal_probe
 ```
 
 References:

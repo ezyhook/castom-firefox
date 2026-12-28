@@ -51,7 +51,7 @@ Use the installed development controller from the TCP stage, do not update
 sing-box concurrently, and run as the normal desktop user:
 
 ```sh
-python3 -B test_udp_lab.py
+python3 -B -m tests.network.test_udp_lab
 sudo -v
 python3 -B experiments/udp/live_uot_lab.py \
     --project "$HOME/main/castom_firefox/rc4"
@@ -95,7 +95,7 @@ the two isolated echo destinations. It also exercises stopping and restarting
 that native peer, without changing either cross-namespace UoT relay.
 
 ```sh
-python3 -B test_udp_lab.py
+python3 -B -m tests.network.test_udp_lab
 sudo -v
 python3 -B experiments/udp/live_uot_lab.py \
     --project "$HOME/main/castom_firefox/rc4" --native-tail \
@@ -131,7 +131,7 @@ acquisition syscalls in the single-threaded process. It verifies both
 IPv4 and IPv6 UDP socket creation are denied before any STUN exchange.
 
 ```sh
-python3 -B test_udp_upstream.py
+python3 -B -m tests.network.test_udp_upstream
 PORT=1099
 TCP_IP="$(curl -q --noproxy '' --socks5-hostname "127.0.0.1:$PORT" \
     --proto '=https' --fail --silent --show-error --max-time 20 \
@@ -182,7 +182,7 @@ HTTPS response, and rejects non-public or unrelated A addresses. It does
 not fall back to host DNS.
 
 ```sh
-python3 -B test_external_uot_lab.py
+python3 -B -m tests.network.test_external_uot_lab
 sudo -v
 python3 -B experiments/udp/live_external_uot_lab.py \
     --project "$HOME/main/castom_firefox/rc4" --port 1099 \

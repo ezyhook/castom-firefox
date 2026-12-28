@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every root test suite in its own process and report all failures."""
+"""Run every discovered test suite in its own process and report all failures."""
 import argparse
 import json
 import os
@@ -9,39 +9,64 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-# New suites belong to the current product unless explicitly classified here.
-LEGACY = frozenset({
-    'test_current.py', 'test_installer.py', 'test_migration.py',
-    'test_universal.py', 'test_data_migration.py', 'test_flatpak_migration.py',
-    'test_flatpak_real.py', 'test_migration_transaction.py',
-    'test_migration_locks.py',
+# The unchanged installer invokes these three source-only compatibility scripts.
+# They are launchers only; the actual suites live in tests/legacy.
+COMPAT_ENTRYPOINTS = frozenset({'test_current.py', 'test_installer.py', 'test_universal.py'})
+# Directory placement classifies new suites. Preserve the existing legacy
+# inventory so an accidental removal cannot silently reduce coverage.
+REQUIRED_LEGACY = frozenset({
+    'tests/legacy/test_current.py', 'tests/legacy/test_installer.py',
+    'tests/legacy/test_migration.py', 'tests/legacy/test_universal.py',
+    'tests/legacy/test_data_migration.py', 'tests/legacy/test_flatpak_migration.py',
+    'tests/legacy/test_flatpak_real.py', 'tests/legacy/test_migration_transaction.py',
+    'tests/legacy/test_migration_locks.py',
 })
 # Only these reviewed temporary-filesystem simulations may run as root. Never
 # discover arbitrary tests with privileges or install a real service in CI.
 ROOT_SIMULATIONS = (
-    'test_trusted_runtime.TrustedRuntime.test_runtime_publish_and_failed_verification_preserves_old_copy',
-    'test_trusted_runtime.TrustedRuntime.test_restart_reuses_exact_runtime_and_refuses_exchange_with_sessions',
-    'test_trusted_runtime.TrustedRuntime.test_wrong_artifact_owner',
-    'test_trusted_runtime.TrustedRuntime.test_user_writable_runtime_parent_refused',
-    'test_runtime_update.RuntimeUpdate.test_materialize_new_authorization_and_rebuild_after_reboot',
-    'test_runtime_update.RuntimeUpdate.test_administrator_blocks_new_broker_start_without_blocking_bootstrap',
-    'test_runtime_update.RuntimeUpdate.test_trial_proof_binds_candidate_and_authorization_after_cleanup',
+    'tests.runtime.test_trusted_runtime.TrustedRuntime.test_runtime_publish_and_failed_verification_preserves_old_copy',
+    'tests.runtime.test_trusted_runtime.TrustedRuntime.test_restart_reuses_exact_runtime_and_refuses_exchange_with_sessions',
+    'tests.runtime.test_trusted_runtime.TrustedRuntime.test_wrong_artifact_owner',
+    'tests.runtime.test_trusted_runtime.TrustedRuntime.test_user_writable_runtime_parent_refused',
+    'tests.runtime.test_runtime_update.RuntimeUpdate.test_materialize_new_authorization_and_rebuild_after_reboot',
+    'tests.runtime.test_runtime_update.RuntimeUpdate.test_administrator_blocks_new_broker_start_without_blocking_bootstrap',
+    'tests.runtime.test_runtime_update.RuntimeUpdate.test_trial_proof_binds_candidate_and_authorization_after_cleanup',
 )
 
 
 def suites(group, root=HERE):
-    found = sorted(p.name for p in Path(root).glob('test_*.py') if p.is_file())
+    root = Path(root)
+    unexpected = {p.name for p in root.glob('test_*.py')} - COMPAT_ENTRYPOINTS
+    if unexpected:
+        raise ValueError('Place new suites under tests/: ' + ', '.join(sorted(unexpected)))
+    found = []
+    for path in (root/'tests').rglob('test_*.py'):
+        relative = path.relative_to(root)
+        # Historical adapter inputs run in their staged legacy environment
+        # through test_current; frozen payloads are not runnable suites.
+        if relative.parts[:2] == ('tests', 'fixtures') or relative.parts[:3] == ('tests', 'legacy', 'compat'):
+            continue
+        if not path.is_file() or path.is_symlink():
+            raise ValueError('Unsafe test suite: ' + str(relative))
+        if not all((root.joinpath(*relative.parts[:i])/'__init__.py').is_file()
+                   for i in range(1, len(relative.parts))):
+            raise ValueError('Test suite requires package directories: ' + str(relative))
+        found.append(relative.as_posix())
     if not found:
-        raise ValueError('No root test suites found')
-    missing = LEGACY - set(found)
+        raise ValueError('No test suites found under tests/')
+    missing = REQUIRED_LEGACY - set(found)
     if missing:
         raise ValueError('Stale legacy suite inventory: ' + ', '.join(sorted(missing)))
-    return [name for name in found if group == 'all' or
-            ((name in LEGACY) == (group == 'legacy'))]
+    return [name for name in sorted(found) if group == 'all' or
+            ((Path(name).parts[1:2] == ('legacy',)) == (group == 'legacy'))]
+
+
+def module_name(suite):
+    return '.'.join(Path(suite).with_suffix('').parts)
 
 
 def run(group='all', root=HERE, timeout=300, root_simulations=False):
-    root = Path(root)
+    root = Path(root).resolve()
     if root_simulations:
         if os.getuid() != 0:
             raise ValueError('The explicit root simulations require root')
@@ -53,7 +78,8 @@ def run(group='all', root=HERE, timeout=300, root_simulations=False):
     else:
         if os.getuid() == 0:
             raise ValueError('Run application test suites as a normal user')
-        selected = [(name, [sys.executable, '-B', name]) for name in suites(group, root)]
+        selected = [(name, [sys.executable, '-B', '-m', module_name(name)])
+                    for name in suites(group, root)]
     results = []
     for name, command in selected:
         print('\n=== ' + name + ' ===', flush=True)

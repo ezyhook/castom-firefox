@@ -154,7 +154,7 @@ unchanged. Implement in the following order:
    TUN retains explicit SOCKS in order to reset old Firefox TRR settings.
    At that milestone the controller did not advertise the capability; both
    the client and the then loopback-only launcher rejected TUN. The source-stage tests
-   in [test_profile_network_mode.py](test_profile_network_mode.py) cover
+   in [test_profile_network_mode.py](tests/network/test_profile_network_mode.py) cover
    persisted mode, legacy launch rejection and encrypted restore/rollback.
    Ubuntu acceptance at `9af796e55b63263e82dac242dabe288712ed3c48`
    passed all 41 profile/contract/TUN/audio/storage tests and the source

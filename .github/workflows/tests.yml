@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - name: Install source test dependencies
         run: sudo apt-get update && sudo apt-get install -y socat zstd gpg desktop-file-utils rsync flatpak ostree
-      - name: Run every suite in the selected group
+      - name: Run suites discovered under tests/ in the selected group
         run: /usr/bin/python3 -B run_tests.py --group '${{ matrix.group }}' --json '${{ runner.temp }}/results-${{ matrix.group }}.json'
       - name: Save complete suite summary
         if: always()
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Run reviewed temporary filesystem simulations
+      - name: Run the fixed allowlist of qualified root simulations
         run: sudo /usr/bin/python3 -B run_tests.py --root-simulations --json '${{ runner.temp }}/root-simulation-results.json'
       - name: Save simulation summary
         if: always()

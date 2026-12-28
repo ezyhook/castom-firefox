@@ -17,8 +17,8 @@ External dependencies are not relicensed by this project.
 The following copies are expressly licensed under `GPL-2.0-or-later`:
 
 - `payload/system/controller/filter.c`
-- `fixtures/rc1/v5.5/system/filter.c`
-- `tests/core/system/filter.c`
+- `tests/fixtures/rc1/v5.5/system/filter.c`
+- `tests/legacy/compat/core/system/filter.c`
 
 You may redistribute and/or modify these files under the terms of the GNU
 General Public License as published by the Free Software Foundation, either
