@@ -8,8 +8,15 @@
   Replace only the exact known predecessor Manager artwork in private layout-2
   installations; keep unknown or foreign icon files untouched.
 - Recognize the exact 6.1 application inventory as an upgrade predecessor.
-  No changes to profile schema, browser launch, network isolation or controller
-  authorization. Keep the 6.1 and 6.0 source references unchanged.
+  Preserve the exact first 6.1.1 icon candidate as a same-version upgrade
+  predecessor, without accepting mixed application sources.
+- Render explicitly sized GTK pictures (40 px list, 48 px profile heading,
+  32 px browser selector) instead of theme-sized Gtk.Image widgets.
+- Request the existing profile desktop ID as the Gecko/GTK Wayland window
+  identity and set matching StartupWMClass. Keep browser executable, Flatpak
+  app ID, profile schema, all sandbox permissions and controller authorization
+  unchanged. Desktop grouping requires real desktop acceptance.
+- Keep the 6.1 and 6.0 source references unchanged.
 
 ## 6.1
 

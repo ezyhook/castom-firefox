@@ -181,9 +181,17 @@ launch authorization. Existing layout-2 desktop entry IDs and Exec
 commands do not change. Only exact previously shipped artwork may be
 replaced in the private icon directory; unknown files are refused.
 
-GNOME/Wayland may group running windows by the browser's own Flatpak app
-ID. The new icons describe managed shortcuts and Manager views, not an
-override of native browser window identity or sandbox behavior.
+The Manager uses explicit-size GTK pictures for the browser list (40 px),
+selected heading (48 px), selector (32 px) and About page (80 px Manager,
+32 px browser components). Action and status icons remain theme-sized.
+
+On Wayland, both browser launchers request the existing profile desktop ID
+(e.g. `io.github.castomfirefox.Profile-demo`) as their Gecko/GTK window
+identity and publish the matching StartupWMClass in the owned desktop entry.
+This lets the desktop shell associate running windows with profile-specific
+icons, without changing Flatpak application IDs, private buses, network
+namespaces or browser profile paths. Actual dock grouping depends on the
+desktop shell and installed browser build; confirm it on the target desktop.
 
 ## Application maintenance
 

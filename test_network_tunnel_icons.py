@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -19,6 +20,7 @@ sys.path.insert(0,str(HERE/'payload/app/ui'))
 sys.path.insert(0,str(HERE/'payload/app/core'))
 import desktop_entries as desktop
 import ui_resources as resources
+from desktop_identity import profile_app_id
 
 
 class NetworkTunnelIcons(unittest.TestCase):
@@ -54,6 +56,8 @@ class NetworkTunnelIcons(unittest.TestCase):
             self.assertIn('Icon='+str(self.data/'icons'/(icon+'.png')),text)
             self.assertIn('Exec='+desktop.command(self.project,'start',name),text)
             self.assertIn('Actions=Downloads;Settings;Diagnostics;StopNetwork;',text)
+            self.assertIn('StartupWMClass='+profile_app_id(name)+'\n',text)
+            self.assertEqual(profile_app_id(name)+'.desktop',desktop.PREFIX+name+'.desktop')
             self.assertEqual(desktop.entry_icon(self.project,name),icon)
         for icon in resources.ICONS:
             self.assertEqual((self.data/'icons'/(icon+'.png')).read_bytes(),
@@ -111,18 +115,52 @@ class NetworkTunnelIcons(unittest.TestCase):
                 self.assertNotIn('<image',svg)
                 self.assertNotIn('<script',svg)
 
-    def test_image_widget_is_not_reloaded_unchanged(self):
-        from unittest.mock import Mock, patch, sentinel
-        widget=Mock()
-        with patch.object(resources, 'scaled_pixbuf', return_value=sentinel.pixbuf) as decode:
-            resources.set_image(widget,resources.MANAGER_ICON,32)
-            resources.set_image(widget,resources.MANAGER_ICON,32)
-            decode.assert_called_once_with(str(resources.icon_file(resources.MANAGER_ICON)), 32)
-            widget.set_from_pixbuf.assert_called_once_with(sentinel.pixbuf)
-            resources.set_image(widget,resources.BROWSER_ICONS['librewolf'],32)
-            resources.set_image(widget,resources.BROWSER_ICONS['librewolf'],72)
-            self.assertEqual(widget.set_from_pixbuf.call_count,3)
+    def test_image_widget_uses_requested_size_not_theme_icon_size(self):
+        from unittest.mock import Mock, call, patch, sentinel
+        gtk=Mock()
+        widget=gtk.Picture.return_value
+        with patch.object(resources,'scaled_texture',return_value=sentinel.texture) as decode:
+            picture=resources.image(gtk,resources.MANAGER_ICON,resources.ROW_ICON_SIZE)
+            self.assertIs(picture,widget)
+            gtk.Picture.assert_called_once_with(halign=gtk.Align.CENTER,valign=gtk.Align.CENTER)
+            gtk.Image.assert_not_called()
+            widget.set_can_shrink.assert_called_once_with(False)
+            resources.set_image(widget,resources.MANAGER_ICON,40)
+            decode.assert_called_once_with(str(resources.icon_file(resources.MANAGER_ICON)),40)
+            widget.set_paintable.assert_called_once_with(sentinel.texture)
+            widget.set_size_request.assert_called_once_with(40,40)
+            resources.set_image(widget,resources.BROWSER_ICONS['librewolf'],40)
+            resources.set_image(widget,resources.BROWSER_ICONS['librewolf'],48)
+            self.assertEqual(widget.set_size_request.call_args_list,
+                             [call(40,40),call(40,40),call(48,48)])
             self.assertEqual(decode.call_count,3)
+        self.assertEqual(resources.SELECTOR_ICON_SIZE,32)
+        self.assertEqual(resources.ABOUT_ICON_SIZE,80)
+        self.assertEqual(resources.COMPONENT_ICON_SIZE,32)
+
+    def test_desktop_window_identity_matches_validated_launcher(self):
+        helper=HERE/'payload/app/core/desktop_identity.py'
+        for name in ('firefox','wolf','qa-764ca6cd-udp','a'+'0'*19):
+            result=subprocess.run([sys.executable,'-I',str(helper),name],
+                                  capture_output=True,text=True,check=True)
+            self.assertEqual(result.stdout.strip(),profile_app_id(name))
+        for name in ('test','../bad','x;id','bad\nName=Injected','UPPER','a'*21):
+            with self.assertRaises(ValueError):
+                profile_app_id(name)
+            result=subprocess.run([sys.executable,'-I',str(helper),name],
+                                  capture_output=True,text=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stdout,'')
+        launcher=(HERE/'payload/app/core/launch-netns.sh').read_text()
+        self.assertIn('desktop_identity.py" "$PROFILE_NAME")"',launcher)
+        self.assertIn('--env=PROBE_WINDOW_APP_ID="$WINDOW_APP_ID"',launcher)
+        self.assertIn('export MOZ_APP_REMOTINGNAME="$PROBE_WINDOW_APP_ID"',launcher)
+        self.assertIn('--name="$PROBE_WINDOW_APP_ID"',launcher)
+        self.assertIn('--no-remote',launcher)
+        self.assertIn('--new-instance',launcher)
+        self.assertIn('--profile "$BROWSER_PROFILE"',launcher)
+        self.assertIn('--nosocket=session-bus',launcher)
+        self.assertNotEqual(profile_app_id('firefox'),profile_app_id('wolf'))
 
 
 if __name__=='__main__':

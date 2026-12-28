@@ -98,6 +98,45 @@ class ReleaseLifecycle(unittest.TestCase):
             self.assertTrue(output.getvalue().startswith(expected))
             self.assertNotIn('unexpected-response', output.getvalue())
 
+    def restore_first_icon_revision(self):
+        # The first visual candidate was installed by the maintainer. Match
+        # its entire inventory, not merely the unchanged 6.1.1 version string.
+        def digest(inventory):
+            return hashlib.sha256(json.dumps(inventory,sort_keys=True,
+                                             separators=(',',':')).encode()).hexdigest()
+
+        first=next(r for r in lifecycle.revisions()
+                   if digest(r)=='9474a584d7c0b42e5fa21ec803f85cf66d0d9ce6169a1699f64dd71a36195151')
+        current=installer.rc2.M['payload']
+        for rel in set(current)-set(first):
+            (self.project/rel).unlink()
+        delta={name for name in first if first[name]!=current.get(name)}
+        fixture=Path(__file__).resolve().parent/'fixtures/release-6.1.1-first-icons.tar.xz'
+        seen=set()
+        with tarfile.open(fixture,'r:xz') as archive:
+            for entry in archive:
+                self.assertTrue(entry.isfile())
+                self.assertIn(entry.name,delta-seen)
+                contents=archive.extractfile(entry).read()
+                self.assertEqual(hashlib.sha256(contents).hexdigest(),first[entry.name])
+                (self.project/entry.name).write_bytes(contents)
+                seen.add(entry.name)
+        self.assertEqual(seen,delta)
+        info=lifecycle.inspect(self.project)
+        self.assertEqual(info['payload'],first)
+        self.assertEqual(info['version'],'6.1.1')
+        self.assertFalse(info['current'])
+        return first
+
+    def test_exact_first_6_1_1_is_recognized_but_mixed_is_not(self):
+        self.restore_first_icon_revision()
+        with self.assertRaisesRegex(ValueError,'update is available'):
+            lifecycle.inspect(self.project,current=True)
+        changed='app/ui/ui_resources.py'
+        (self.project/changed).write_bytes((installer.HERE/'payload'/changed).read_bytes())
+        with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
+            lifecycle.inspect(self.project)
+
     def test_exact_6_1_and_rc2_remain_recognized_for_icon_upgrade(self):
         def digest(inventory):
             return hashlib.sha256(json.dumps(inventory, sort_keys=True,
@@ -106,7 +145,7 @@ class ReleaseLifecycle(unittest.TestCase):
         revisions = {digest(r): r for r in lifecycle.revisions()}
         rc2 = revisions['a528735c221be179f408bca4a36871ab40f083c1bd389659274fd8b099e2c4e1']
         prior = revisions['81abc3495c8e6b668620c869070e25aba27412ca579cdaa341f88850ebd84baa']
-        current = installer.rc2.M['payload']
+        current = self.restore_first_icon_revision()
         self.assertEqual(set(rc2), set(prior))
         self.assertEqual({name for name in prior if prior[name] != rc2[name]}, {'VERSION'})
         changed = {name for name in prior if prior[name] != current.get(name)}

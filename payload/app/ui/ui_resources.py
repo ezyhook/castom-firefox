@@ -16,6 +16,11 @@ BROWSER_ICONS = MappingProxyType({
 })
 ICONS = (MANAGER_ICON, PROFILE_ICON, *BROWSER_ICONS.values())
 ICON_DIR = Path(__file__).resolve().parent / 'icons'
+ROW_ICON_SIZE = 40
+HEADING_ICON_SIZE = 48
+SELECTOR_ICON_SIZE = 32
+ABOUT_ICON_SIZE = 80
+COMPONENT_ICON_SIZE = 32
 
 
 def browser_icon(config):
@@ -40,16 +45,33 @@ def scaled_pixbuf(path, size):
     return GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True)
 
 
-def set_image(image, icon, size):
+def scaled_texture(path, size):
+    import gi
+    gi.require_version('Gdk', '4.0')
+    from gi.repository import Gdk
+    return Gdk.Texture.new_for_pixbuf(scaled_pixbuf(path, size))
+
+
+def set_image(picture, icon, size):
     path = str(icon_file(icon))
     identity = (path, size)
-    if getattr(image, '_cf_icon_identity', None) != identity:
-        image.set_from_pixbuf(scaled_pixbuf(path, size))
-        image._cf_icon_identity = identity
+    if getattr(picture, '_cf_icon_identity', None) != identity:
+        picture.set_paintable(scaled_texture(path, size))
+        picture.set_size_request(size, size)
+        picture._cf_icon_identity = identity
 
 
-def image(Gtk, icon, size=32):
-    widget = Gtk.Image()
+def picture_widget(Gtk):
+    # Gtk.Image renders theme-sized icons even when handed a large pixbuf.
+    # Picture preserves the requested square size; center it so rows don't
+    # expand the artwork to fill all available space.
+    widget = Gtk.Picture(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+    widget.set_can_shrink(False)
+    return widget
+
+
+def image(Gtk, icon, size=ROW_ICON_SIZE):
+    widget = picture_widget(Gtk)
     set_image(widget, icon, size)
     return widget
 
@@ -59,14 +81,14 @@ def browser_factory(Gtk, keys):
     factory = Gtk.SignalListItemFactory()
     def setup(_factory, item):
         row = Gtk.Box(spacing=8)
-        row.append(Gtk.Image())
+        row.append(picture_widget(Gtk))
         row.append(Gtk.Label(xalign=0))
         item.set_child(row)
 
     def bind(_factory, item):
         key = keys[item.get_position()]
         row = item.get_child()
-        set_image(row.get_first_child(), browser_icon({'browser': key}), 28)
+        set_image(row.get_first_child(), browser_icon({'browser': key}), SELECTOR_ICON_SIZE)
         row.get_last_child().set_text(item.get_item().get_string())
 
     factory.connect('setup', setup)

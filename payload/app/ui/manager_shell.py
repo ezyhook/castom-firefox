@@ -293,7 +293,7 @@ def installed_components(backend):
 def build_about(app,box,backend,Gtk,GLib):
     from gi.repository import Pango
     header=Gtk.Box(spacing=16)
-    header.append(ui_resources.image(Gtk,ui_resources.MANAGER_ICON,72))
+    header.append(ui_resources.image(Gtk,ui_resources.MANAGER_ICON,ui_resources.ABOUT_ICON_SIZE))
     titles=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=4)
     name=Gtk.Label(label='Castom Firefox Manager',xalign=0);name.add_css_class('title-2');titles.append(name)
     app.about_version=Gtk.Label(label=tr('Версия приложения: ') + APP_VERSION,xalign=0,selectable=True)
@@ -302,7 +302,7 @@ def build_about(app,box,backend,Gtk,GLib):
     for key,label in (('firefox','Firefox Flatpak'),('librewolf','LibreWolf Flatpak'),('singbox','Sing-box'),('runtime','Runtime'),('controller',tr('Системный контроллер'))):
         row=Gtk.Box(spacing=12)
         if key in ui_resources.BROWSER_ICONS:
-            row.append(ui_resources.image(Gtk,ui_resources.BROWSER_ICONS[key],24))
+            row.append(ui_resources.image(Gtk,ui_resources.BROWSER_ICONS[key],ui_resources.COMPONENT_ICON_SIZE))
         row.append(Gtk.Label(label=label,xalign=0))
         value=Gtk.Label(label='—',xalign=1,hexpand=True,selectable=True)
         value.set_ellipsize(Pango.EllipsizeMode.END);value.set_max_width_chars(40)

@@ -15,22 +15,18 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 from project_paths import ActivePaths
 from browser_model import browser_from_config
+from desktop_identity import PROFILE_PREFIX as PREFIX, profile_app_id, valid_name
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_resources import MANAGER_ICON, PROFILE_ICON, ICONS, browser_icon
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 APP = MANAGER_ICON
-PREFIX = 'io.github.castomfirefox.Profile-'
 MARK = 'X-Castom-Firefox-Project='
 # Exact previously shipped manager PNG used by recognized layout-2 releases.
 PREVIOUS_MANAGER_PNG = '4856d231ad9d73492641103dfa26fca891feb55473572aceff8372e7c3c26f7e'
-NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]+')
 
-
-def valid_name(name):
-    return isinstance(name,str) and NAME.fullmatch(name) is not None and name != 'test'
 
 
 def data_home():
@@ -126,6 +122,8 @@ def entry(project,name=None,base=None):
     else:
         lines+=['Icon='+icon_value(base,icon,project),'Exec='+command(project,'start',name),'StartupNotify=false',
                 'Actions=Downloads;Settings;Diagnostics;StopNetwork;']
+        if ActivePaths(project).version==2:
+            lines.append('StartupWMClass='+profile_app_id(name))
         for action,label,verb in [('Downloads','Open Downloads','downloads'),('Settings','Profile settings','edit'),('Diagnostics','Diagnostics','status'),('StopNetwork','Disconnect network','stop')]:
             lines+=['','[Desktop Action '+action+']','Name='+label,'Name[ru]='+{'Downloads':'Открыть Downloads','Settings':'Настройки профиля','Diagnostics':'Диагностика','StopNetwork':'Отключить сеть'}[action],'Exec='+command(project,verb,name)]
     return '\n'.join(lines)+'\n'
@@ -265,7 +263,7 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False,*,o
         if only_installed and not installed(project,base):
             return None
         wanted={APP+'.desktop':entry(project,base=base)}
-        wanted.update({PREFIX+n+'.desktop':entry(project,n,base) for n in profile_names(project)})
+        wanted.update({profile_app_id(n)+'.desktop':entry(project,n,base) for n in profile_names(project)})
         paths=ActivePaths(project)
         icon_paths={icon_path(base,i,project):(Path(icon_dir)/(i+'.png')).read_bytes() for i in icons_for(project)}
         if paths.version==1:

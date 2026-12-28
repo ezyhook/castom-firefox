@@ -180,7 +180,7 @@ class Dashboard:
         left.append(self.list)
         right=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);right.set_size_request(350,-1);right.set_hexpand(True);self.columns.append(right);self.right=right
         heading=Gtk.Box(spacing=8);right.append(heading)
-        self.title_icon=ui_resources.image(Gtk,ui_resources.PROFILE_ICON,32);heading.append(self.title_icon)
+        self.title_icon=ui_resources.image(Gtk,ui_resources.PROFILE_ICON,ui_resources.HEADING_ICON_SIZE);heading.append(self.title_icon)
         self.title=self.compact_label(20);self.title.set_hexpand(True);self.title.add_css_class('title-1');heading.append(self.title)
         self.menu=Gtk.MenuButton(icon_name='view-more-symbolic');self.menu.set_tooltip_text(tr('Действия профиля'));heading.append(self.menu)
         menu=Gtk.Popover();mb=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=4)
@@ -239,7 +239,7 @@ class Dashboard:
                 for name in a.names:
                     row=G.ListBoxRow();row.profile_name=name;line=G.Box(spacing=8)
                     for side in ('top','bottom','start','end'):getattr(line,'set_margin_'+side)(8)
-                    browser_image=ui_resources.image(G,ui_resources.browser_icon(a.profiles[name]),32)
+                    browser_image=ui_resources.image(G,ui_resources.browser_icon(a.profiles[name]),ui_resources.ROW_ICON_SIZE)
                     line.append(browser_image)
                     labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True)
                     name_label=G.Label(xalign=0,wrap=True);labels.append(name_label)
@@ -249,7 +249,7 @@ class Dashboard:
             active=0
             for name,(row,label,image,browser_image,name_label) in self.rows.items():
                 profile=a.profiles[name]
-                ui_resources.set_image(browser_image,ui_resources.browser_icon(profile),32)
+                ui_resources.set_image(browser_image,ui_resources.browser_icon(profile),ui_resources.ROW_ICON_SIZE)
                 self.display(name_label,name+' · '+browser_from_config(profile).title)
                 code=state(a.profiles.get(name),a.pending.get(name));active+=code=='active';text,icon,css=STATES[code];self.display(label,tr(text));image.set_from_icon_name(icon)
                 for c in ('success','warning','dim-label'):label.remove_css_class(c);image.remove_css_class(c)
@@ -258,7 +258,7 @@ class Dashboard:
             p=a.selected();name=a.selected_name()
             if name in self.rows:self.list.select_row(self.rows[name][0])
             self.title_icon.set_visible(bool(p))
-            if p: ui_resources.set_image(self.title_icon,ui_resources.browser_icon(p),32)
+            if p: ui_resources.set_image(self.title_icon,ui_resources.browser_icon(p),ui_resources.HEADING_ICON_SIZE)
             self.display(self.title,(name+' · '+browser_from_config(p).title) if p else tr('Нет доступных профилей'))
             self.menu.set_sensitive(bool(p) and not a.cloning)
             code=state(p,a.pending.get(name)) if p else 'unknown';self.display(self.state,tr(STATES[code][0]) if p else tr('Создай профиль или обнови список.'))
