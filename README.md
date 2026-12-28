@@ -9,12 +9,15 @@
 A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
 proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Version 6.1.1 (development).** Network Tunnel artwork distinguishes the
+**Version 6.1.1.** Network Tunnel artwork distinguishes the
 Manager and both browser engines without changing profile data or network
 isolation. Optional LibreWolf profiles introduced in 6.1 retain their
 immutable identity without migration. The published 6.0 references are unchanged.
 The installer, application maintenance and protected controller use the same
 `data/` layout. RC2 completed the Ubuntu/GNOME desktop smoke qualification.
+The 6.1.1 icon and Wayland integration was accepted by the desktop operator
+on Ubuntu/GNOME; protected UoT and actual Firefox HTTP/3 were also confirmed.
+See the [6.1.1 observations](RELEASE-ACCEPTANCE.md#611-ubuntu-gnome-observations).
 The release channel is determined by the published release and its
 [desktop acceptance](RELEASE-ACCEPTANCE.md) for the exact archive, not by
 the version string or successful source/CI results alone.
@@ -196,8 +199,9 @@ The update replaces only this deployment's owned old profile entries,
 leaving unrelated files, the Manager ID, profile data, Flatpak application
 IDs, private buses and network namespaces unchanged. Previously pinned
 profile favorites may need to be removed and pinned again once after
-upgrading. Actual dock grouping depends on the desktop shell and browser
-build; confirm both engines on the target desktop.
+upgrading. The desktop operator confirmed the corrected GNOME dock icons
+for the 6.1.1 source revision. Other desktop shells and browser builds may
+associate windows differently; no Arch/Hyprland desktop acceptance is claimed.
 
 ## Application maintenance
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.1.1 (development)
+## 6.1.1
 
 - Introduce the Network Tunnel icon family and engine-aware GTK profile lists,
   browser selection, profile headings, About page and desktop shortcuts.
@@ -17,8 +17,13 @@
   StartupWMClass, migrate only owned older shortcuts, and recognize the exact
   earlier Wayland candidate inventory. Existing pinned profile favorites may
   require re-pinning. Keep all profile data, sandbox permissions and controller
-  authorization unchanged. Desktop grouping requires real desktop acceptance.
-- Keep the 6.1 and 6.0 source references unchanged.
+  authorization unchanged. The operator confirmed the corrected GNOME dock
+  icons and the retained managed networking on Ubuntu/Wayland.
+- Record the successful UoT/DoH3 diagnostic and actual Firefox HTTP/3
+  observed in a private window. HTTP/3 remains opt-in and may fall back
+  to HTTP/2; the ordinary-window result alone did not demonstrate a regression.
+- Keep the pre-existing 6.1 and 6.0 release branches and published tags
+  unchanged. Exact-archive stable attestation remains a separate requirement.
 
 ## 6.1
 

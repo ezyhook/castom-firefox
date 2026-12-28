@@ -4,6 +4,39 @@
 defines the required checks; its existence does not mean they all passed.
 The observed results below do not constitute complete desktop acceptance.
 
+## 6.1.1 Ubuntu GNOME observations
+
+On 2026-12-28 the operator reported a successful in-place update using
+source revision [`cfce25c`](https://github.com/ezyhook/castom-firefox/commit/cfce25c10e1bb44b3425ccc7bfdbbe147c72bc43).
+The installer and read-only installation check reported 6.1.1, retained user
+data, and verified the active/enabled controller, seven desktop profile
+entries and four private icon files. The controller source authorization
+and active/previous sing-box digests were unchanged. The earlier GNOME
+generic gear icon was resolved with the Flatpak-qualified desktop
+identities; the operator confirmed the corrected icons. Journal entries
+reported the expected Firefox and LibreWolf window app IDs.
+
+The same Firefox UoT profile had TUN mode, IPv4, UoT v2, the HTTP/3 opt-in
+and managed preferences enabled, a verified startup UDP proof and active
+network/browser units. The diagnostic confirmed protected DNS and matching
+SOCKS/TUN HTTPS, a fresh STUN control, and two independent DoH3 lookups;
+the TCP-only control had no confirmed DoH3 response and retained HTTPS.
+Both namespaces and BPF hooks remained intact. The browser initially
+reported HTTP/2, but the operator subsequently observed actual HTTP/3
+with the same expected proxy IPv4 in a private Firefox window. This
+confirms HTTP/3 capability, not a guarantee of HTTP/3 on every request.
+The cause of the earlier HTTP/2 observation was not independently established.
+
+[Source and artifact CI](https://github.com/ezyhook/castom-firefox/actions/runs/52294585822)
+passed at the tested revision. The prior 6.1 RC2 desktop evidence remains
+applicable to unchanged paths; no repeated host fault matrix is required
+merely for new artwork. These are source-upgrade observations, not a new
+fresh installation from the exact final archive. The real LibreWolf
+component update/rollback was previously unavailable and remains unverified.
+The complete exact-archive stable attestation has not been supplied.
+Do not infer missing scenario results, remove the stable gate, or claim
+independently validated Arch/Hyprland support.
+
 ## Observed host verification — 2026-12-12
 
 The maintainer supplied terminal output from an existing Ubuntu/GNOME
