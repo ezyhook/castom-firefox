@@ -9,6 +9,9 @@ from unittest.mock import patch
 import desktop_entries as d
 import desktop_action as a
 
+# Legacy maintenance must not install the new layout-2 engine icons.
+LEGACY_ICONS=(d.APP,d.PROFILE_ICON)
+
 class DesktopTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -25,6 +28,7 @@ class DesktopTests(unittest.TestCase):
         p=configparser.ConfigParser(interpolation=None);p.optionxform=str;p.read(self.path('us'))
         self.assertEqual(p['Desktop Entry']['Terminal'],'false')
         self.assertEqual(p['Desktop Entry']['Exec'],d.command(self.project,'start','us'))
+        self.assertEqual(p['Desktop Entry']['Icon'],str(d.icon_path(self.data,d.PROFILE_ICON,self.project)))
         for action,verb in [('Downloads','downloads'),('Settings','edit'),('Diagnostics','status'),('StopNetwork','stop')]:
             self.assertEqual(p['Desktop Action '+action]['Exec'],d.command(self.project,verb,'us'))
     def test_archive_restore_and_foreign(self):
@@ -48,10 +52,15 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse((self.data/'icons/hicolor/scalable/apps'/(d.APP+'.svg')).exists())
     def test_icon_assets(self):
         self.sync()
-        for icon in d.ICONS:
+        self.assertEqual(d.icons_for(self.project),LEGACY_ICONS)
+        for icon in LEGACY_ICONS:
             path=self.data/'icons/hicolor/scalable/apps'/(icon+'.svg');root=ET.parse(path).getroot()
             self.assertTrue(root.tag.endswith('svg'));self.assertEqual(root.get('viewBox'),'0 0 128 128')
             self.assertEqual(path.stat().st_mode & 0o777,0o644)
+        for icon in set(d.ICONS)-set(LEGACY_ICONS):
+            self.assertFalse((self.data/'icons/hicolor/scalable/apps'/(icon+'.svg')).exists())
+            self.assertFalse(d.legacy_png_path(self.data,icon).exists())
+            self.assertFalse(d.icon_path(self.data,icon,self.project).exists())
     def test_absolute_png_icons(self):
         self.profile('us');self.sync()
         for filename,icon in [(d.APP+'.desktop',d.APP),(d.PREFIX+'us.desktop',d.ICONS[1])]:
@@ -74,11 +83,11 @@ class DesktopTests(unittest.TestCase):
         self.assertNotEqual(p.stat().st_ino,old)
     def test_new_path_and_legacy_icons(self):
         self.sync()
-        for icon in d.ICONS:
+        for icon in LEGACY_ICONS:
             self.assertEqual(d.icon_path(self.data,icon).parent,self.data/'castom-firefox/desktop-icons')
             self.assertEqual(d.icon_path(self.data,icon).read_bytes(),d.legacy_png_path(self.data,icon).read_bytes())
         d.uninstall(self.project,self.data,self.icon_dir)
-        for icon in d.ICONS: self.assertFalse(d.legacy_png_path(self.data,icon).exists())
+        for icon in LEGACY_ICONS: self.assertFalse(d.legacy_png_path(self.data,icon).exists())
     def test_bad_profile_and_path(self):
         for name in ['test','../x','foo;id','UPPER']:
             with self.assertRaises(ValueError):d.entry(self.project,name)
