@@ -14,10 +14,10 @@ def main():
     print('XDG_DATA_HOME:', base)
     dirs = [base, *(Path(p) for p in (os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share').split(':') if p)]
     print('XDG_DATA_DIRS:', ':'.join(map(str,dirs)))
-    names = [d.APP, *(d.PREFIX+n for n in d.profile_names(d.PROJECT))]
+    profiles = [None, *d.profile_names(d.PROJECT)]
     errors = 0
-    for name in names:
-        ident = name + '.desktop'
+    for profile in profiles:
+        ident = d.entry_id(d.PROJECT, profile) + '.desktop'
         print('\n===', ident, '===')
         for root in dirs:
             p = root/'applications'/ident
@@ -30,7 +30,7 @@ def main():
             print('FAIL: unexpected desktop entry selected'); errors += 1
         icon = app.get_icon()
         print('GIO icon:', icon.to_string() if icon else '(none)')
-        path = d.icon_path(base,d.entry_icon(d.PROJECT, None if name == d.APP else name[len(d.PREFIX):]))
+        path = d.icon_path(base,d.entry_icon(d.PROJECT, profile))
         if not isinstance(icon, Gio.FileIcon) or icon.get_file().get_path() != str(path):
             print('FAIL: GIO did not select expected icon:', path); errors += 1; continue
         try:

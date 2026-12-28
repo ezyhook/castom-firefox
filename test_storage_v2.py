@@ -126,7 +126,7 @@ assert backend.archives()==[] and d.profile_names(project)==['demo'] and ub.prof
 assert d.sync(project,xdg)==1
 assert (data/'icons'/ (d.APP+'.png')).is_file() and (data/'icons'/(d.ICONS[1]+'.png')).is_file()
 assert not (xdg/'castom-firefox').exists()
-manager=(xdg/'applications'/(d.APP+'.desktop')).read_text();entry=(xdg/'applications'/(d.PREFIX+'demo.desktop')).read_text()
+manager=(xdg/'applications'/(d.APP+'.desktop')).read_text();entry=(xdg/'applications'/(d.entry_id(project,'demo')+'.desktop')).read_text()
 assert 'Icon='+str(data/'icons'/(d.APP+'.png')) in manager
 assert 'Icon='+str(data/'icons'/(d.entry_icon(project,'demo')+'.png')) in entry
 assert d.entry_icon(project,'demo')=='io.github.castomfirefox.Profile.Firefox'

@@ -177,7 +177,7 @@ dependencies. The app uses the PNG files locally and the supplied GTK
 theme for action/status symbols. The stable Manager and generic Profile
 icon names remain compatible; a missing browser selector means Firefox,
 and malformed configuration receives the generic fallback icon, not
-launch authorization. Existing layout-2 desktop entry IDs and Exec
+launch authorization. The stable Manager entry ID and profile Exec
 commands do not change. Only exact previously shipped artwork may be
 replaced in the private icon directory; unknown files are refused.
 
@@ -185,13 +185,19 @@ The Manager uses explicit-size GTK pictures for the browser list (40 px),
 selected heading (48 px), selector (32 px) and About page (80 px Manager,
 32 px browser components). Action and status icons remain theme-sized.
 
-On Wayland, both browser launchers request the existing profile desktop ID
-(e.g. `io.github.castomfirefox.Profile-demo`) as their Gecko/GTK window
-identity and publish the matching StartupWMClass in the owned desktop entry.
-This lets the desktop shell associate running windows with profile-specific
-icons, without changing Flatpak application IDs, private buses, network
-namespaces or browser profile paths. Actual dock grouping depends on the
-desktop shell and installed browser build; confirm it on the target desktop.
+On Wayland, profile desktop IDs are qualified by the actual Flatpak app ID,
+for example `org.mozilla.firefox.io.github.castomfirefox.Profile-demo.desktop`
+or `io.gitlab.librewolf-community.io.github.castomfirefox.Profile-wolf.desktop`.
+GNOME Shell requires the sandboxed app ID followed by a dot at the start of
+a matching desktop ID. The browser requests the same identity without
+`.desktop`; the entry publishes it as StartupWMClass. The launcher logs
+the requested WINDOW_APP_ID before entering Flatpak and before Gecko exec.
+The update replaces only this deployment's owned old profile entries,
+leaving unrelated files, the Manager ID, profile data, Flatpak application
+IDs, private buses and network namespaces unchanged. Previously pinned
+profile favorites may need to be removed and pinned again once after
+upgrading. Actual dock grouping depends on the desktop shell and browser
+build; confirm both engines on the target desktop.
 
 ## Application maintenance
 

@@ -15,7 +15,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 from project_paths import ActivePaths
 from browser_model import browser_from_config
-from desktop_identity import PROFILE_PREFIX as PREFIX, profile_app_id, valid_name
+from desktop_identity import (PROFILE_PREFIX as PREFIX, PROFILE_PREFIXES,
+                              legacy_profile_app_id, profile_app_id, valid_name)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ui_resources import MANAGER_ICON, PROFILE_ICON, ICONS, browser_icon
 
@@ -52,8 +53,7 @@ def profile_names(project):
         cfg=p/'config.json'
         if not cfg.is_file() or cfg.is_symlink():
             continue
-        # Invalid config is not launched; preserve its launcher so a temporary
-        # parse failure does not remove a pinned favourite.
+        # Invalid config is not launched; keep a generic management shortcut.
         names.append(p.name)
     return names
 
@@ -88,9 +88,10 @@ def profile_identity(project, name):
     try:
         if config.is_symlink(): raise ValueError('Unsafe profile')
         data=json.loads(config.read_text())
-        return browser_from_config(data).title, browser_icon(data)
+        spec=browser_from_config(data)
+        return spec.title, browser_icon(data), spec.key
     except (OSError,ValueError):
-        return 'Browser', PROFILE_ICON
+        return 'Browser', PROFILE_ICON, None
 
 
 def icons_for(project):
@@ -106,11 +107,31 @@ def entry_icon(project, name=None):
     return profile_identity(project,name)[1] if ActivePaths(project).version==2 else PROFILE_ICON
 
 
-def entry(project,name=None,base=None):
-    base=data_home() if base is None else Path(base)
-    if name is not None and not valid_name(name):
+def entry_id(project, name=None):
+    if name is None:
+        return APP
+    if not valid_name(name):
         raise ValueError('Invalid profile name')
-    title, icon=profile_identity(project,name) if name is not None else ('',APP)
+    spec=profile_identity(project,name)
+    return _entry_id(project,name,spec)
+
+
+def _entry_id(project, name, identity):
+    # Legacy installations and invalid configurations have no engine-qualified
+    # window identity. An invalid profile is never authorized to launch.
+    if ActivePaths(project).version==2 and identity[2] is not None:
+        return profile_app_id(name,identity[2])
+    return legacy_profile_app_id(name)
+
+
+def profile_entry_paths(apps):
+    """Enumerate both current and historical owned-name families."""
+    for prefix in PROFILE_PREFIXES:
+        yield from apps.glob(prefix+'*.desktop')
+
+
+def _entry(project,name,base,identity,ident):
+    title,icon,_=identity
     if ActivePaths(project).version==1 and name is not None:
         icon=PROFILE_ICON
     lines=['[Desktop Entry]','Type=Application','Version=1.5',
@@ -123,10 +144,31 @@ def entry(project,name=None,base=None):
         lines+=['Icon='+icon_value(base,icon,project),'Exec='+command(project,'start',name),'StartupNotify=false',
                 'Actions=Downloads;Settings;Diagnostics;StopNetwork;']
         if ActivePaths(project).version==2:
-            lines.append('StartupWMClass='+profile_app_id(name))
+            lines.append('StartupWMClass='+ident)
         for action,label,verb in [('Downloads','Open Downloads','downloads'),('Settings','Profile settings','edit'),('Diagnostics','Diagnostics','status'),('StopNetwork','Disconnect network','stop')]:
             lines+=['','[Desktop Action '+action+']','Name='+label,'Name[ru]='+{'Downloads':'Открыть Downloads','Settings':'Настройки профиля','Diagnostics':'Диагностика','StopNetwork':'Отключить сеть'}[action],'Exec='+command(project,verb,name)]
     return '\n'.join(lines)+'\n'
+
+
+def entry(project,name=None,base=None):
+    base=data_home() if base is None else Path(base)
+    if name is None:
+        return _entry(project,None,base,('',APP,None),APP)
+    if not valid_name(name):
+        raise ValueError('Invalid profile name')
+    identity=profile_identity(project,name)
+    return _entry(project,name,base,identity,_entry_id(project,name,identity))
+
+
+def wanted_entries(project,base=None):
+    """Resolve each profile once, using the same identity for name and contents."""
+    base=data_home() if base is None else Path(base)
+    wanted={APP+'.desktop':entry(project,base=base)}
+    for name in profile_names(project):
+        identity=profile_identity(project,name)
+        ident=_entry_id(project,name,identity)
+        wanted[ident+'.desktop']=_entry(project,name,base,identity,ident)
+    return wanted
 
 
 class UnrelatedEntry(ValueError):
@@ -262,8 +304,7 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False,*,o
         # An automatic refresh must not resurrect entries after deactivation.
         if only_installed and not installed(project,base):
             return None
-        wanted={APP+'.desktop':entry(project,base=base)}
-        wanted.update({profile_app_id(n)+'.desktop':entry(project,n,base) for n in profile_names(project)})
+        wanted=wanted_entries(project,base)
         paths=ActivePaths(project)
         icon_paths={icon_path(base,i,project):(Path(icon_dir)/(i+'.png')).read_bytes() for i in icons_for(project)}
         if paths.version==1:
@@ -281,7 +322,7 @@ def sync(project=PROJECT,base=None,icon_dir=HERE/'icons',force_refresh=False,*,o
             paths.directory('icons').mkdir(mode=0o700,exist_ok=True)
         for path,content in icon_paths.items(): write_atomic(path,content,previous_digest=previous_digest(path))
         for name,text in wanted.items(): write_atomic(apps/name,text.encode(),marker,force=force_refresh)
-        for p in apps.glob(PREFIX+'*.desktop'):
+        for p in profile_entry_paths(apps):
             if p.name in wanted: continue
             remove_owned(p,marker)
     return len(wanted)-1
@@ -295,7 +336,7 @@ def uninstall(project=PROJECT,base=None,icon_dir=HERE/'icons'):
     with launcher_lock(apps):
         # Without the owned manager entry, do not touch shared icon names.
         remove_icons=installed(project,base)
-        for path in [apps/(APP+'.desktop'),*apps.glob(PREFIX+'*.desktop')]:
+        for path in [apps/(APP+'.desktop'),*profile_entry_paths(apps)]:
             remove_owned(path,marker)
         if not remove_icons or ActivePaths(project).version==2:
             return

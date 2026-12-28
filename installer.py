@@ -283,7 +283,9 @@ def verify_no_desktop(project, wanted=()):
     # Resolve the directory, never the launcher itself.
     apps=apps.resolve()
     marker=mod.owner(project).encode()
-    for path in [apps/(mod.APP+'.desktop'),*apps.glob(mod.PREFIX+'*.desktop')]:
+    profiles=(mod.profile_entry_paths(apps) if hasattr(mod,'profile_entry_paths')
+              else apps.glob(mod.PREFIX+'*.desktop'))
+    for path in [apps/(mod.APP+'.desktop'),*profiles]:
         if path.name in wanted:
             continue
         value=release_lifecycle.read_source(path)
@@ -304,8 +306,12 @@ def verify_desktop(project):
     need(target in (canonical,project/LEGACY_BRIDGE),'Unexpected launcher target')
     for path in (target,canonical,project/'app/ui/manager.py',project/'app/core/client.py'):
         baseline.safe_regular(path,os.getuid())
-    wanted={mod.APP+'.desktop':mod.entry(project,base=base)}
-    wanted.update({mod.PREFIX+n+'.desktop':mod.entry(project,n,base) for n in mod.profile_names(project)})
+    if hasattr(mod,'wanted_entries'):
+        wanted=mod.wanted_entries(project,base)
+    else:
+        # Exact older payloads may still use the unqualified profile IDs.
+        wanted={mod.APP+'.desktop':mod.entry(project,base=base)}
+        wanted.update({mod.PREFIX+n+'.desktop':mod.entry(project,n,base) for n in mod.profile_names(project)})
     for name,expected in wanted.items():
         path=apps/name
         need(mod.read_owned(path,marker),'Missing desktop entry: '+str(path))

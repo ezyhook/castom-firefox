@@ -98,6 +98,41 @@ class ReleaseLifecycle(unittest.TestCase):
             self.assertTrue(output.getvalue().startswith(expected))
             self.assertNotIn('unexpected-response', output.getvalue())
 
+    def restore_wayland_revision(self):
+        def digest(inventory):
+            return hashlib.sha256(json.dumps(inventory,sort_keys=True,
+                                             separators=(',',':')).encode()).hexdigest()
+        prior=next(r for r in lifecycle.revisions()
+                   if digest(r)=='ebcc2ab354d54728c279931d815248747e5362655335078144e7930f004ed29e')
+        current=installer.rc2.M['payload']
+        self.assertEqual(set(current),set(prior))
+        delta={name for name in prior if prior[name]!=current[name]}
+        fixture=Path(__file__).resolve().parent/'fixtures/release-6.1.1-wayland-predecessor.tar.xz'
+        seen=set()
+        with tarfile.open(fixture,'r:xz') as archive:
+            for entry in archive:
+                self.assertTrue(entry.isfile())
+                self.assertIn(entry.name,delta-seen)
+                contents=archive.extractfile(entry).read()
+                self.assertEqual(hashlib.sha256(contents).hexdigest(),prior[entry.name])
+                (self.project/entry.name).write_bytes(contents)
+                seen.add(entry.name)
+        self.assertEqual(seen,delta)
+        info=lifecycle.inspect(self.project)
+        self.assertEqual(info['payload'],prior)
+        self.assertEqual(info['version'],'6.1.1')
+        self.assertFalse(info['current'])
+        return prior
+
+    def test_exact_wayland_6_1_1_is_recognized_but_mixed_is_not(self):
+        self.restore_wayland_revision()
+        with self.assertRaisesRegex(ValueError,'update is available'):
+            lifecycle.inspect(self.project,current=True)
+        changed='app/core/desktop_identity.py'
+        (self.project/changed).write_bytes((installer.HERE/'payload'/changed).read_bytes())
+        with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
+            lifecycle.inspect(self.project)
+
     def restore_first_icon_revision(self):
         # The first visual candidate was installed by the maintainer. Match
         # its entire inventory, not merely the unchanged 6.1.1 version string.
@@ -107,7 +142,7 @@ class ReleaseLifecycle(unittest.TestCase):
 
         first=next(r for r in lifecycle.revisions()
                    if digest(r)=='9474a584d7c0b42e5fa21ec803f85cf66d0d9ce6169a1699f64dd71a36195151')
-        current=installer.rc2.M['payload']
+        current=self.restore_wayland_revision()
         for rel in set(current)-set(first):
             (self.project/rel).unlink()
         delta={name for name in first if first[name]!=current.get(name)}

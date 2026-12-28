@@ -4,7 +4,7 @@
 
 - Introduce the Network Tunnel icon family and engine-aware GTK profile lists,
   browser selection, profile headings, About page and desktop shortcuts.
-- Preserve the existing generic fallback, desktop entry IDs and actions.
+- Preserve the existing generic fallback, Manager entry ID and profile actions.
   Replace only the exact known predecessor Manager artwork in private layout-2
   installations; keep unknown or foreign icon files untouched.
 - Recognize the exact 6.1 application inventory as an upgrade predecessor.
@@ -12,10 +12,12 @@
   predecessor, without accepting mixed application sources.
 - Render explicitly sized GTK pictures (40 px list, 48 px profile heading,
   32 px browser selector) instead of theme-sized Gtk.Image widgets.
-- Request the existing profile desktop ID as the Gecko/GTK Wayland window
-  identity and set matching StartupWMClass. Keep browser executable, Flatpak
-  app ID, profile schema, all sandbox permissions and controller authorization
-  unchanged. Desktop grouping requires real desktop acceptance.
+- Qualify each profile desktop ID with its real Flatpak app ID to satisfy GNOME
+  Shell's sandbox identity check. Match the requested Wayland ID and
+  StartupWMClass, migrate only owned older shortcuts, and recognize the exact
+  earlier Wayland candidate inventory. Existing pinned profile favorites may
+  require re-pinning. Keep all profile data, sandbox permissions and controller
+  authorization unchanged. Desktop grouping requires real desktop acceptance.
 - Keep the 6.1 and 6.0 source references unchanged.
 
 ## 6.1

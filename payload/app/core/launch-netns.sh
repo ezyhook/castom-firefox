@@ -36,7 +36,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh" "${1:?Missing profile name}
 BROWSER_PROFILE="$PROFILE_HOME/$BROWSER"
 # This identifier is for the desktop shell only. The Flatpak app, browser
 # executable, namespace, profile directory and private bus checks stay fixed.
-WINDOW_APP_ID="$(/usr/bin/python3 -I "$CORE_DIR/desktop_identity.py" "$PROFILE_NAME")"
+WINDOW_APP_ID="$(/usr/bin/python3 -I -B "$CORE_DIR/desktop_identity.py" "$PROFILE_NAME" "$BROWSER")"
 
 
 mkdir -p \
@@ -62,6 +62,7 @@ fi
 
 echo "========== PREFLIGHT =========="
 echo "APP=$APP"
+echo "WINDOW_APP_ID=$WINDOW_APP_ID"
 echo "PROFILE_HOME=$PROFILE_HOME"
 echo "BROWSER_PROFILE=$BROWSER_PROFILE"
 echo "TIMEZONE=$TIMEZONE"
@@ -295,7 +296,7 @@ exec "${RUNNER[@]}" \
             *) echo "ERROR: wrong browser command"; exit 1 ;;
         esac
         # Gecko uses the remoting name for its GTK program identity.
-        # Keep the window app ID equal to the existing profile desktop ID.
+        # Keep the window app ID equal to the Flatpak-qualified desktop ID.
         export MOZ_APP_REMOTINGNAME="$PROBE_WINDOW_APP_ID"
         echo "WINDOW_APP_ID=$PROBE_WINDOW_APP_ID"
         exec "/app/bin/$PROBE_BROWSER_COMMAND" \

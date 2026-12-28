@@ -54,7 +54,9 @@ import desktop_entries as d
 from pathlib import Path
 p = Path(sys.argv[2])
 apps = d.data_home()/'applications'
-for name in [d.APP+'.desktop', *[d.PREFIX+n+'.desktop' for n in d.profile_names(p)]]:
+wanted = (d.wanted_entries(p, d.data_home()) if hasattr(d, 'wanted_entries')
+          else [d.APP+'.desktop', *[d.PREFIX+n+'.desktop' for n in d.profile_names(p)]])
+for name in wanted:
     d.read_owned(apps/name, d.owner(p))
 """
     subprocess.run(['/usr/bin/python3', '-B', '-I', '-c', script,
