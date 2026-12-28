@@ -1,4 +1,4 @@
-# 6.1 desktop acceptance
+# 6.1 series desktop acceptance
 
 RC2 passed the Ubuntu/GNOME/Wayland desktop smoke qualification. The original
 operator receipt identifies commit `ca733eb0441dccc3d1a90f64796407d50be1d552`
@@ -71,7 +71,7 @@ python3 -I -B experiments/release/qualify_librewolf.py \
     --artifact-dir "$HOME/main/castom_firefox/6.1-artifacts"
 ```
 
-If the exact reviewed 6.1 payload is already installed and the existing disposable LibreWolf SOCKS
+If the exact reviewed 6.1.1 payload is already installed and the existing disposable LibreWolf SOCKS
 and Firefox TCP-only TUN windows are running, resume without reinstalling:
 
 ```bash

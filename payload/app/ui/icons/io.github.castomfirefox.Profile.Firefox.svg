@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Castom Firefox — Firefox</title>
+  <desc>Network Tunnel icon. An isolated circular route and a distinct Firefox symbol. Original project artwork.</desc>
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D3047"/><stop offset="1" stop-color="#101A2B"/>
+    </linearGradient>
+    <linearGradient id="route" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#FFC47F"/><stop offset="1" stop-color="#F37A42"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#FFC47F"/><stop offset="1" stop-color="#F37A42"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="27" fill="url(#base)" stroke="#354A61" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="42" stroke="#4F3739" stroke-width="10" fill="none"/>
+  <path d="M94 34A42.426 42.426 0 1 0 94 94" stroke="url(#route)" stroke-width="9.5" stroke-linecap="round" fill="none"/>
+  <path d="M69 34C83 46 84 58 76 67C83 65 88 60 90 53C97 74 87 90 71 94C53 98 37 85 38 68C39 58 45 50 53 45C52 54 54 61 60 64C57 54 62 43 69 34Z" fill="url(#mark)"/>
+    <path d="M66 61C75 68 78 76 74 83C70 90 59 91 53 84C47 77 52 69 66 61Z" fill="#FFE3B3"/>
+</svg>

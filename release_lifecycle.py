@@ -15,8 +15,8 @@ import trusted_runtime
 import universal
 from project_paths import ActivePaths, private_directory
 
-VERSION = b'6.1\n'
-COMPATIBLE_VERSIONS = (VERSION, b'6.1-rc2\n', b'6.1-rc1\n', b'6.1-dev\n',
+VERSION = b'6.1.1\n'
+COMPATIBLE_VERSIONS = (VERSION, b'6.1\n', b'6.1-rc2\n', b'6.1-rc1\n', b'6.1-dev\n',
                        b'6.0\n', b'6.0-rc4\n')
 JOURNAL = 'application-update.json'
 MAX_SOURCE = 4 * 1024 * 1024

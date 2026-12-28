@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Castom Firefox — LibreWolf</title>
+  <desc>Network Tunnel icon. An isolated circular route and a distinct LibreWolf symbol. Original project artwork.</desc>
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D3047"/><stop offset="1" stop-color="#101A2B"/>
+    </linearGradient>
+    <linearGradient id="route" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#A4ECE6"/><stop offset="1" stop-color="#3ABEC6"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#A4ECE6"/><stop offset="1" stop-color="#3ABEC6"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="27" fill="url(#base)" stroke="#354A61" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="42" stroke="#20464F" stroke-width="10" fill="none"/>
+  <path d="M94 34A42.426 42.426 0 1 0 94 94" stroke="url(#route)" stroke-width="9.5" stroke-linecap="round" fill="none"/>
+  <path d="M40 38L55 52L64 47L73 52L88 38L86 72L64 94L42 72Z" fill="url(#mark)" stroke-linejoin="round"/>
+    <path d="M40 38L55 52L51 62L42 72Z" fill="#53B8BD"/>
+    <path d="M88 38L73 52L77 62L86 72Z" fill="#53B8BD"/>
+    <path d="M49 66L64 76L79 66L74 82L64 94L54 82Z" fill="#D3FAF2"/>
+    <path d="M50 63L59 69M78 63L69 69" stroke="#173A46" stroke-width="4.4" stroke-linecap="round"/>
+    <path d="M58 80H70L64 86Z" fill="#173A46" stroke-linejoin="round"/>
+</svg>

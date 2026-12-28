@@ -39,7 +39,7 @@ LIBREWOLF_SCENARIOS = ('optional-private-librewolf', 'legacy-firefox-preserved',
 
 
 def acceptance_scenarios(version):
-    if version.split('-')[0] == '6.1':
+    if version.split('-')[0].split('.')[:2] == ['6', '1']:
         return SCENARIOS + LIBREWOLF_SCENARIOS
     return SCENARIOS
 

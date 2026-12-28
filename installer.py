@@ -312,7 +312,7 @@ def verify_desktop(project):
         need(path.read_bytes()==expected.encode(),'Unexpected desktop entry contents: '+str(path))
         print('PASS: desktop entry:',path)
     verify_no_desktop(project, wanted)
-    for icon in mod.ICONS:
+    for icon in (mod.icons_for(project) if hasattr(mod, 'icons_for') else mod.ICONS):
         path=mod.icon_path(base,icon);st=path.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid(),'Unsafe desktop icon: '+str(path))
         need(path.read_bytes()==(source.parent/'icons'/(icon+'.png')).read_bytes(),'Unexpected desktop icon contents: '+str(path))
@@ -340,7 +340,7 @@ def check_sing_box(project,binary):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1 (application 6.1)')
+    p.add_argument('--installer-version',action='version',version='Castom Firefox installer 6.1.1 (application 6.1.1)')
     g=p.add_mutually_exclusive_group(required=False)
     for opt in ('plan','data-plan','install','prepare-fresh','activate-fresh','check','upgrade','recover','rollback','fresh','flatpak','install-librewolf','desktop','remove-launchers','deactivate','reactivate','dependencies','install-deps','test','test-universal','regression','prepare-sing-box'):
         g.add_argument('--'+opt,dest='action',action='store_const',const=opt)

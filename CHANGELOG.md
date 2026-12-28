@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.1.1 (development)
+
+- Introduce the Network Tunnel icon family and engine-aware GTK profile lists,
+  browser selection, profile headings, About page and desktop shortcuts.
+- Preserve the existing generic fallback, desktop entry IDs and actions.
+  Replace only the exact known predecessor Manager artwork in private layout-2
+  installations; keep unknown or foreign icon files untouched.
+- Recognize the exact 6.1 application inventory as an upgrade predecessor.
+  No changes to profile schema, browser launch, network isolation or controller
+  authorization. Keep the 6.1 and 6.0 source references unchanged.
+
 ## 6.1
 
 - Add optional LibreWolf and an immutable browser choice when creating a

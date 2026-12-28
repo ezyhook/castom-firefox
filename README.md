@@ -1,10 +1,18 @@
 # Castom Firefox
 
+<p align="center">
+  <img src="payload/app/ui/icons/io.github.castomfirefox.Manager.png" width="100" alt="Castom Firefox Network Tunnel manager">
+  <img src="payload/app/ui/icons/io.github.castomfirefox.Profile.Firefox.png" width="100" alt="Managed Firefox profile">
+  <img src="payload/app/ui/icons/io.github.castomfirefox.Profile.LibreWolf.png" width="100" alt="Managed LibreWolf profile">
+</p>
+
 A GTK4 manager for isolated Firefox and optional LibreWolf profiles, independent
 proxies and DNS, with a private Flatpak installation and a protected network controller.
 
-**Version 6.1.** Optional LibreWolf profiles join the existing Firefox
-profiles without migration. The published 6.0 references are unchanged.
+**Version 6.1.1 (development).** Network Tunnel artwork distinguishes the
+Manager and both browser engines without changing profile data or network
+isolation. Optional LibreWolf profiles introduced in 6.1 retain their
+immutable identity without migration. The published 6.0 references are unchanged.
 The installer, application maintenance and protected controller use the same
 `data/` layout. RC2 completed the Ubuntu/GNOME desktop smoke qualification.
 The release channel is determined by the published release and its
@@ -152,6 +160,30 @@ time. Track the exact final archive and remaining evidence in
 [issue #4](https://github.com/ezyhook/castom-firefox/issues/4).
 One protected controller supports one installation; use a separate VM or
 explicit in-place upgrade, not parallel activation on the same host.
+
+## Network Tunnel visual resources
+
+The Manager has a blue open-tunnel mark, Firefox profiles an orange flame,
+and LibreWolf profiles a teal wolf mark. The artwork is original to this
+project, not an official browser logo. The same browser identity drives the
+profile list, current profile header, browser selector and desktop launcher;
+runtime status is a separate GTK symbolic icon and text.
+
+SVG masters, monochrome symbolic variants and 128-pixel transparent PNG
+launcher resources live in `payload/app/ui/icons/`. Larger and smaller
+exports may be produced from the SVG masters with the development-only
+`experiments/visual/export_icons.py` helper (Inkscape), without adding runtime
+dependencies. The app uses the PNG files locally and the supplied GTK
+theme for action/status symbols. The stable Manager and generic Profile
+icon names remain compatible; a missing browser selector means Firefox,
+and malformed configuration receives the generic fallback icon, not
+launch authorization. Existing layout-2 desktop entry IDs and Exec
+commands do not change. Only exact previously shipped artwork may be
+replaced in the private icon directory; unknown files are refused.
+
+GNOME/Wayland may group running windows by the browser's own Flatpak app
+ID. The new icons describe managed shortcuts and Manager views, not an
+override of native browser window identity or sandbox behavior.
 
 ## Application maintenance
 

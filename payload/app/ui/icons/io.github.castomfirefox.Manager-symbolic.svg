@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 128 128" color="#2E3436">
+  <title>Castom Firefox — Manager symbolic</title>
+  <path d="M94 34A42.426 42.426 0 1 0 94 94" stroke="currentColor" stroke-width="11" stroke-linecap="round" fill="none"/>
+  <path d="M55 64H102M93 52L105 64L93 76" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="55" cy="64" r="11" fill="currentColor"/>
+</svg>

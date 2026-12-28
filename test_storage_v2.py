@@ -128,7 +128,8 @@ assert (data/'icons'/ (d.APP+'.png')).is_file() and (data/'icons'/(d.ICONS[1]+'.
 assert not (xdg/'castom-firefox').exists()
 manager=(xdg/'applications'/(d.APP+'.desktop')).read_text();entry=(xdg/'applications'/(d.PREFIX+'demo.desktop')).read_text()
 assert 'Icon='+str(data/'icons'/(d.APP+'.png')) in manager
-assert 'Icon='+str(data/'icons'/(d.ICONS[1]+'.png')) in entry
+assert 'Icon='+str(data/'icons'/(d.entry_icon(project,'demo')+'.png')) in entry
+assert d.entry_icon(project,'demo')=='io.github.castomfirefox.Profile.Firefox'
 assert 'Exec=/usr/bin/python3 '+str(project/'app/ui/desktop_action.py')+' start demo' in entry
 assert all(str(project/'app/ui/desktop_action.py')+' '+verb+' demo' in entry for verb in ('downloads','edit','status','stop'))
 assert 'v5.6/' not in manager+entry and 'v562' not in manager+entry

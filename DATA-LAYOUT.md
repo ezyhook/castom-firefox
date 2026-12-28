@@ -52,7 +52,11 @@ User-selected export/backup destinations remain explicit user actions.
 Systemd units, Polkit policy, root-protected executable cache, session sockets,
 network namespaces and BPF pins belong to the host's integration paths.
 Journald and Secret Service own their storage. Desktop entries are published to
-the selected user's XDG applications directory; RC4 icons are stored in data/.
+the selected user's XDG applications directory. Layout-2 launcher PNGs are
+installed in `data/icons/`, including distinct Firefox and LibreWolf profile
+icons. The Manager and generic fallback identifiers remain stable. SVG
+masters stay in the application payload; desktop sync retains unrelated,
+unknown or modified icon files rather than overwriting them.
 The protected executable cache is `/var/cache/castom-firefoxd/`, while volatile
 session state is `/run/castom-firefoxd/`. Root does not write into the project.
 See [ROOT-RUNTIME.md](ROOT-RUNTIME.md) for the full authority boundary.

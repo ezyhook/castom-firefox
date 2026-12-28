@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 import desktop_entries
 import manager_shell
 import profile_dashboard
+import ui_resources
 
 import gi
 gi.require_version('Gtk', '4.0')
@@ -626,6 +627,8 @@ class Manager(Gtk.Application):
         from browser_model import BROWSERS, browser_from_config, supports_browsers
         browser_keys=list(BROWSERS)
         browser_select=Gtk.DropDown.new_from_strings([BROWSERS[key].title for key in browser_keys])
+        browser_select.set_factory(ui_resources.browser_factory(Gtk,browser_keys))
+        browser_select.set_list_factory(ui_resources.browser_factory(Gtk,browser_keys))
         browser_select.set_selected(browser_keys.index(browser_from_config(existing or {}).key))
         browser_select.set_sensitive(not existing)
         grid.attach(Gtk.Label(label=tr('Браузер'),xalign=0),0,12,1,1)

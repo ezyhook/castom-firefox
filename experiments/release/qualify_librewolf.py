@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One interactive 6.1 candidate qualification; never publishes a release."""
+"""One interactive 6.1.1 candidate qualification; never publishes a release."""
 import argparse
 import hashlib
 import json
@@ -20,7 +20,7 @@ from experiments.udp import check_fault as fault
 from browser_model import browser_from_config
 from network_mode import check_active_status, network_mode
 
-VERSION = '6.1'
+VERSION = '6.1.1'
 CACHE = Path('/var/cache/castom-firefoxd/trusted')
 NAME = re.compile(r'[a-z][a-z0-9-]{0,19}')
 REFS = ('firefox', 'librewolf')
@@ -375,7 +375,7 @@ def main():
     parser.add_argument('--clone',default='lw-rc-copy')
     parser.add_argument('--artifact-dir',required=True,type=Path)
     parser.add_argument('--resume-installed',action='store_true',
-                        help='Use the already installed exact 6.1 payload and existing SOCKS LibreWolf test profile')
+                        help='Use the already installed exact 6.1.1 payload and existing SOCKS LibreWolf test profile')
     parser.add_argument('--resume-after-socks',action='store_true',
                         help='With --resume-installed, attest the earlier successful SOCKS browser check,\n'
                              'verify its retired generation, then continue with TUN')
@@ -588,7 +588,7 @@ def main():
     require(pair(cli)==binaries,'sing-box binary pair changed')
     print('PASS: original Firefox and selected LibreWolf component identities retained')
     print('UPDATE/ROLLBACK:',update)
-    print('PASS: 6.1 candidate desktop smoke; both qualification profiles retained for review')
+    print('PASS: 6.1.1 candidate desktop smoke; both qualification profiles retained for review')
     print('EVIDENCE:',json.dumps(dict(version=VERSION,source_commit=receipt['source_commit'],
                      artifact_sha256=receipt['artifact_sha256'],desktop_smoke='passed',
                      installation='source-resume' if args.resume_installed else 'verified-archive',

@@ -45,6 +45,15 @@ class ReleaseArtifact(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unverified desktop acceptance'):
             release.validate_acceptance(record, 'a'*64, '6.0')
 
+    def test_patch_release_does_not_drop_librewolf_acceptance(self):
+        self.assertEqual(release.acceptance_scenarios('6.1.1'),
+                         release.SCENARIOS + release.LIBREWOLF_SCENARIOS)
+        self.assertEqual(release.acceptance_scenarios('6.0'),release.SCENARIOS)
+        record=self.acceptance()
+        record['version']='6.1.1'
+        with self.assertRaisesRegex(ValueError,'Unverified desktop acceptance'):
+            release.validate_acceptance(record,'a'*64,'6.1.1')
+
     def test_61_stable_gate_also_requires_librewolf_evidence(self):
         record = self.acceptance()
         record['version'] = '6.1'

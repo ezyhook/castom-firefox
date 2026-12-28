@@ -98,25 +98,43 @@ class ReleaseLifecycle(unittest.TestCase):
             self.assertTrue(output.getvalue().startswith(expected))
             self.assertNotIn('unexpected-response', output.getvalue())
 
-    def test_exact_published_6_1_rc2_is_recognized_for_version_only_upgrade(self):
+    def test_exact_6_1_and_rc2_remain_recognized_for_icon_upgrade(self):
         def digest(inventory):
             return hashlib.sha256(json.dumps(inventory, sort_keys=True,
                                              separators=(',', ':')).encode()).hexdigest()
 
         revisions = {digest(r): r for r in lifecycle.revisions()}
-        prior = revisions['a528735c221be179f408bca4a36871ab40f083c1bd389659274fd8b099e2c4e1']
+        rc2 = revisions['a528735c221be179f408bca4a36871ab40f083c1bd389659274fd8b099e2c4e1']
+        prior = revisions['81abc3495c8e6b668620c869070e25aba27412ca579cdaa341f88850ebd84baa']
         current = installer.rc2.M['payload']
-        self.assertEqual(set(prior), set(current))
-        self.assertEqual({name for name in prior if prior[name] != current[name]}, {'VERSION'})
-        (self.project/'VERSION').write_bytes(b'6.1-rc2\n')
-        info = lifecycle.inspect(self.project)
-        self.assertEqual(info['version'], '6.1-rc2')
-        self.assertEqual(info['payload'], prior)
-        self.assertFalse(info['current'])
-        with self.assertRaisesRegex(ValueError, 'update is available'):
-            lifecycle.inspect(self.project, current=True)
+        self.assertEqual(set(rc2), set(prior))
+        self.assertEqual({name for name in prior if prior[name] != rc2[name]}, {'VERSION'})
+        changed = {name for name in prior if prior[name] != current.get(name)}
+        fixture = Path(__file__).resolve().parent/'fixtures/release-6.1-icon-predecessor.tar.xz'
+        seen = set()
+        for rel in set(current)-set(prior):
+            (self.project/rel).unlink()
+        with tarfile.open(fixture,'r:xz') as archive:
+            for entry in archive:
+                self.assertTrue(entry.isfile())
+                self.assertIn(entry.name,changed)
+                self.assertNotIn(entry.name,seen)
+                contents=archive.extractfile(entry).read()
+                self.assertEqual(hashlib.sha256(contents).hexdigest(),prior[entry.name])
+                (self.project/entry.name).write_bytes(contents)
+                seen.add(entry.name)
+        self.assertEqual(seen,changed)
+        for version,inventory in (('6.1',prior),('6.1-rc2',rc2)):
+            (self.project/'VERSION').write_bytes((version+'\n').encode())
+            info = lifecycle.inspect(self.project)
+            self.assertEqual(info['version'],version)
+            self.assertEqual(info['payload'],inventory)
+            self.assertFalse(info['current'])
+            with self.assertRaisesRegex(ValueError, 'update is available'):
+                lifecycle.inspect(self.project,current=True)
         (self.project/'VERSION').write_bytes(lifecycle.VERSION)
-        self.assertTrue(lifecycle.inspect(self.project, current=True)['current'])
+        with self.assertRaisesRegex(ValueError,'Unknown or mixed'):
+            lifecycle.inspect(self.project)
 
     def test_prepare_optional_browser_from_current_deployment_only(self):
         import fresh_flatpak

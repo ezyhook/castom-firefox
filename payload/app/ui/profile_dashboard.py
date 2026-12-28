@@ -3,13 +3,14 @@ import ipaddress
 from cf_i18n import tr
 import manager_shell as shell
 from browser_model import browser_from_config
+import ui_resources
 
 PARTS=('dns','relay-host','relay-netns','browser')
 STATES={
     'closed':('Закрыт','media-playback-stop-symbolic','dim-label'),
     'starting':('Запускается','content-loading-symbolic','dim-label'),
     'stopping':('Отключение сети…','content-loading-symbolic','dim-label'),
-    'active':('Активен','emblem-ok-symbolic','success'),
+    'active':('Активен','security-high-symbolic','success'),
     'offline':('Без сети','network-offline-symbolic','warning'),
     'unknown':('Требует внимания','dialog-warning-symbolic','warning'),
 }
@@ -179,6 +180,7 @@ class Dashboard:
         left.append(self.list)
         right=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=12);right.set_size_request(350,-1);right.set_hexpand(True);self.columns.append(right);self.right=right
         heading=Gtk.Box(spacing=8);right.append(heading)
+        self.title_icon=ui_resources.image(Gtk,ui_resources.PROFILE_ICON,32);heading.append(self.title_icon)
         self.title=self.compact_label(20);self.title.set_hexpand(True);self.title.add_css_class('title-1');heading.append(self.title)
         self.menu=Gtk.MenuButton(icon_name='view-more-symbolic');self.menu.set_tooltip_text(tr('Действия профиля'));heading.append(self.menu)
         menu=Gtk.Popover();mb=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=4)
@@ -237,15 +239,26 @@ class Dashboard:
                 for name in a.names:
                     row=G.ListBoxRow();row.profile_name=name;line=G.Box(spacing=8)
                     for side in ('top','bottom','start','end'):getattr(line,'set_margin_'+side)(8)
-                    engine=browser_from_config(a.profiles[name]);line.append(G.Image.new_from_icon_name('security-high-symbolic' if engine.key=='librewolf' else 'web-browser-symbolic'));labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True);labels.append(G.Label(label=name+' · '+engine.title,xalign=0,wrap=True));status=G.Label(xalign=0,wrap=True);labels.append(status);line.append(labels);image=G.Image();line.append(image);row.set_child(line);self.list.append(row);self.rows[name]=(row,status,image)
+                    browser_image=ui_resources.image(G,ui_resources.browser_icon(a.profiles[name]),32)
+                    line.append(browser_image)
+                    labels=G.Box(orientation=G.Orientation.VERTICAL,spacing=2,hexpand=True)
+                    name_label=G.Label(xalign=0,wrap=True);labels.append(name_label)
+                    status=G.Label(xalign=0,wrap=True);labels.append(status);line.append(labels)
+                    image=G.Image();line.append(image);row.set_child(line);self.list.append(row)
+                    self.rows[name]=(row,status,image,browser_image,name_label)
             active=0
-            for name,(row,label,image) in self.rows.items():
+            for name,(row,label,image,browser_image,name_label) in self.rows.items():
+                profile=a.profiles[name]
+                ui_resources.set_image(browser_image,ui_resources.browser_icon(profile),32)
+                self.display(name_label,name+' · '+browser_from_config(profile).title)
                 code=state(a.profiles.get(name),a.pending.get(name));active+=code=='active';text,icon,css=STATES[code];self.display(label,tr(text));image.set_from_icon_name(icon)
                 for c in ('success','warning','dim-label'):label.remove_css_class(c);image.remove_css_class(c)
                 label.add_css_class(css);image.add_css_class(css)
             self.display(self.count,tr('Профилей: {count} · активных: {active}').format(count=len(a.profiles),active=active))
             p=a.selected();name=a.selected_name()
             if name in self.rows:self.list.select_row(self.rows[name][0])
+            self.title_icon.set_visible(bool(p))
+            if p: ui_resources.set_image(self.title_icon,ui_resources.browser_icon(p),32)
             self.display(self.title,(name+' · '+browser_from_config(p).title) if p else tr('Нет доступных профилей'))
             self.menu.set_sensitive(bool(p) and not a.cloning)
             code=state(p,a.pending.get(name)) if p else 'unknown';self.display(self.state,tr(STATES[code][0]) if p else tr('Создай профиль или обнови список.'))

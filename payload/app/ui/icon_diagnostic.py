@@ -30,7 +30,7 @@ def main():
             print('FAIL: unexpected desktop entry selected'); errors += 1
         icon = app.get_icon()
         print('GIO icon:', icon.to_string() if icon else '(none)')
-        path = d.icon_path(base,d.APP if name == d.APP else d.ICONS[1])
+        path = d.icon_path(base,d.entry_icon(d.PROJECT, None if name == d.APP else name[len(d.PREFIX):]))
         if not isinstance(icon, Gio.FileIcon) or icon.get_file().get_path() != str(path):
             print('FAIL: GIO did not select expected icon:', path); errors += 1; continue
         try:

@@ -12,6 +12,7 @@ import os
 import tempfile
 import subprocess
 import appearance
+import ui_resources
 import window_layout
 from pathlib import Path
 
@@ -292,15 +293,17 @@ def installed_components(backend):
 def build_about(app,box,backend,Gtk,GLib):
     from gi.repository import Pango
     header=Gtk.Box(spacing=16)
-    icon=Gtk.Image.new_from_file(str(Path(__file__).resolve().parent/'icons/io.github.castomfirefox.Manager.png'))
-    icon.set_pixel_size(64);header.append(icon)
+    header.append(ui_resources.image(Gtk,ui_resources.MANAGER_ICON,72))
     titles=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=4)
     name=Gtk.Label(label='Castom Firefox Manager',xalign=0);name.add_css_class('title-2');titles.append(name)
     app.about_version=Gtk.Label(label=tr('Версия приложения: ') + APP_VERSION,xalign=0,selectable=True)
     titles.append(app.about_version);header.append(titles);box.append(header)
     labels={}
     for key,label in (('firefox','Firefox Flatpak'),('librewolf','LibreWolf Flatpak'),('singbox','Sing-box'),('runtime','Runtime'),('controller',tr('Системный контроллер'))):
-        row=Gtk.Box(spacing=12);row.append(Gtk.Label(label=label,xalign=0))
+        row=Gtk.Box(spacing=12)
+        if key in ui_resources.BROWSER_ICONS:
+            row.append(ui_resources.image(Gtk,ui_resources.BROWSER_ICONS[key],24))
+        row.append(Gtk.Label(label=label,xalign=0))
         value=Gtk.Label(label='—',xalign=1,hexpand=True,selectable=True)
         value.set_ellipsize(Pango.EllipsizeMode.END);value.set_max_width_chars(40)
         row.append(value);box.append(row);labels[key]=value
